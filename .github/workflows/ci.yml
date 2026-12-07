@@ -1,0 +1,149 @@
+name: CI
+
+# Pull requests use `pull_request`, never `pull_request_target`: PR runs get a
+# read-only token and no repository or environment secrets.
+#
+# Production releases are manual: an operator runs this workflow on `main`
+# (workflow_dispatch) and types the commit SHA they reviewed. That run builds
+# and tests the commit, then deploys it. Pushes and merges to main only run CI.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of the reviewed main commit to release (must be the current tip of main)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # One group per PR, one per main commit and event: superseded PR runs are
+  # cancelled, and no main run is cancelled.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # librocksdb-sys (z-billing-store's default rocksdb-backend feature) needs
+      # clang/libclang and a C++ toolchain. The bridge smoke test needs a local
+      # PostgreSQL server reachable through /usr/bin/pg_config, and `ss`.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang libclang-dev pkg-config \
+            postgresql libpq-dev iproute2
+
+      # scripts/test-vercel-bridge.py resets PATH to /usr/bin:/bin and runs
+      # initdb, postgres and psql from `/usr/bin/pg_config --bindir`.
+      - name: Point pg_config at the PostgreSQL server binaries
+        run: |
+          bindir="$(/usr/bin/pg_config --bindir)"
+          if [ ! -x "$bindir/initdb" ]; then
+            major="$(ls /usr/lib/postgresql | sort -V | tail -n 1)"
+            echo "pg_config --bindir is $bindir; installing postgresql-server-dev-$major"
+            sudo apt-get install -y --no-install-recommends "postgresql-server-dev-$major"
+            bindir="$(/usr/bin/pg_config --bindir)"
+          fi
+          for tool in initdb postgres psql; do
+            if [ ! -x "$bindir/$tool" ]; then
+              echo "::error::$tool not found in pg_config --bindir ($bindir)"
+              exit 1
+            fi
+          done
+          echo "PostgreSQL server binaries: $bindir"
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build workspace
+        run: cargo build --workspace --all-targets --locked
+
+      - name: Test workspace
+        run: cargo test --workspace --locked
+
+      # The workspace build unifies features across members. Rebuild the
+      # bridge on its own so target/debug/billing is the per-package binary
+      # the smoke test documents.
+      - name: Build billing bridge
+        run: cargo build --locked -p z-billing-vercel --bin billing
+
+      # Uses a throwaway PostgreSQL cluster on a private Unix socket and
+      # synthetic credentials; the script clears its own environment.
+      - name: Bridge smoke test
+        run: scripts/test-vercel-bridge.py
+
+  # Production release. Runs only for a manual workflow_dispatch on main, after
+  # `ci` passed for the same commit in the same run; it is skipped for pull
+  # requests and pushes, so merging to main never deploys and PR jobs never
+  # load this environment. See docs/vercel-rust-preview.md ("GitHub Actions").
+  deploy-production:
+    name: Deploy to Vercel production
+    needs: ci
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'cypher-asi/zpay' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: zpay-vercel-production-env
+    permissions:
+      contents: read
+    concurrency:
+      group: vercel-production
+      cancel-in-progress: false
+    steps:
+      # The typed SHA must be the commit this run checked out and tested, so a
+      # release never ships a commit the operator did not name.
+      - name: Refuse anything but the named main commit
+        env:
+          REQUESTED_COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::production deploys only run from a manual dispatch on main"
+            exit 1
+          fi
+          if [ "$REQUESTED_COMMIT" != "$GITHUB_SHA" ]; then
+            echo "::error::requested commit '$REQUESTED_COMMIT' is not the main commit this run tested ($GITHUB_SHA)"
+            exit 1
+          fi
+
+      - name: Check out the commit CI passed
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Vercel CLI
+        run: |
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/vercel-cli" vercel@68.7.0
+          echo "VERCEL_CLI=$RUNNER_TEMP/vercel-cli/node_modules/.bin/vercel" >> "$GITHUB_ENV"
+
+      # Vercel builds remotely with its Rust runtime; vercel.json keeps Git
+      # deployments disabled, so this job is the only deploy path.
+      - name: Deploy to Vercel production
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          url="$("$VERCEL_CLI" deploy --yes --prod \
+            --token "$VERCEL_TOKEN" --meta "githubCommitSha=$GITHUB_SHA")"
+          echo "Production deployment for $GITHUB_SHA: $url" >> "$GITHUB_STEP_SUMMARY"
