@@ -104,6 +104,22 @@ PostgreSQL database with three tables:
 
 Atomic operations: credit deduction uses `SELECT ... FOR UPDATE` row locking within a PostgreSQL transaction to prevent overdraft.
 
+### PostgreSQL tests
+
+`cargo test --workspace` skips the tests that need a database; they are
+`#[ignore = "requires disposable PostgreSQL"]`. Run them against a throwaway
+server (they create and drop their own databases on it):
+
+```
+docker run -d --rm --name zpay-test-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:16
+DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres scripts/test-postgres.py
+```
+
+`scripts/test-postgres.py --list` shows the selection. A test target runs only
+when every ignored test in it names PostgreSQL in its ignore reason; targets
+that need live Stripe keys or a running API (`stripe_integration`, `credits`,
+`live_api`) are left out.
+
 ---
 
 ## License
