@@ -1,0 +1,30 @@
+{
+  "id": "01a2516e1e0a0005",
+  "title": "Fix reproduced builder failure before finishing adapter: include root package alongside service in default-members, pre…",
+  "state": "running",
+  "agent_id": "1d476cb5e62566cad5183cfdf12e185f0534e3e8f1f89fc7de40fe168eeb5cae",
+  "agent_name": "rust-engineer #654",
+  "assignee": "rust-engineer",
+  "parent": "01a2516b901f0000",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [
+    {
+      "id": "fix",
+      "content": "Correct the workspace default members.",
+      "state": "completed"
+    },
+    {
+      "id": "run",
+      "content": "Check standalone run selection and update usage if ambiguous.",
+      "state": "completed"
+    },
+    {
+      "id": "verify",
+      "content": "Build both binaries and run relevant checks.",
+      "state": "in_progress"
+    }
+  ],
+  "updated_ms": 1796662537191,
+  "created_ms": 1796662500874,
+  "tool_use_id": "call_3e2d5e589b474a66a9cee8ed7fc39589"
+}
