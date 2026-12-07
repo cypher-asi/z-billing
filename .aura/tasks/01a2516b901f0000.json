@@ -1,0 +1,46 @@
+{
+  "id": "01a2516b901f0000",
+  "title": "Implement the plan in `.aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md`. Read it first. Y…",
+  "state": "completed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "adapter",
+      "content": "Implement the billing function entrypoint, routing and deployment guards.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "integration",
+      "content": "Exercise signed and modified raw-body requests through the adapter with disposable PostgreSQL.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "package",
+      "content": "Run the local Vercel build and inspect generated routing and function artifacts.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "handoff",
+      "content": "Recorded build and test evidence, reviewed the local commit, and held the main handoff because external auto-deployment could not be ruled out.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "I’ll use `cypher-asi/zbilling` in the Vercel handoff. The deployment URL remains unverified; the repository rename does not establish one.",
+  "updated_ms": 1796663236996,
+  "created_ms": 1796662333471
+}
