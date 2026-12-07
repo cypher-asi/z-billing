@@ -269,13 +269,26 @@ async fn subscription_status_never_substitutes_another_product_or_owner(db: sqlx
         .execute(&db)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO compat_subscriptions(zero_user_id,type,status,stripe_subscription_id) VALUES ('caller','ZERO','active','sub_zero'),('other','WILDER','active','sub_private')").execute(&db).await.unwrap();
+    let user_id: uuid::Uuid =
+        sqlx::query_scalar("SELECT billing_id FROM compat_customers WHERE zero_user_id='caller'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let (id, created): (uuid::Uuid, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
+        "INSERT INTO compat_subscriptions(zero_user_id,type,stripe_subscription_id)
+         VALUES ('caller','ZERO','sub_zero') RETURNING id, created_at",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    // The caller has only a WILDER reservation; the other owner has a real subscription.
+    sqlx::query("INSERT INTO compat_subscriptions(zero_user_id,type,stripe_subscription_id) VALUES ('caller','WILDER',NULL),('other','WILDER','sub_private')").execute(&db).await.unwrap();
     let config = ServiceConfig {
         auth_cookie_secret: Some("fixture-secret".into()),
         ..Default::default()
     };
     let app = TestServer::new(create_router(AppState::new(
-        Arc::new(PgStore::new(db)),
+        Arc::new(PgStore::new(db.clone())),
         config,
     )))
     .unwrap();
@@ -293,9 +306,40 @@ async fn subscription_status_never_substitutes_another_product_or_owner(db: sqlx
     let get = |url| app.get(url).add_header("authorization", bearer.as_str());
     let zero = get("/api/subscriptions/status").await;
     zero.assert_status_ok();
+    let millis = |date: chrono::DateTime<chrono::Utc>| {
+        date.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    };
     assert_eq!(
-        zero.json::<serde_json::Value>()["subscription"]["stripeSubscriptionId"],
-        "sub_zero"
+        zero.json::<serde_json::Value>(),
+        json!({"subscription": {
+            "id": id, "userId": user_id, "type": "ZERO", "stripeSubscriptionId": "sub_zero",
+            "status": null, "latestPaymentIntentId": null, "currentPeriodEnd": null,
+            "firstSubscribedAt": null, "subscribedAt": null, "cancelledAt": null,
+            "createdAt": millis(created), "updatedAt": millis(created)
+        }})
+    );
+    let updated: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "UPDATE compat_subscriptions SET stripe_subscription_id=NULL, status='cancelled',
+         latest_payment_intent_id='pi_last', current_period_end='2024-06-30T12:00:00+02',
+         first_subscribed_at='2023-01-01T00:00:00Z', subscribed_at='2024-06-01T00:00:00Z',
+         cancelled_at='2024-06-20T12:34:56.123456Z' WHERE id=$1 RETURNING updated_at",
+    )
+    .bind(id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert!(updated > created);
+    assert_eq!(
+        get("/api/subscriptions/status?type=ZERO")
+            .await
+            .json::<serde_json::Value>(),
+        json!({"subscription": {
+            "id": id, "userId": user_id, "type": "ZERO", "stripeSubscriptionId": null,
+            "status": "cancelled", "latestPaymentIntentId": "pi_last",
+            "currentPeriodEnd": "2024-06-30T10:00:00.000Z", "firstSubscribedAt": "2023-01-01T00:00:00.000Z",
+            "subscribedAt": "2024-06-01T00:00:00.000Z", "cancelledAt": "2024-06-20T12:34:56.123Z",
+            "createdAt": millis(created), "updatedAt": millis(updated)
+        }})
     );
     get("/api/subscriptions/status?type=WILDER&zeroUserId=other")
         .await
@@ -333,4 +377,18 @@ async fn scheduler_requires_dedicated_internal_identity() {
         .add_header("X-Internal-Token", "usage-only-key")
         .await
         .assert_status_unauthorized();
+}
+
+#[tokio::test]
+async fn report_rejects_empty_or_reversed_intervals_without_contacting_stripe() {
+    let app = offline_server();
+    for (start, end) in [(2, 2), (3, 2)] {
+        let response = app
+            .get(&format!(
+                "/internal/billing/subscription-payments?startTs={start}&endTs={end}"
+            ))
+            .add_header("X-Internal-Token", "internal-report-token")
+            .await;
+        response.assert_status_bad_request();
+    }
 }

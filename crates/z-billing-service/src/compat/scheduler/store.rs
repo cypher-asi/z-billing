@@ -1,4 +1,3 @@
-
 use super::{Job, Outcome};
 use crate::compat::{
     autobuy_clock::{first_run, Frequency},
@@ -95,8 +94,8 @@ pub(super) async fn finish(db: &PgPool, job: &Job, outcome: &Outcome) -> Result<
     sqlx::query(
         "INSERT INTO wilder_packs_autobuy_runs
             (autobuy_id,status,wild_price_usd,packs_requested,packs_purchased,amount_charged_cents,
-             stripe_payment_intent_id,blockchain_tx_hash,error_code,error_message,id)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,left($11,32)::uuid)",
+             stripe_payment_intent_id,blockchain_tx_hash,error_code,error_message,id,wild_spent)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,left($11,32)::uuid,$12::text::numeric)",
     )
     .bind(job.id)
     .bind(outcome.status)
@@ -109,6 +108,7 @@ pub(super) async fn finish(db: &PgPool, job: &Job, outcome: &Outcome) -> Result<
     .bind(&outcome.error_code)
     .bind(&outcome.error_message)
     .bind(&job.idempotency_key)
+    .bind(&outcome.wild_spent)
     .execute(&mut *tx)
     .await?;
     // Increment from the locked current row, not the snapshot at claim time.

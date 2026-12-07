@@ -69,20 +69,59 @@ fn catalog(mut var: impl FnMut(&str) -> Option<String>) -> Vec<Tier> {
 }
 
 async fn tiers() -> Json<Value> {
-    Json(json!({"tiers": catalog(|k| std::env::var(k).ok())}))
+    Json(public_tiers(&catalog(|k| std::env::var(k).ok())))
+}
+
+fn public_tiers(tiers: &[Tier]) -> Value {
+    json!({"tiers": tiers})
+}
+
+// Like Zod's optional(): serde supplies the default only for an absent key.
+// A present value (including null) must deserialize as the field's inner type.
+fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
+// Intentionally return fixed validation errors rather than reproducing the
+// framework's per-field issue messages or exposing deserializer diagnostics.
+fn invalid_checkout() -> CompatError {
+    CompatError::new(
+        StatusCode::BAD_REQUEST,
+        "VALIDATION_ERROR",
+        "Invalid checkout request",
+    )
 }
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct Order {
+    #[serde(default, deserialize_with = "present")]
     tier_id: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     credits: Option<i64>,
+    #[serde(default, deserialize_with = "present")]
     return_url: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     cancel_url: Option<String>,
 }
 
 fn quote(order: &Order, tiers: &[Tier], rate: Option<&str>) -> Result<Tier, CompatError> {
-    if let Some(id) = order.tier_id.as_deref().filter(|s| !s.is_empty()) {
+    if order.tier_id.as_deref() == Some("")
+        || order.credits.is_some_and(|n| n <= 0)
+        || [&order.return_url, &order.cancel_url]
+            .into_iter()
+            .any(|url| {
+                url.as_deref()
+                    .is_some_and(|s| reqwest::Url::parse(s).is_err())
+            })
+    {
+        return Err(invalid_checkout());
+    }
+    if let Some(id) = order.tier_id.as_deref() {
         return tiers.iter().find(|t| t.id == id).cloned().ok_or_else(|| {
             CompatError::new(
                 StatusCode::BAD_REQUEST,
@@ -91,13 +130,7 @@ fn quote(order: &Order, tiers: &[Tier], rate: Option<&str>) -> Result<Tier, Comp
             )
         });
     }
-    let credits = order.credits.filter(|n| *n != 0).ok_or_else(|| {
-        CompatError::new(
-            StatusCode::BAD_REQUEST,
-            "INVALID_REQUEST",
-            "Either tierId or credits must be provided",
-        )
-    })?;
+    let credits = order.credits.ok_or_else(invalid_checkout)?;
     if credits < 10_000 {
         return Err(CompatError::new(
             StatusCode::BAD_REQUEST,
@@ -198,6 +231,7 @@ async fn create_session(
         .map_err(|_| failed())?
         .post(endpoint)
         .bearer_auth(key)
+        .header("Stripe-Version", crate::compat::STRIPE_VERSION)
         .form(&form)
         .send()
         .await
@@ -217,13 +251,7 @@ async fn checkout(
     User(user): User,
     body: Result<Json<Order>, JsonRejection>,
 ) -> Result<Json<Value>, CompatError> {
-    let Json(order) = body.map_err(|_| {
-        CompatError::new(
-            StatusCode::BAD_REQUEST,
-            "VALIDATION_ERROR",
-            "Invalid checkout request",
-        )
-    })?;
+    let Json(order) = body.map_err(|_| invalid_checkout())?;
     let q = quote(
         &order,
         &catalog(|k| std::env::var(k).ok()),
@@ -412,24 +440,26 @@ pub(crate) async fn balance(db: &PgPool, user: &str) -> Result<i64, CompatError>
 struct DebitRequest {
     amount: i64,
     reason: String,
+    #[serde(default, deserialize_with = "present")]
     zero_user_id: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     reference_id: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     metadata: Option<serde_json::Map<String, Value>>,
 }
 
-async fn debit_request(
+fn invalid_debit() -> CompatError {
+    CompatError::new(
+        StatusCode::BAD_REQUEST,
+        "INVALID_REQUEST",
+        "Invalid debit request",
+    )
+}
+
+fn debit_owner(
+    body: &mut DebitRequest,
     auth: super::auth::UserOrInternal,
-    State(state): State<Arc<AppState>>,
-    input: Result<Json<DebitRequest>, JsonRejection>,
-) -> Result<Json<Value>, CompatError> {
-    let bad = || {
-        CompatError::new(
-            StatusCode::BAD_REQUEST,
-            "INVALID_REQUEST",
-            "Invalid debit request",
-        )
-    };
-    let Json(body) = input.map_err(|_| bad())?;
+) -> Result<String, CompatError> {
     if !(1..=100_000_000).contains(&body.amount)
         || !(1..=100).contains(&body.reason.encode_utf16().count())
         || body
@@ -437,21 +467,31 @@ async fn debit_request(
             .as_deref()
             .is_some_and(|s| s.encode_utf16().count() > 255)
     {
-        return Err(bad());
+        return Err(invalid_debit());
     }
-    let user = match auth {
-        super::auth::UserOrInternal::User(id) => id,
+    match auth {
+        super::auth::UserOrInternal::User(id) => Ok(id),
         super::auth::UserOrInternal::Internal => body
             .zero_user_id
+            .take()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| {
                 CompatError::new(
                     StatusCode::BAD_REQUEST,
                     "MISSING_USER_ID",
-                    "zeroUserId is required for internal debit",
+                    "zeroUserId is required for internal service calls",
                 )
-            })?,
-    };
+            }),
+    }
+}
+
+async fn debit_request(
+    auth: super::auth::UserOrInternal,
+    State(state): State<Arc<AppState>>,
+    input: Result<Json<DebitRequest>, JsonRejection>,
+) -> Result<Json<Value>, CompatError> {
+    let Json(mut body) = input.map_err(|_| invalid_debit())?;
+    let user = debit_owner(&mut body, auth)?;
     let db = pool(&state)?;
     let known: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM compat_customers WHERE zero_user_id=$1) OR EXISTS(SELECT 1 FROM compat_credit_checkouts WHERE owner_id=$1)")
         .bind(&user).fetch_one(db).await?;
@@ -576,12 +616,12 @@ mod tests {
     fn configured_catalog_is_ordered_and_hides_price_ids() {
         let all = catalog(|k| Some(format!("price_{k}")));
         assert_eq!(
-            json!(all),
-            json!([
+            public_tiers(&all),
+            json!({"tiers":[
                 {"id":"basic", "credits":550000, "priceUsdCents":499, "label":"550,000 Credits"},
                 {"id":"plus", "credits":2250000, "priceUsdCents":1999, "label":"2,250,000 Credits"},
                 {"id":"pro", "credits":4000000, "priceUsdCents":3499, "label":"4,000,000 Credits"}
-            ])
+            ]})
         );
         let subset =
             catalog(|k| (k == "STRIPE_CREDIT_TIER_PLUS_PRICE_ID").then(|| "price_X".into()));
@@ -593,6 +633,101 @@ mod tests {
         };
         assert_eq!(quote(&order, &subset, None).unwrap_err().1, "INVALID_TIER");
         assert_eq!(quote(&order, &all, None).unwrap().price_usd_cents, 3499);
+    }
+
+    #[test]
+    fn checkout_validates_all_fields_before_selecting_a_tier() {
+        let tiers = catalog(|_| Some("price".into()));
+        let select = |value| {
+            let order = serde_json::from_value(value).map_err(|_| invalid_checkout())?;
+            quote(&order, &tiers, None)
+        };
+        let valid = json!({"tierId":"plus", "credits":1,
+            "returnUrl":"https://example.org/done", "cancelUrl":"myapp://cancel"});
+        assert_eq!(select(valid.clone()).unwrap().id, "plus");
+        assert_eq!(select(json!({})).unwrap_err().1, "VALIDATION_ERROR");
+        for (field, invalid) in [
+            ("tierId", json!(null)),
+            ("tierId", json!("")),
+            ("tierId", json!(2)),
+            ("credits", json!(null)),
+            ("credits", json!(0)),
+            ("credits", json!(-1)),
+            ("credits", json!(1.5)),
+            ("credits", json!("10000")),
+            ("returnUrl", json!(null)),
+            ("returnUrl", json!("/relative")),
+            ("cancelUrl", json!(null)),
+            ("cancelUrl", json!("https://")),
+        ] {
+            let mut input = valid.clone();
+            input[field] = invalid;
+            let err = select(input).unwrap_err();
+            assert_eq!(
+                (err.0, err.1),
+                (StatusCode::BAD_REQUEST, "VALIDATION_ERROR"),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn debit_optional_fields_can_be_omitted_but_not_null() {
+        let valid = json!({"amount":1,"reason":"x"});
+        assert!(serde_json::from_value::<DebitRequest>(valid.clone()).is_ok());
+        for field in ["zeroUserId", "referenceId", "metadata"] {
+            let mut input = valid.clone();
+            input[field] = Value::Null;
+            assert!(
+                serde_json::from_value::<DebitRequest>(input).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn internal_debit_requires_a_nonempty_owner() {
+        for input in [
+            json!({"amount":1,"reason":"x"}),
+            json!({"amount":1,"reason":"x","zeroUserId":""}),
+        ] {
+            let mut body = serde_json::from_value(input).unwrap();
+            let err =
+                debit_owner(&mut body, super::super::auth::UserOrInternal::Internal).unwrap_err();
+            assert_eq!(
+                (err.0, err.1, err.2.as_str()),
+                (
+                    StatusCode::BAD_REQUEST,
+                    "MISSING_USER_ID",
+                    "zeroUserId is required for internal service calls"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn debit_length_bounds_count_utf16_code_units() {
+        let validate = |reason: String, reference: String| {
+            let mut body = serde_json::from_value(
+                json!({"amount":1,"reason":reason,"referenceId":reference,"zeroUserId":"bob"}),
+            )
+            .unwrap();
+            debit_owner(&mut body, super::super::auth::UserOrInternal::Internal)
+        };
+        assert_eq!(
+            validate("😀".repeat(50), "😀".repeat(127) + "x").unwrap(),
+            "bob"
+        );
+        for (reason, reference) in [
+            (String::new(), String::new()),
+            ("😀".repeat(50) + "x", String::new()),
+            ("x".into(), "😀".repeat(128)),
+        ] {
+            assert_eq!(
+                validate(reason, reference).unwrap_err().1,
+                "INVALID_REQUEST"
+            );
+        }
     }
 
     #[test]
