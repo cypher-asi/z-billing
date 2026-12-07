@@ -1,0 +1,30 @@
+{
+  "id": "01a25174f0c30009",
+  "title": "Prevent private sources/migrations/static files in Vercel build via explicit outputDirectory and tracked empty placehol…",
+  "state": "running",
+  "agent_id": "6ee1415804a2c860de85b0c72be219021209d82a1fbcc525dddfc19bb073b798",
+  "agent_name": "engineer #70",
+  "assignee": "engineer",
+  "parent": "01a2516b901f0000",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [
+    {
+      "id": "locate",
+      "content": "Identify project and available offline build fixture",
+      "state": "in_progress"
+    },
+    {
+      "id": "fix",
+      "content": "Restrict static output to a tracked empty directory",
+      "state": "pending"
+    },
+    {
+      "id": "build",
+      "content": "Run isolated build and inspect generated output",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796662951226,
+  "created_ms": 1796662948035,
+  "tool_use_id": "call_7a6de90368434c40b44f98e328ae1457"
+}
