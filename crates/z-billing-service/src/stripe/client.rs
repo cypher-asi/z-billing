@@ -497,31 +497,51 @@ impl StripeClient {
         payload: &str,
         signature: &str,
     ) -> Result<(), StripeError> {
+        self.verify_webhook_signature_at(payload, signature, chrono::Utc::now().timestamp())
+    }
+
+    fn verify_webhook_signature_at(
+        &self,
+        payload: &str,
+        signature: &str,
+        now: i64,
+    ) -> Result<(), StripeError> {
+        const TOLERANCE_SECONDS: u64 = 300;
         let secret = self
             .webhook_secret
-            .as_ref()
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| StripeError::Configuration("Webhook secret not configured".into()))?;
 
-        // Parse the signature header
-        // Format: t=timestamp,v1=signature,v1=signature2,...
-        let mut timestamp: Option<&str> = None;
-        let mut signatures: Vec<&str> = Vec::new();
-
+        let mut timestamp = None;
+        let mut signatures = Vec::new();
         for part in signature.split(',') {
-            let mut kv = part.splitn(2, '=');
-            match (kv.next(), kv.next()) {
-                (Some("t"), Some(ts)) => timestamp = Some(ts),
-                (Some("v1"), Some(sig)) => signatures.push(sig),
-                _ => {}
+            let (key, value) = part.trim_matches([' ', '\t']).split_once('=')
+                .ok_or(StripeError::InvalidSignature)?;
+            if key.is_empty() || value.is_empty() {
+                return Err(StripeError::InvalidSignature);
+            }
+            match key {
+                "t" => {
+                    if timestamp.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err(StripeError::InvalidSignature);
+                    }
+                    let seconds: i64 = value.parse().map_err(|_| StripeError::InvalidSignature)?;
+                    if now.abs_diff(seconds) > TOLERANCE_SECONDS {
+                        return Err(StripeError::InvalidSignature);
+                    }
+                    timestamp = Some(value);
+                }
+                "v1" => {
+                    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(StripeError::InvalidSignature);
+                    }
+                    signatures.push(value);
+                }
+                _ => {} // Ignore other signature versions.
             }
         }
-
-        let timestamp =
-            timestamp.ok_or_else(|| StripeError::Configuration("Missing timestamp".into()))?;
-
-        if signatures.is_empty() {
-            return Err(StripeError::InvalidSignature);
-        }
+        let timestamp = timestamp.ok_or(StripeError::InvalidSignature)?;
 
         // Compute expected signature
         let signed_payload = format!("{timestamp}.{payload}");
