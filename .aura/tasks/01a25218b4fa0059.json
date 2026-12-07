@@ -10,7 +10,7 @@
     {
       "id": "vercelignore",
       "content": "Add allowlist .vercelignore, verify with git check-ignore, ship on its own branch",
-      "state": "in_progress"
+      "state": "completed"
     },
     {
       "id": "logging",

@@ -3601,6 +3601,8 @@ dependencies = [
  "sqlx",
  "tokio",
  "tower 0.5.3",
+ "tracing",
+ "tracing-subscriber",
  "vercel_runtime",
  "z-billing-service",
  "z-billing-store",
