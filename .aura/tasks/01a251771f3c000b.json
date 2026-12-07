@@ -1,0 +1,30 @@
+{
+  "id": "01a251771f3c000b",
+  "title": "Read-only review adapter, safety and main handoff. Check repo triggers in current working tree and origin/main refs (no…",
+  "state": "running",
+  "agent_id": "f69811de148207c7de491152c4710a72eab1c31cceb2cec33e956b94d72f2e2b",
+  "agent_name": "reviewer #81",
+  "assignee": "reviewer",
+  "parent": "01a2516b901f0000",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [
+    {
+      "id": "1",
+      "content": "Inventory working tree and local main refs",
+      "state": "in_progress"
+    },
+    {
+      "id": "2",
+      "content": "Inspect deployment triggers and adapter/config startup paths statically",
+      "state": "pending"
+    },
+    {
+      "id": "3",
+      "content": "Report release decision, safety risks and handoff gates",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796663095259,
+  "created_ms": 1796663091004,
+  "tool_use_id": "call_6b7d606579354efda83ab10be3506d9a"
+}
