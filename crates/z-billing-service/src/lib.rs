@@ -24,6 +24,7 @@
 
 pub mod anthropic_cost;
 pub mod auth;
+mod compat;
 pub mod config;
 pub mod crypto;
 pub mod error;

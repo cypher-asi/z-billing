@@ -57,6 +57,11 @@ use z_billing_core::{Account, CreditTransaction, TransactionId, UsageEvent, User
 /// This trait abstracts the storage layer, allowing for different implementations
 /// (e.g., `RocksDB`, in-memory for testing).
 pub trait Store: Send + Sync {
+    /// PostgreSQL connection for transactional payments compatibility operations.
+    fn payments_pool(&self) -> Option<&sqlx::PgPool> {
+        None
+    }
+
     // =========================================================================
     // Account Operations
     // =========================================================================

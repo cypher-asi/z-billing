@@ -28,6 +28,10 @@ impl PgStore {
 }
 
 impl Store for PgStore {
+    fn payments_pool(&self) -> Option<&PgPool> {
+        Some(&self.pool)
+    }
+
     fn put_account(&self, account: &Account) -> Result<()> {
         let pool = self.pool.clone();
         let account = account.clone();

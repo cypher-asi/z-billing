@@ -107,6 +107,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/cancel", post(subscriptions::cancel_zero_pro));
 
     Router::new()
+        .route("/internal/billing/subscription-payments", get(crate::compat::subscription_payments::report))
         // Checkout result pages (public, served as static HTML)
         .route("/checkout/success", get(checkout_pages::success))
         .route("/checkout/cancelled", get(checkout_pages::cancelled))
@@ -150,6 +151,7 @@ fn build_cors_layer(origins: &[String]) -> CorsLayer {
         axum::http::Method::GET,
         axum::http::Method::POST,
         axum::http::Method::PUT,
+        axum::http::Method::PATCH,
         axum::http::Method::DELETE,
         axum::http::Method::OPTIONS,
     ];

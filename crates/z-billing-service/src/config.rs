@@ -28,6 +28,9 @@ pub struct ServiceConfig {
     /// Service API key for service-to-service auth.
     pub service_api_key: Option<String>,
 
+    /// Dedicated credential for the payments internal API; not the usage service key.
+    pub payments_internal_token: Option<String>,
+
     /// Admin API key for admin-only endpoints (e.g., adding credits).
     pub admin_api_key: Option<String>,
 
@@ -118,6 +121,7 @@ impl ServiceConfig {
                 .ok()
                 .filter(|s| !s.is_empty()),
             service_api_key: std::env::var("SERVICE_API_KEY").ok().filter(|s| !s.is_empty()),
+            payments_internal_token: std::env::var("PAYMENTS_INTERNAL_TOKEN").ok().filter(|s| !s.is_empty()),
             admin_api_key: std::env::var("ADMIN_API_KEY").ok().filter(|s| !s.is_empty()),
             lago_api_url,
             lago_api_key,
@@ -250,6 +254,7 @@ impl Default for ServiceConfig {
             auth_audience: "z-billing".into(),
             auth_cookie_secret: None,
             service_api_key: None,
+            payments_internal_token: None,
             admin_api_key: None,
             lago_api_url: None,
             lago_api_key: None,
