@@ -1,0 +1,13 @@
+{
+  "id": "01a2513027310072",
+  "title": "Read .aura/zero-payments-server-main.zip in shared workspace. Send privately via send_to_agent to RUS649 the exact src/…",
+  "state": "running",
+  "agent_id": "5d3b2b7e2e1eb8d76cd7ec41f646cf9848eb2a222919a442839bf05e347c8d36",
+  "agent_name": "engineer #62",
+  "assignee": "engineer",
+  "parent": "01a251232b98006d",
+  "items": [],
+  "updated_ms": 1796658439985,
+  "created_ms": 1796658439985,
+  "tool_use_id": "call_899301adf5024616bd0d45bb6cec5d1c"
+}
