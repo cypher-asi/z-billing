@@ -54,6 +54,23 @@ The script pre-migrates a temporary PostgreSQL cluster on a private Unix socket 
 
 The native build output contained the catch-all route (`/.*` to `/api/billing`) and the ELF executable referenced by the function configuration. The static output contained only `.gitkeep`. This verifies local packaging, not hosted ingress: whether the hosted rewrite delivers the original request URI to the billing router remains unverified.
 
+## GitHub Actions
+
+`.github/workflows/ci.yml` runs on pull requests into `main`, on pushes to `main`, and on a manual run (`workflow_dispatch`) for production releases:
+
+- **`ci` (Build and test):** installs clang, libclang and a C++ toolchain (for `librocksdb-sys`) plus PostgreSQL and `iproute2`, then runs `cargo build --workspace --all-targets --locked`, `cargo test --workspace --locked`, `cargo build --locked -p z-billing-vercel --bin billing` and `scripts/test-vercel-bridge.py`. It uses no secrets. PRs run under `pull_request` (not `pull_request_target`), so they get a read-only token and no environment secrets.
+- **`deploy-production` (manual release):** deploys to Vercel production with `vercel deploy --prod`, using `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` from the GitHub environment `zpay-vercel-production-env`. It runs only when an operator starts the workflow by hand (`workflow_dispatch`) on `main`. Pull requests and pushes skip it, so merging to `main` never deploys and PR jobs never load the environment.
+
+### Releasing to production
+
+A production release is an explicit, manual trigger of a reviewed, CI-passed `main` commit. Automatic deploys on merge were rejected because the owner requires that merging to `main` must not deploy. A permanent off switch was also rejected, because releases still need a path.
+
+1. Pick the reviewed commit at the tip of `main` and copy its full SHA.
+2. Open **Actions → CI → Run workflow**, choose branch `main` and paste the SHA into `commit`. Or run `gh workflow run ci.yml --repo cypher-asi/zpay --ref main -f commit=<sha>`.
+3. The run builds and tests that commit (`ci`). `deploy-production` starts only after `ci` passes. It refuses to deploy unless the run is on `main` and the typed SHA equals the commit the run tested. If `main` moved after you copied the SHA, the release stops; start it again with the new tip.
+
+Recommended hardening (repository settings, owner only): in **Settings → Environments → zpay-vercel-production-env**, add a deployment branch policy that allows only `main`, and optionally required reviewers. The environment has no protection rules today. The job's own `main` check lives in the workflow file, so without a branch policy someone could dispatch an edited workflow from another same-repository branch and reach the secrets.
+
 ## Review and deployment scope
 
 The owner confirmed that review-branch pushes and merges for `cypher-asi/zpay` cannot trigger deployments. This permits normal code review and merge, not deployment or cloud configuration changes. Keep Vercel Git deployment disabled and static output restricted. `zpay.zero.tech` is the intended domain only; these checks do not verify a domain binding or hosted ingress.
