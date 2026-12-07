@@ -47,3 +47,25 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = "warn"
 pedantic = "warn"
+
+[package]
+name = "z-billing-vercel"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[bin]]
+name = "billing"
+path = "api/billing.rs"
+
+[dependencies]
+axum = "0.8"
+sqlx.workspace = true
+tokio.workspace = true
+tower = "0.5"
+vercel_runtime = { version = "2.4.1", features = ["axum"] }
+z-billing-service = { path = "crates/z-billing-service" }
+z-billing-store = { path = "crates/z-billing-store", default-features = false }
+
+[lints]
+workspace = true

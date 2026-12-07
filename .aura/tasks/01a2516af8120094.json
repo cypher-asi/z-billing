@@ -1,0 +1,30 @@
+{
+  "id": "01a2516af8120094",
+  "title": "Implement adapter todo from active plan in root Cargo files, api/billing.rs, vercel.json and service config if needed. …",
+  "state": "running",
+  "agent_id": "1bfb4b48cba365e13bb8b229c687a52661e22b93f7b567bb3c3ca408b8f6be60",
+  "agent_name": "rust-engineer #651",
+  "assignee": "rust-engineer",
+  "parent": "01a2516ab4490093",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [
+    {
+      "id": "inspect",
+      "content": "Inspect active plan, billing initialization and runtime rewrite semantics",
+      "state": "in_progress"
+    },
+    {
+      "id": "implement",
+      "content": "Implement compact request-only adapter and configuration",
+      "state": "pending"
+    },
+    {
+      "id": "verify",
+      "content": "Run focused build and routing checks",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796662298005,
+  "created_ms": 1796662294546,
+  "tool_use_id": "call_d827463ea2804fb094874a76d5419de8"
+}
