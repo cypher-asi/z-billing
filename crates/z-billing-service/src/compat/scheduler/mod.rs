@@ -30,6 +30,7 @@ struct Outcome {
     stripe_payment_intent_id: Option<String>,
     blockchain_tx_hash: Option<String>,
     wild_price_usd: Option<String>,
+    wild_spent: Option<String>,
     error_code: Option<String>,
     error_message: Option<String>,
 }

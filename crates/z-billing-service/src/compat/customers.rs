@@ -80,6 +80,7 @@ async fn create(
     let customer: Customer = client
         .post(format!("{origin}/v1/customers"))
         .bearer_auth(key)
+        .header("Stripe-Version", crate::compat::STRIPE_VERSION)
         .header("Idempotency-Key", idempotency)
         .form(&fields)
         .send()

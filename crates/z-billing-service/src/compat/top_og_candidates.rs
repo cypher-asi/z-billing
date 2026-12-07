@@ -81,8 +81,7 @@ async fn report(
             .into_iter()
             .map(|(zero_user_id, timestamp)| Candidate {
                 zero_user_id,
-                // Provisional JS Date JSON representation; the internal route adapter
-                // (including any epoch conversion) isn't in the reference snapshot.
+                // The route returns the Date unchanged; JS JSON emits UTC milliseconds.
                 first_subscribed_at: timestamp.to_rfc3339_opts(SecondsFormat::Millis, true),
             })
             .collect(),
