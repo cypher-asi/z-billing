@@ -1,0 +1,11 @@
+{
+  "id": "01a251232b98006d",
+  "title": "COO9: Retry verification from the workspace copy",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "RUS649: Private delivery was confirmed for the four subscription/card source files and both credit source files, with SHA-256 digests for local verification. No archive contents were published or committed.",
+  "updated_ms": 1796658773395,
+  "created_ms": 1796657589144
+}
