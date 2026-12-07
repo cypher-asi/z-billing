@@ -1,0 +1,12 @@
+{
+  "id": "01a2516a23a20091",
+  "title": "COO9: Verify Vercel billing adapter locally",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [],
+  "summary": "The local verification plan is ready. It adds a Vercel entrypoint for the existing billing router and tests that a signed Stripe webhook is accepted while the same signature is rejected after a one-byte body change. The test uses disposable PostgreSQL, synthetic credentials, and a disabled scheduler.",
+  "updated_ms": 1796662277115,
+  "created_ms": 1796662240162
+}
