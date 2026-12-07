@@ -1,0 +1,15 @@
+{
+  "id": "01a25178512d000c",
+  "title": "Update docs/vercel-rust-preview.md (without losing smoke guidance) to reflect root adapter now exists locally, not appr…",
+  "state": "completed",
+  "agent_id": "bab15b53406615855a3e434b81d25b78d49728fde63352538bf55e1d2e0aa2de",
+  "agent_name": "implement #214",
+  "assignee": "implement",
+  "parent": "01a2516b901f0000",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [],
+  "summary": "Updated `docs/vercel-rust-preview.md` and preserved the standalone smoke-probe guidance. The guide now records how to run the local billing bridge test, what each request verified, and why the successful offline native build does not establish that hosted ingress preserves the original URI. It also documents the database prerequisites, the incidental migration mismatch, and the broader Cargo test…",
+  "updated_ms": 1796663209425,
+  "created_ms": 1796663169325,
+  "tool_use_id": "call_dc3533b73d744424930404b0f116bd37"
+}

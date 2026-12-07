@@ -1,0 +1,31 @@
+{
+  "id": "01a251771f3c000b",
+  "title": "Read-only review adapter, safety and main handoff. Check repo triggers in current working tree and origin/main refs (no…",
+  "state": "completed",
+  "agent_id": "f69811de148207c7de491152c4710a72eab1c31cceb2cec33e956b94d72f2e2b",
+  "agent_name": "reviewer #81",
+  "assignee": "reviewer",
+  "parent": "01a2516b901f0000",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [
+    {
+      "id": "1",
+      "content": "Inventory working tree and local main refs",
+      "state": "completed"
+    },
+    {
+      "id": "2",
+      "content": "Inspect deployment triggers and adapter/config startup paths statically",
+      "state": "completed"
+    },
+    {
+      "id": "3",
+      "content": "Report release decision, safety risks and handoff gates",
+      "state": "completed"
+    }
+  ],
+  "summary": "**Ship decision: blocked. Do not push, merge, or enqueue the adapter for `main` if nondeployment is required.** The repository does not prove that a `main` update will deploy, but it also cannot guarantee that it will not. This was a read-only review of the working tree and cached `origin/main`; I made no cloud queries, read no secret files, and did not run the service or test harness.",
+  "updated_ms": 1796663160977,
+  "created_ms": 1796663091004,
+  "tool_use_id": "call_6b7d606579354efda83ab10be3506d9a"
+}
