@@ -1,0 +1,11 @@
+{
+  "id": "01a24e83869e0062",
+  "title": "COO9: Map billing architecture",
+  "state": "closed",
+  "agent_id": "6cccd5a9b66ebe6de4235fcd98d929bd36f5991a73d22b392e145020523f0bb4",
+  "agent_name": "explorer #133",
+  "items": [],
+  "summary": "**z-billing owns the credit ledger.** The Axum service records balances, usage events and credit transactions in PostgreSQL or feature-gated RocksDB. Stripe handles checkout and subscriptions; provider webhooks update the local account. Lago receives metering events asynchronously, so a usage debit does not wait for Lago.",
+  "updated_ms": 1796613658731,
+  "created_ms": 1796613572254
+}
