@@ -279,7 +279,13 @@ pub(crate) async fn cancel(state: &AppState, user: &str, body: &Cancel) -> Reply
     cancel_at(state, user, body.kind(), ORIGIN).await
 }
 async fn cancel_at(state: &AppState, user: &str, kind: &str, origin: &str) -> Reply {
-    if customers::lookup(state, user).await?.is_none() {
+    if !sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM compat_customers WHERE zero_user_id=$1)",
+    )
+    .bind(user)
+    .fetch_one(pool(state)?)
+    .await?
+    {
         return Err(CompatError::new(
             StatusCode::BAD_REQUEST,
             "USER_NOT_FOUND",

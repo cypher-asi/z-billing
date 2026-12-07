@@ -7,7 +7,7 @@ use crate::AppState;
 
 pub(super) async fn lookup(state: &AppState, user: &str) -> Result<Option<String>, CompatError> {
     Ok(sqlx::query_scalar(
-        "SELECT stripe_customer_id FROM compat_customers WHERE zero_user_id = $1",
+        "SELECT stripe_customer_id FROM compat_customers WHERE zero_user_id = $1 AND stripe_customer_id IS NOT NULL",
     )
     .bind(user)
     .fetch_optional(pool(state)?)
@@ -45,7 +45,7 @@ pub(super) async fn ensure_with_details(
             )
         })?;
     let id = create(&reqwest::Client::new(), origin, key, user, details).await?;
-    sqlx::query("INSERT INTO compat_customers(zero_user_id,stripe_customer_id) VALUES ($1,$2) ON CONFLICT (zero_user_id) DO NOTHING").bind(user).bind(&id).execute(pool(state)?).await?;
+    sqlx::query("INSERT INTO compat_customers(zero_user_id,stripe_customer_id) VALUES ($1,$2) ON CONFLICT (zero_user_id) DO UPDATE SET stripe_customer_id=EXCLUDED.stripe_customer_id WHERE compat_customers.stripe_customer_id IS NULL").bind(user).bind(&id).execute(pool(state)?).await?;
     // If a concurrent caller won, always use the durable winner's customer.
     lookup(state, user).await?.ok_or_else(|| {
         CompatError::new(

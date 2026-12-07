@@ -224,7 +224,7 @@ impl FromRequestParts<Arc<AppState>> for AdminAuth {
 
 /// The KID used by zOS self-signed HS256 tokens.
 /// Must match the value used by aura-network and zero-payments-server.
-const SELF_SIGNED_KID: &str = "jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP";
+pub(crate) const SELF_SIGNED_KID: &str = "jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP";
 
 /// JWT claims structure for ZID/zOS tokens.
 #[derive(Debug, Clone, Serialize, Deserialize)]

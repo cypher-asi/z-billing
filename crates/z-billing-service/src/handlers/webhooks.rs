@@ -90,6 +90,11 @@ pub async fn stripe_webhook(
         return Ok(Json(WebhookResponse { received: true }));
     }
 
+    if crate::compat::stripe_events::dispatch(&state, &webhook).await
+        .map_err(|error| ApiError::Internal(format!("Payments event processing failed: {error:?}")))? {
+        return Ok(Json(WebhookResponse { received: true }));
+    }
+
     // Replay protection: reject if this event was already processed
     if state.store.has_webhook_event(&webhook.id)? {
         tracing::warn!(event_id = %webhook.id, "Duplicate Stripe webhook event, skipping");

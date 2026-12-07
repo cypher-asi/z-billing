@@ -242,6 +242,19 @@ async fn debit_binds_owner_and_replay_returns_current_balance(db: sqlx::PgPool) 
     internal(json!({"amount":1,"reason":"usage"}))
         .await
         .assert_status_bad_request();
+    for (reason, reference) in [
+        ("x".repeat(101), "r".into()),
+        ("ok".into(), "r".repeat(256)),
+    ] {
+        internal(json!({"amount":1,"reason":reason,"referenceId":reference,"zeroUserId":"bob"}))
+            .await
+            .assert_status_bad_request();
+    }
+    let missing = internal(json!({"amount":1,"reason":"usage"})).await;
+    assert_eq!(
+        missing.json::<serde_json::Value>()["error"],
+        "MISSING_USER_ID"
+    );
     let bob =
         internal(json!({"amount":1,"reason":"usage","zeroUserId":"bob","referenceId":"a"})).await;
     bob.assert_status_ok();
@@ -290,4 +303,23 @@ async fn subscription_status_never_substitutes_another_product_or_owner(db: sqlx
     get("/api/subscriptions/status?type=OTHER")
         .await
         .assert_status_bad_request();
+}
+
+#[tokio::test]
+async fn wildcard_cors_does_not_authorize_credentialed_reads_or_cross_origin_cookie_mutations() {
+    let app = offline_server();
+    let response = app
+        .get("/health")
+        .add_header("origin", "https://untrusted.invalid")
+        .await;
+    response.assert_status_ok();
+    assert!(!response
+        .headers()
+        .contains_key("access-control-allow-credentials"));
+    app.post("/api/subscriptions/cancel")
+        .add_header("origin", "https://untrusted.invalid")
+        .add_header("cookie", "access_token=invalid")
+        .text("{}")
+        .await
+        .assert_status_forbidden();
 }

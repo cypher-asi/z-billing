@@ -188,6 +188,49 @@ impl<'a> Stripe<'a> {
     }
 }
 
+/// Accept an already-owned method; never reinterpret an attach failure as success.
+pub(super) async fn ensure_attached(
+    state: &AppState,
+    origin: &str,
+    id: &str,
+    customer: &str,
+) -> Result<(), CompatError> {
+    if !safe_id(id) {
+        return Err(invalid());
+    }
+    let key = state
+        .config
+        .stripe_api_key
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(stripe_error)?;
+    let collection = format!("{origin}/v1/payment_methods");
+    let stripe = Stripe::new(&collection, key)?;
+    let url = format!("{collection}/{id}");
+    let pm: PaymentMethod = stripe.send(stripe.client.get(&url)).await?;
+    if pm.id != id {
+        return Err(stripe_error());
+    }
+    match pm.customer.as_deref() {
+        Some(owner) if owner == customer => Ok(()),
+        Some(_) => Err(not_found()),
+        None => {
+            let attached: PaymentMethod = stripe
+                .send(
+                    stripe
+                        .client
+                        .post(format!("{url}/attach"))
+                        .form(&[("customer", customer)]),
+                )
+                .await?;
+            if attached.id != id || attached.customer.as_deref() != Some(customer) {
+                return Err(stripe_error());
+            }
+            Ok(())
+        }
+    }
+}
+
 async fn list(User(user): User, State(state): State<Arc<AppState>>) -> Reply {
     let Some(customer) = customers::lookup(&state, &user)
         .await?

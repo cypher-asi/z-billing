@@ -430,7 +430,13 @@ async fn debit_request(
         )
     };
     let Json(body) = input.map_err(|_| bad())?;
-    if !(1..=100_000_000).contains(&body.amount) || body.reason.is_empty() {
+    if !(1..=100_000_000).contains(&body.amount)
+        || !(1..=100).contains(&body.reason.encode_utf16().count())
+        || body
+            .reference_id
+            .as_deref()
+            .is_some_and(|s| s.encode_utf16().count() > 255)
+    {
         return Err(bad());
     }
     let user = match auth {
@@ -438,7 +444,13 @@ async fn debit_request(
         super::auth::UserOrInternal::Internal => body
             .zero_user_id
             .filter(|id| !id.is_empty())
-            .ok_or_else(bad)?,
+            .ok_or_else(|| {
+                CompatError::new(
+                    StatusCode::BAD_REQUEST,
+                    "MISSING_USER_ID",
+                    "zeroUserId is required for internal debit",
+                )
+            })?,
     };
     let db = pool(&state)?;
     let known: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM compat_customers WHERE zero_user_id=$1) OR EXISTS(SELECT 1 FROM compat_credit_checkouts WHERE owner_id=$1)")
