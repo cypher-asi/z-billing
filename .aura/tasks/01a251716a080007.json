@@ -1,0 +1,31 @@
+{
+  "id": "01a251716a080007",
+  "title": "Run actual `vercel build` offline/unlinked in isolated temp working tree (copy allowlisted adapter inputs only), clean …",
+  "state": "completed",
+  "agent_id": "c2d8aafb6397ac2470e667a627a966d946eb1827a2b3701b0d9c95373b306993",
+  "agent_name": "engineer #68",
+  "assignee": "engineer",
+  "parent": "01a2516b901f0000",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [
+    {
+      "id": "1",
+      "content": "Identify adapter inputs and installed offline tooling.",
+      "state": "completed"
+    },
+    {
+      "id": "2",
+      "content": "Run isolated CLI build and inspect output.",
+      "state": "completed"
+    },
+    {
+      "id": "3",
+      "content": "Verify cleanup and report findings.",
+      "state": "completed"
+    }
+  ],
+  "summary": "`vercel build` detected `api/billing.rs` as a Rust function when given synthetic local settings, but **neither offline run produced a deployable function**. Both used Vercel CLI 63.1.2 with Node.js 26.12.1.",
+  "updated_ms": 1796662768612,
+  "created_ms": 1796662716936,
+  "tool_use_id": "call_45363cb1cde84df39834bb4938c87b9e"
+}
