@@ -1,0 +1,4 @@
+[env]
+# RocksDB 8.10 assumes its C++ headers transitively provide uint64_t. GCC 15+
+# no longer does. Apply only to native C++ builds for the Linux queue target.
+CXXFLAGS_x86_64_unknown_linux_gnu = "-include cstdint"
