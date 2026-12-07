@@ -2,7 +2,7 @@
 //! keep row locks across calls or to roll back a group of writes on error.
 
 use sqlx::PgConnection;
-use z_billing_core::{Account, CreditTransaction, UserId};
+use z_billing_core::{Account, AccountPatch, CreditTransaction, UsageEvent, UserId};
 
 use super::{database_error, AccountRow};
 use crate::{Result, StoreError};
@@ -63,22 +63,21 @@ pub async fn find_account_by_stripe_customer(
         .map(AccountRow::into_account))
 }
 
-/// Insert or update an account, preserving its original creation timestamp.
+/// Insert the account if no account exists for its user. An existing row is
+/// left exactly as it is, so this can never overwrite a balance.
+///
+/// Returns true only if this call inserted the row.
 ///
 /// # Errors
-/// Returns a database error if the upsert fails.
-pub async fn put_account(conn: &mut PgConnection, account: &Account) -> Result<()> {
-    sqlx::query(
-        r#"INSERT INTO accounts (user_id, balance_cents, lifetime_purchased_cents,
+/// Returns a database error if the insert fails.
+pub async fn create_account(conn: &mut PgConnection, account: &Account) -> Result<bool> {
+    let result = sqlx::query(
+        r"INSERT INTO accounts (user_id, balance_cents, lifetime_purchased_cents,
             lifetime_granted_cents, lifetime_used_cents, subscription, auto_refill,
             lago_customer_id, stripe_customer_id, is_zero_pro, referred_by,
             signup_grant_at, last_daily_grant_at, last_monthly_grant_at, created_at, updated_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-        ON CONFLICT (user_id) DO UPDATE SET balance_cents = $2, lifetime_purchased_cents = $3,
-            lifetime_granted_cents = $4, lifetime_used_cents = $5, subscription = $6,
-            auto_refill = $7, lago_customer_id = $8, stripe_customer_id = $9, is_zero_pro = $10,
-            referred_by = $11, signup_grant_at = $12, last_daily_grant_at = $13,
-            last_monthly_grant_at = $14, updated_at = $16"#,
+        ON CONFLICT (user_id) DO NOTHING",
     )
     .bind(account.user_id.as_uuid())
     .bind(account.balance_cents)
@@ -99,7 +98,69 @@ pub async fn put_account(conn: &mut PgConnection, account: &Account) -> Result<(
     .execute(conn)
     .await
     .map_err(database_error)?;
-    Ok(())
+    Ok(result.rows_affected() == 1)
+}
+
+/// Set only the fields named in `patch`, plus `updated_at`, and return the
+/// account as stored afterwards.
+///
+/// The balance and lifetime totals are never written here, so a patch built
+/// from a stale read cannot undo a concurrent grant or usage charge.
+///
+/// # Errors
+/// Returns `NotFound` for an absent account or a database error if the update fails.
+pub async fn update_account(
+    conn: &mut PgConnection,
+    user_id: &UserId,
+    patch: &AccountPatch,
+) -> Result<Account> {
+    sqlx::query_as::<_, AccountRow>(
+        r"UPDATE accounts SET
+            subscription = CASE WHEN $2 THEN $3 ELSE subscription END,
+            auto_refill = CASE WHEN $4 THEN $5 ELSE auto_refill END,
+            lago_customer_id = COALESCE($6, lago_customer_id),
+            stripe_customer_id = COALESCE($7, stripe_customer_id),
+            is_zero_pro = COALESCE($8, is_zero_pro),
+            referred_by = CASE WHEN $9 THEN $10 ELSE referred_by END,
+            signup_grant_at = COALESCE($11, signup_grant_at),
+            last_daily_grant_at = COALESCE($12, last_daily_grant_at),
+            last_monthly_grant_at = COALESCE($13, last_monthly_grant_at),
+            updated_at = NOW()
+        WHERE user_id = $1
+        RETURNING *",
+    )
+    .bind(user_id.as_uuid())
+    .bind(patch.subscription.is_some())
+    .bind(json_field(patch.subscription.as_ref())?)
+    .bind(patch.auto_refill.is_some())
+    .bind(json_field(patch.auto_refill.as_ref())?)
+    .bind(&patch.lago_customer_id)
+    .bind(&patch.stripe_customer_id)
+    .bind(patch.is_zero_pro)
+    .bind(patch.referred_by.is_some())
+    .bind(patch.referred_by.clone().flatten())
+    .bind(patch.signup_grant_at)
+    .bind(patch.last_daily_grant_at)
+    .bind(patch.last_monthly_grant_at)
+    .fetch_optional(conn)
+    .await
+    .map_err(database_error)?
+    .map(AccountRow::into_account)
+    .ok_or_else(|| StoreError::NotFound {
+        entity: "account",
+        id: user_id.to_string(),
+    })
+}
+
+/// JSON for a patched JSONB column, stored the way account inserts store it
+/// (`None` becomes JSON `null`). Returns `None` when the patch leaves it alone.
+fn json_field<T: serde::Serialize>(value: Option<&Option<T>>) -> Result<Option<serde_json::Value>> {
+    value
+        .map(|value| {
+            serde_json::to_value(value)
+                .map_err(|error| StoreError::Serialization(error.to_string()))
+        })
+        .transpose()
 }
 
 /// Credit the specified account and record the supplied ledger entry with its new balance.
@@ -129,6 +190,83 @@ pub async fn add_credits(
     })?;
     insert_transaction(conn, transaction, balance).await?;
     Ok(balance)
+}
+
+/// Charge a usage event: lock the account, check the balance, deduct the cost,
+/// and record the ledger entry and the event. Pass a transaction connection to
+/// make the writes atomic and to keep the row lock until commit.
+///
+/// # Errors
+/// - `DuplicateEvent` if the event was already processed.
+/// - `NotFound` if the account doesn't exist.
+/// - `InsufficientCredits` if the balance is below the cost.
+/// - A database error if any statement fails.
+pub async fn process_usage(
+    conn: &mut PgConnection,
+    event: &UsageEvent,
+    transaction: &CreditTransaction,
+) -> Result<i64> {
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM usage_events WHERE event_id = $1)",
+    )
+    .bind(&event.event_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    if exists {
+        return Err(StoreError::DuplicateEvent {
+            event_id: event.event_id.clone(),
+        });
+    }
+
+    let balance = sqlx::query_scalar::<_, i64>(
+        "SELECT balance_cents FROM accounts WHERE user_id = $1 FOR UPDATE",
+    )
+    .bind(event.user_id.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(|| StoreError::NotFound {
+        entity: "account",
+        id: event.user_id.to_string(),
+    })?;
+    if balance < event.cost_cents {
+        return Err(StoreError::InsufficientCredits {
+            balance,
+            required: event.cost_cents,
+        });
+    }
+
+    let new_balance = sqlx::query_scalar::<_, i64>(
+        "UPDATE accounts SET balance_cents = balance_cents - $2,
+            lifetime_used_cents = lifetime_used_cents + $2, updated_at = NOW()
+         WHERE user_id = $1 RETURNING balance_cents",
+    )
+    .bind(event.user_id.as_uuid())
+    .bind(event.cost_cents)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    insert_transaction(conn, transaction, new_balance).await?;
+
+    sqlx::query(
+        "INSERT INTO usage_events (event_id, user_id, agent_id, source, metric,
+            quantity, cost_cents, event_timestamp, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(&event.event_id)
+    .bind(event.user_id.as_uuid())
+    .bind(event.agent_id.map(|a| *a.as_uuid()))
+    .bind(serde_json::to_value(&event.source).unwrap_or_default())
+    .bind(serde_json::to_value(&event.metric).unwrap_or_default())
+    .bind(event.quantity)
+    .bind(event.cost_cents)
+    .bind(event.timestamp)
+    .bind(&event.metadata)
+    .execute(conn)
+    .await
+    .map_err(database_error)?;
+    Ok(new_balance)
 }
 
 pub(super) async fn insert_transaction(

@@ -146,6 +146,73 @@ impl Account {
     }
 }
 
+/// The account fields a writer may set on an existing account.
+///
+/// A patch names only the fields it changes; `None` leaves a field as stored.
+/// It has no balance or lifetime-total fields: those change only through the
+/// store's atomic credit and usage operations, so applying a patch built from
+/// a stale copy of the account can never undo a concurrent grant or charge.
+///
+/// Fields that can be cleared use a nested `Option`: `Some(None)` clears the
+/// field, `Some(Some(value))` sets it.
+#[derive(Debug, Clone, Default)]
+pub struct AccountPatch {
+    /// Replace or clear the subscription.
+    pub subscription: Option<Option<Subscription>>,
+    /// Replace or clear the auto-refill settings.
+    pub auto_refill: Option<Option<AutoRefill>>,
+    /// Set the Lago customer ID.
+    pub lago_customer_id: Option<String>,
+    /// Set the Stripe customer ID.
+    pub stripe_customer_id: Option<String>,
+    /// Set the ZERO Pro flag.
+    pub is_zero_pro: Option<bool>,
+    /// Replace or clear the referring user.
+    pub referred_by: Option<Option<String>>,
+    /// Stamp the signup grant.
+    pub signup_grant_at: Option<DateTime<Utc>>,
+    /// Stamp the latest daily grant.
+    pub last_daily_grant_at: Option<DateTime<Utc>>,
+    /// Stamp the latest monthly allowance.
+    pub last_monthly_grant_at: Option<DateTime<Utc>>,
+}
+
+impl AccountPatch {
+    /// Apply the patch to `account` and set its `updated_at` to `now`.
+    ///
+    /// Balance and lifetime totals are left untouched.
+    pub fn apply(&self, account: &mut Account, now: DateTime<Utc>) {
+        if let Some(subscription) = &self.subscription {
+            account.subscription.clone_from(subscription);
+        }
+        if let Some(auto_refill) = &self.auto_refill {
+            account.auto_refill.clone_from(auto_refill);
+        }
+        if let Some(id) = &self.lago_customer_id {
+            account.lago_customer_id = Some(id.clone());
+        }
+        if let Some(id) = &self.stripe_customer_id {
+            account.stripe_customer_id = Some(id.clone());
+        }
+        if let Some(is_zero_pro) = self.is_zero_pro {
+            account.is_zero_pro = is_zero_pro;
+        }
+        if let Some(referred_by) = &self.referred_by {
+            account.referred_by.clone_from(referred_by);
+        }
+        if let Some(at) = self.signup_grant_at {
+            account.signup_grant_at = Some(at);
+        }
+        if let Some(at) = self.last_daily_grant_at {
+            account.last_daily_grant_at = Some(at);
+        }
+        if let Some(at) = self.last_monthly_grant_at {
+            account.last_monthly_grant_at = Some(at);
+        }
+        account.updated_at = now;
+    }
+}
+
 /// A subscription to a billing plan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Subscription {
@@ -303,6 +370,46 @@ mod tests {
         assert!(account.has_sufficient_credits(500));
         assert!(account.has_sufficient_credits(1000));
         assert!(!account.has_sufficient_credits(1001));
+    }
+
+    #[test]
+    fn patch_sets_named_fields_and_never_money() {
+        let mut account = Account::new(UserId::generate());
+        account.balance_cents = 700;
+        account.lifetime_purchased_cents = 300;
+        account.lifetime_granted_cents = 500;
+        account.lifetime_used_cents = 100;
+        account.lago_customer_id = Some("lago_kept".into());
+        account.referred_by = Some("inviter".into());
+        let now = Utc::now();
+
+        AccountPatch {
+            auto_refill: Some(Some(AutoRefill::default())),
+            stripe_customer_id: Some("cus_new".into()),
+            is_zero_pro: Some(true),
+            referred_by: Some(None),
+            last_daily_grant_at: Some(now),
+            ..AccountPatch::default()
+        }
+        .apply(&mut account, now);
+
+        assert_eq!(
+            (
+                account.balance_cents,
+                account.lifetime_purchased_cents,
+                account.lifetime_granted_cents,
+                account.lifetime_used_cents,
+            ),
+            (700, 300, 500, 100)
+        );
+        assert!(account.auto_refill.is_some());
+        assert_eq!(account.stripe_customer_id.as_deref(), Some("cus_new"));
+        assert_eq!(account.lago_customer_id.as_deref(), Some("lago_kept"));
+        assert!(account.is_zero_pro);
+        assert_eq!(account.referred_by, None);
+        assert_eq!(account.last_daily_grant_at, Some(now));
+        assert_eq!(account.signup_grant_at, None);
+        assert_eq!(account.updated_at, now);
     }
 
     #[test]

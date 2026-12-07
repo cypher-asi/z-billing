@@ -19,16 +19,17 @@ use crate::state::AppState;
 use crate::stripe::StripeClient;
 
 /// Get an account by user ID, creating it with zero balance if it doesn't exist.
+///
+/// The insert never touches an existing row, so a concurrent first request
+/// that already credited or charged the account keeps its effect.
 fn get_or_create_account(store: &dyn Store, user_id: &UserId) -> Result<Account, ApiError> {
     if let Some(account) = store.get_account(user_id)? {
         return Ok(account);
     }
-
-    // Auto-create account with zero balance
-    let account = Account::new(*user_id);
-    store.put_account(&account)?;
-    tracing::info!(user_id = %user_id, "Auto-created billing account");
-    Ok(account)
+    if store.create_account(&Account::new(*user_id))? {
+        tracing::info!(user_id = %user_id, "Auto-created billing account");
+    }
+    Ok(store.get_or_create_account(user_id)?)
 }
 
 // ============================================================================
@@ -464,7 +465,7 @@ pub async fn check_balance(
 
     // Lazy daily grant: if not yet granted today, issue daily credits
     if let Some(new_balance) =
-        super::credits::try_daily_grant(state.store.as_ref(), &state.balance_tx, &account)?
+        super::credits::try_daily_grant(state.store.as_ref(), &state.balance_tx, &account).await?
     {
         account.balance_cents = new_balance;
     }

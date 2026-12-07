@@ -23,7 +23,7 @@
 //! // Create an account
 //! let user_id = UserId::generate();
 //! let account = Account::new(user_id);
-//! store.put_account(&account).unwrap();
+//! store.create_account(&account).unwrap();
 //!
 //! // Get balance
 //! let retrieved = store.get_account(&user_id).unwrap();
@@ -50,7 +50,7 @@ pub use postgres::PgStore;
 #[cfg(feature = "rocksdb-backend")]
 pub use rocks::RocksStore;
 
-use z_billing_core::{Account, CreditTransaction, TransactionId, UsageEvent, UserId};
+use z_billing_core::{Account, AccountPatch, CreditTransaction, TransactionId, UsageEvent, UserId};
 
 /// The storage trait defining all database operations.
 ///
@@ -66,12 +66,40 @@ pub trait Store: Send + Sync {
     // Account Operations
     // =========================================================================
 
-    /// Insert or update an account record.
+    /// Insert the account if none exists for its user; never touch an existing one.
+    ///
+    /// Returns true only if this call inserted the account. Because an existing
+    /// row is left alone, this cannot overwrite a balance or lifetime total.
     ///
     /// # Errors
     ///
     /// Returns an error if the database operation fails.
-    fn put_account(&self, account: &Account) -> Result<()>;
+    fn create_account(&self, account: &Account) -> Result<bool>;
+
+    /// Set only the fields named in `patch` (and `updated_at`) on an existing
+    /// account, returning the account as stored afterwards.
+    ///
+    /// Balance and lifetime totals are never written by this call; they change
+    /// only through [`Self::add_credits`] and [`Self::process_usage`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `StoreError::NotFound` if the account doesn't exist.
+    fn update_account(&self, user_id: &UserId, patch: &AccountPatch) -> Result<Account>;
+
+    /// Get the account, creating it with a zero balance if it doesn't exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database operation fails.
+    fn get_or_create_account(&self, user_id: &UserId) -> Result<Account> {
+        self.create_account(&Account::new(*user_id))?;
+        self.get_account(user_id)?
+            .ok_or_else(|| StoreError::NotFound {
+                entity: "account",
+                id: user_id.to_string(),
+            })
+    }
 
     /// Get an account by user ID.
     ///
@@ -237,7 +265,9 @@ pub trait Store: Send + Sync {
         _amount_cents: i64,
         _description: String,
     ) -> Result<Option<CreditTransaction>> {
-        Err(StoreError::Database("atomic native checkout settlement unsupported".into()))
+        Err(StoreError::Database(
+            "atomic native checkout settlement unsupported".into(),
+        ))
     }
 
     /// Process a usage event: deduct credits and record transaction atomically.

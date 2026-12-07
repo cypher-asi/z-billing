@@ -6,8 +6,7 @@ use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use z_billing_core::Account;
-use z_billing_store::Store;
+use z_billing_core::{Account, AccountPatch};
 
 use crate::auth::AuthUser;
 use crate::error::ApiError;
@@ -144,7 +143,17 @@ pub async fn create_account(
         }
     }
 
-    state.store.put_account(&account)?;
+    // Insert only if still absent. If another request created the account
+    // while the Stripe and Lago calls ran, keep its balance and attach the
+    // new integration IDs with a field-only patch.
+    if !state.store.create_account(&account)? {
+        let patch = AccountPatch {
+            stripe_customer_id: account.stripe_customer_id.take(),
+            lago_customer_id: account.lago_customer_id.take(),
+            ..AccountPatch::default()
+        };
+        account = state.store.update_account(&auth.user_id, &patch)?;
+    }
 
     tracing::info!(user_id = %auth.user_id, "Account created");
 
@@ -159,10 +168,10 @@ pub async fn get_account(
     let account = match state.store.get_account(&auth.user_id)? {
         Some(account) => account,
         None => {
-            let account = Account::new(auth.user_id);
-            state.store.put_account(&account)?;
-            tracing::info!(user_id = %auth.user_id, "Auto-created billing account on first access");
-            account
+            if state.store.create_account(&Account::new(auth.user_id))? {
+                tracing::info!(user_id = %auth.user_id, "Auto-created billing account on first access");
+            }
+            state.store.get_or_create_account(&auth.user_id)?
         }
     };
 

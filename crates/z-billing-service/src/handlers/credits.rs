@@ -7,7 +7,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use z_billing_core::{
-    AutoRefill, CreditTransaction, DEFAULT_AUTO_REFILL_AMOUNT_CENTS,
+    AccountPatch, AutoRefill, CreditTransaction, UserId, DEFAULT_AUTO_REFILL_AMOUNT_CENTS,
     DEFAULT_AUTO_REFILL_TRIGGER_CENTS,
 };
 use z_billing_store::Store;
@@ -69,7 +69,7 @@ pub async fn get_balance(
 
     // Lazy daily grant: if not yet granted today, issue daily credits
     if let Some(new_balance) =
-        try_daily_grant(state.store.as_ref(), &state.balance_tx, &account)?
+        try_daily_grant(state.store.as_ref(), &state.balance_tx, &account).await?
     {
         account.balance_cents = new_balance;
     }
@@ -286,7 +286,7 @@ pub async fn configure_auto_refill(
     auth: AuthUser,
     Json(body): Json<AutoRefillRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let mut account = state
+    state
         .store
         .get_account(&auth.user_id)?
         .ok_or_else(|| ApiError::NotFound("Account not found".into()))?;
@@ -309,7 +309,7 @@ pub async fn configure_auto_refill(
         }
     }
 
-    account.auto_refill = Some(AutoRefill {
+    let auto_refill = AutoRefill {
         enabled: body.enabled,
         trigger_below_cents: body
             .trigger_below_cents
@@ -317,10 +317,14 @@ pub async fn configure_auto_refill(
         refill_amount_cents: body
             .refill_amount_cents
             .unwrap_or(DEFAULT_AUTO_REFILL_AMOUNT_CENTS),
-    });
-    account.updated_at = chrono::Utc::now();
-
-    state.store.put_account(&account)?;
+    };
+    // Write only the setting: a concurrent grant, charge or refill since the
+    // read above keeps its effect on the balance.
+    let patch = AccountPatch {
+        auto_refill: Some(Some(auto_refill)),
+        ..AccountPatch::default()
+    };
+    let account = state.store.update_account(&auth.user_id, &patch)?;
 
     tracing::info!(
         user_id = %auth.user_id,
@@ -506,22 +510,18 @@ pub async fn signup_grant(
     _auth: crate::auth::ServiceAuth,
     Json(body): Json<SignupGrantRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let user_id = body
+    let user_id: UserId = body
         .user_id
         .parse()
         .map_err(|_| ApiError::BadRequest("Invalid user ID".into()))?;
 
     let amount = signup_grant_amount();
+    let now = chrono::Utc::now();
 
-    // Get or create account
-    let account = match state.store.get_account(&user_id)? {
-        Some(a) => a,
-        None => {
-            let new_account = z_billing_core::Account::new(user_id);
-            state.store.put_account(&new_account)?;
-            new_account
-        }
-    };
+    // Check and grant under the account row lock (on PostgreSQL), so two
+    // concurrent calls grant once and the stamps never carry a balance.
+    let mut ledger = Ledger::begin_unclaimed(state.store.as_ref()).await?;
+    let account = ledger.get_or_create_account(&user_id).await?;
 
     // Check if already granted
     if account.signup_grant_at.is_some() {
@@ -535,28 +535,19 @@ pub async fn signup_grant(
     // Grant credits
     let new_balance = account.balance_cents + amount;
     let tx = CreditTransaction::signup_grant(user_id, amount, new_balance);
-
-    let balance = state.store.add_credits(&user_id, amount, &tx)?;
+    let balance = ledger.add_credits(&user_id, amount, &tx).await?;
 
     // Mark signup grant as issued and store referral + Zero Pro status
-    let mut updated = state.store.get_account(&user_id)?.unwrap_or(account);
-    updated.signup_grant_at = Some(chrono::Utc::now());
-    updated.is_zero_pro = body.is_zero_pro;
-    updated.referred_by = body.referred_by.clone();
-    updated.updated_at = chrono::Utc::now();
-    state.store.put_account(&updated)?;
+    let patch = AccountPatch {
+        signup_grant_at: Some(now),
+        is_zero_pro: Some(body.is_zero_pro),
+        referred_by: Some(body.referred_by.clone()),
+        ..AccountPatch::default()
+    };
+    ledger.update_account(&user_id, &patch).await?;
+    ledger.commit().await?;
 
-    // Broadcast balance update
-    #[allow(clippy::cast_precision_loss)]
-    let _ = state.balance_tx.send(
-        serde_json::json!({
-            "type": "balance.updated",
-            "userId": user_id.to_string(),
-            "balanceCents": balance,
-            "balanceFormatted": format!("${:.2}", balance as f64 / 100.0),
-        })
-        .to_string(),
-    );
+    broadcast_balance(&state.balance_tx, &user_id, balance);
 
     tracing::info!(
         user_id = %user_id,
@@ -599,55 +590,14 @@ fn daily_grant_amount(plan: &z_billing_core::Plan) -> i64 {
         .unwrap_or(default)
 }
 
-/// Check if the account is eligible for a daily grant and issue it if so.
-///
-/// Returns the new balance if a grant was issued, or None if not eligible.
-/// Uses the lazy approach: credits are granted on first use of the day.
-/// Previous days' unused daily credits are NOT carried over — you only get
-/// today's grant when you show up.
-///
-/// This function is safe to call from multiple code paths — the
-/// `last_daily_grant_at` check prevents double-grants within the same day.
-pub fn try_daily_grant(
-    store: &dyn Store,
+/// Publish a user's new balance to WebSocket clients. Call only after the
+/// grant that produced it has committed.
+#[allow(clippy::cast_precision_loss)]
+fn broadcast_balance(
     balance_tx: &tokio::sync::broadcast::Sender<String>,
-    account: &z_billing_core::Account,
-) -> Result<Option<i64>, ApiError> {
-    // Only activate daily grants for users who have received their signup grant.
-    // This prevents existing users from getting surprise credits on deploy.
-    if account.signup_grant_at.is_none() {
-        return Ok(None);
-    }
-
-    let today = chrono::Utc::now().date_naive();
-
-    // Check if already granted today
-    if let Some(last_grant) = account.last_daily_grant_at {
-        if last_grant.date_naive() >= today {
-            return Ok(None);
-        }
-    }
-
-    let plan = account.current_plan();
-    let amount = daily_grant_amount(&plan);
-    if amount <= 0 {
-        return Ok(None);
-    }
-
-    let user_id = account.user_id;
-    let new_balance = account.balance_cents + amount;
-    let tx = CreditTransaction::daily_grant(user_id, amount, new_balance);
-
-    let balance = store.add_credits(&user_id, amount, &tx)?;
-
-    // Update last_daily_grant_at
-    let mut updated = store.get_account(&user_id)?.unwrap_or_else(|| account.clone());
-    updated.last_daily_grant_at = Some(chrono::Utc::now());
-    updated.updated_at = chrono::Utc::now();
-    store.put_account(&updated)?;
-
-    // Broadcast balance update
-    #[allow(clippy::cast_precision_loss)]
+    user_id: &UserId,
+    balance: i64,
+) {
     let _ = balance_tx.send(
         serde_json::json!({
             "type": "balance.updated",
@@ -657,16 +607,100 @@ pub fn try_daily_grant(
         })
         .to_string(),
     );
+}
 
+/// A lazy grant written inside a ledger transaction.
+struct LazyGrant {
+    plan: z_billing_core::Plan,
+    amount: i64,
+    balance: i64,
+}
+
+/// The daily grant the account is due: signup granted, nothing granted yet
+/// on `now`'s UTC day and a positive plan amount.
+fn daily_grant_due(
+    account: &z_billing_core::Account,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<i64> {
+    account.signup_grant_at?;
+    if let Some(last_grant) = account.last_daily_grant_at {
+        if last_grant.date_naive() >= now.date_naive() {
+            return None;
+        }
+    }
+    let amount = daily_grant_amount(&account.current_plan());
+    (amount > 0).then_some(amount)
+}
+
+/// Check eligibility on the locked account row and, if due, credit the daily
+/// grant and stamp `last_daily_grant_at` in the ledger's transaction.
+async fn grant_daily(
+    ledger: &mut Ledger<'_>,
+    user_id: &UserId,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Option<LazyGrant>, ApiError> {
+    let Some(account) = ledger.get_account(user_id).await? else {
+        return Ok(None);
+    };
+    let Some(amount) = daily_grant_due(&account, now) else {
+        return Ok(None);
+    };
+    let tx = CreditTransaction::daily_grant(*user_id, amount, account.balance_cents + amount);
+    let balance = ledger.add_credits(user_id, amount, &tx).await?;
+    let patch = AccountPatch {
+        last_daily_grant_at: Some(now),
+        ..AccountPatch::default()
+    };
+    ledger.update_account(user_id, &patch).await?;
+    Ok(Some(LazyGrant {
+        plan: account.current_plan(),
+        amount,
+        balance,
+    }))
+}
+
+/// Check if the account is eligible for a daily grant and issue it if so.
+///
+/// Returns the new balance if a grant was issued, or None if not eligible.
+/// Uses the lazy approach: credits are granted on first use of the day.
+/// Previous days' unused daily credits are NOT carried over — you only get
+/// today's grant when you show up.
+///
+/// On PostgreSQL the check, the credit and the `last_daily_grant_at` stamp
+/// run in one transaction holding the account row lock, so concurrent calls
+/// grant a day once. The stamp is a field patch, never a balance write. The
+/// balance broadcast goes out only after the commit. `account` is the
+/// caller's unlocked snapshot and only short-circuits the hot path.
+///
+/// # Errors
+/// Returns an error if the store or the transaction fails; nothing is granted then.
+pub async fn try_daily_grant(
+    store: &dyn Store,
+    balance_tx: &tokio::sync::broadcast::Sender<String>,
+    account: &z_billing_core::Account,
+) -> Result<Option<i64>, ApiError> {
+    let now = chrono::Utc::now();
+    if daily_grant_due(account, now).is_none() {
+        return Ok(None);
+    }
+
+    let user_id = account.user_id;
+    let mut ledger = Ledger::begin_unclaimed(store).await?;
+    let Some(grant) = grant_daily(&mut ledger, &user_id, now).await? else {
+        return Ok(None);
+    };
+    ledger.commit().await?;
+
+    broadcast_balance(balance_tx, &user_id, grant.balance);
     tracing::info!(
         user_id = %user_id,
-        plan = ?plan,
-        amount_cents = %amount,
-        new_balance = %balance,
+        plan = ?grant.plan,
+        amount_cents = %grant.amount,
+        new_balance = %grant.balance,
         "Daily credit grant issued"
     );
 
-    Ok(Some(balance))
+    Ok(Some(grant.balance))
 }
 
 /// Whether the lazy monthly backstop must skip because the current billing
@@ -707,20 +741,13 @@ fn monthly_allowance_due(
     (amount > 0).then_some(amount)
 }
 
-/// A monthly allowance written by [`grant_monthly_allowance`].
-struct MonthlyGrant {
-    plan: z_billing_core::Plan,
-    amount: i64,
-    balance: i64,
-}
-
 /// Check eligibility on the locked account row and, if due, credit the
 /// allowance and stamp `last_monthly_grant_at` in the ledger's transaction.
 async fn grant_monthly_allowance(
     ledger: &mut Ledger<'_>,
-    user_id: &z_billing_core::UserId,
+    user_id: &UserId,
     now: chrono::DateTime<chrono::Utc>,
-) -> Result<Option<MonthlyGrant>, ApiError> {
+) -> Result<Option<LazyGrant>, ApiError> {
     let Some(account) = ledger.get_account(user_id).await? else {
         return Ok(None);
     };
@@ -739,13 +766,14 @@ async fn grant_monthly_allowance(
     let tx = CreditTransaction::monthly_allowance(*user_id, amount, account.balance_cents + amount);
     let balance = ledger.add_credits(user_id, amount, &tx).await?;
 
-    // Re-read so the full-row write keeps the balance add_credits just set.
-    let mut updated = ledger.get_account(user_id).await?.unwrap_or(account);
-    updated.last_monthly_grant_at = Some(now);
-    updated.updated_at = now;
-    ledger.put_account(&updated).await?;
+    // Stamp only the timestamp; the balance add_credits set is never rewritten.
+    let patch = AccountPatch {
+        last_monthly_grant_at: Some(now),
+        ..AccountPatch::default()
+    };
+    let updated = ledger.update_account(user_id, &patch).await?;
 
-    Ok(Some(MonthlyGrant {
+    Ok(Some(LazyGrant {
         plan: updated.current_plan(),
         amount,
         balance,
@@ -784,33 +812,16 @@ pub async fn try_monthly_allowance(
     };
     ledger.commit().await?;
 
-    let MonthlyGrant {
-        plan,
-        amount,
-        balance,
-    } = grant;
-
-    // Broadcast balance update
-    #[allow(clippy::cast_precision_loss)]
-    let _ = balance_tx.send(
-        serde_json::json!({
-            "type": "balance.updated",
-            "userId": user_id.to_string(),
-            "balanceCents": balance,
-            "balanceFormatted": format!("${:.2}", balance as f64 / 100.0),
-        })
-        .to_string(),
-    );
-
+    broadcast_balance(balance_tx, &user_id, grant.balance);
     tracing::info!(
         user_id = %user_id,
-        plan = ?plan,
-        amount_cents = %amount,
-        new_balance = %balance,
+        plan = ?grant.plan,
+        amount_cents = %grant.amount,
+        new_balance = %grant.balance,
         "Monthly credit allowance granted"
     );
 
-    Ok(Some(balance))
+    Ok(Some(grant.balance))
 }
 
 /// Request body for the daily grant endpoint.
@@ -839,7 +850,7 @@ pub async fn daily_grant(
         .get_account(&user_id)?
         .ok_or_else(|| ApiError::NotFound("Account not found".into()))?;
 
-    match try_daily_grant(state.store.as_ref(), &state.balance_tx, &account)? {
+    match try_daily_grant(state.store.as_ref(), &state.balance_tx, &account).await? {
         Some(balance) => Ok(Json(serde_json::json!({
             "granted": true,
             "amount_cents": daily_grant_amount(&account.current_plan()),
@@ -902,14 +913,7 @@ pub async fn referral_grant(
     }
 
     // Get or create invitee account
-    let invitee_account = match state.store.get_account(&invitee_id)? {
-        Some(a) => a,
-        None => {
-            let new_account = z_billing_core::Account::new(invitee_id);
-            state.store.put_account(&new_account)?;
-            new_account
-        }
-    };
+    let invitee_account = state.store.get_or_create_account(&invitee_id)?;
 
     // Check if invitee already received a referral bonus
     let already_granted = state.store.has_referral_bonus(&invitee_id)?;
@@ -946,14 +950,7 @@ pub async fn referral_grant(
     );
 
     // Get or create inviter account and determine bonus amount
-    let inviter_account = match state.store.get_account(&inviter_id)? {
-        Some(a) => a,
-        None => {
-            let new_account = z_billing_core::Account::new(inviter_id);
-            state.store.put_account(&new_account)?;
-            new_account
-        }
-    };
+    let inviter_account = state.store.get_or_create_account(&inviter_id)?;
 
     let inviter_amount = referral_grant_amount();
 
@@ -1150,7 +1147,7 @@ mod tests {
         // Period still OPEN (ends in 5 days) and already granted this period.
         let account = crusader_account_open_period(now, now + chrono::Duration::days(5));
         let user_id = account.user_id;
-        store.put_account(&account).unwrap();
+        store.create_account(&account).unwrap();
         store
             .add_credits(
                 &user_id,
@@ -1186,7 +1183,7 @@ mod tests {
         // Even a grant recorded against the ended period must not block the backstop.
         let account = crusader_account_open_period(now, now - chrono::Duration::days(1));
         let user_id = account.user_id;
-        store.put_account(&account).unwrap();
+        store.create_account(&account).unwrap();
         store
             .add_credits(
                 &user_id,

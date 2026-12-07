@@ -2,12 +2,15 @@
 //! the ledger rolls back both. The optional local Store backend retains its
 //! existing non-transactional event receipts and session-level settlement.
 //!
-//! Lazy grants (the monthly allowance backstop) use the same ledger without an
-//! event claim, so their check and grant run under the same account row lock
-//! that `invoice.paid` takes.
+//! Lazy grants (signup, daily and the monthly allowance backstop) use the same
+//! ledger without an event claim, so their check and grant run under the same
+//! account row lock that webhooks take.
+//!
+//! Account writes here never carry a balance: they patch named fields, and
+//! credits move only through `add_credits`' atomic increment.
 use crate::{error::ApiError, AppState};
 use sqlx::{Postgres, Transaction};
-use z_billing_core::{Account, CreditTransaction, UserId};
+use z_billing_core::{Account, AccountPatch, CreditTransaction, UserId};
 use z_billing_store::{postgres::conn, Store};
 
 pub(super) enum Ledger<'s> {
@@ -53,10 +56,31 @@ impl<'s> Ledger<'s> {
             Self::Local(store, _) => store.get_account(id),
         }
     }
-    pub async fn put_account(&mut self, account: &Account) -> z_billing_store::Result<()> {
+    /// Read the account, creating it with a zero balance if absent. On
+    /// PostgreSQL the row stays locked until the ledger commits.
+    pub async fn get_or_create_account(&mut self, id: &UserId) -> z_billing_store::Result<Account> {
         match self {
-            Self::Postgres(tx) => conn::put_account(tx, account).await,
-            Self::Local(store, _) => store.put_account(account),
+            Self::Postgres(tx) => {
+                conn::create_account(tx, &Account::new(*id)).await?;
+                conn::lock_account(tx, id).await?.ok_or_else(|| {
+                    z_billing_store::StoreError::NotFound {
+                        entity: "account",
+                        id: id.to_string(),
+                    }
+                })
+            }
+            Self::Local(store, _) => store.get_or_create_account(id),
+        }
+    }
+    /// Set only the patched fields; balance and lifetime totals are untouched.
+    pub async fn update_account(
+        &mut self,
+        id: &UserId,
+        patch: &AccountPatch,
+    ) -> z_billing_store::Result<Account> {
+        match self {
+            Self::Postgres(tx) => conn::update_account(tx, id, patch).await,
+            Self::Local(store, _) => store.update_account(id, patch),
         }
     }
     pub async fn find_account_by_stripe_customer(

@@ -53,9 +53,13 @@ fn set_plan(harness: &TestHarness, plan: Plan) {
         stripe_subscription_id: None,
         created_at: now,
     });
+    let patch = z_billing_core::AccountPatch {
+        subscription: Some(account.subscription),
+        ..Default::default()
+    };
     harness
         .store
-        .put_account(&account)
+        .update_account(&account.user_id, &patch)
         .expect("Failed to update account plan");
 }
 

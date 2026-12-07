@@ -29,10 +29,10 @@ pub mod pricing;
 pub mod usage;
 
 pub use account::{
-    Account, AutoRefill, Plan, Subscription, SubscriptionStatus, DEFAULT_AUTO_REFILL_AMOUNT_CENTS,
-    DEFAULT_AUTO_REFILL_TRIGGER_CENTS, CRUSADER_PLAN_CREDITS, CRUSADER_PLAN_PRICE_CENTS,
-    MORTAL_PLAN_CREDITS, PRO_PLAN_CREDITS, PRO_PLAN_PRICE_CENTS, SAGE_PLAN_CREDITS,
-    SAGE_PLAN_PRICE_CENTS,
+    Account, AccountPatch, AutoRefill, Plan, Subscription, SubscriptionStatus,
+    CRUSADER_PLAN_CREDITS, CRUSADER_PLAN_PRICE_CENTS, DEFAULT_AUTO_REFILL_AMOUNT_CENTS,
+    DEFAULT_AUTO_REFILL_TRIGGER_CENTS, MORTAL_PLAN_CREDITS, PRO_PLAN_CREDITS, PRO_PLAN_PRICE_CENTS,
+    SAGE_PLAN_CREDITS, SAGE_PLAN_PRICE_CENTS,
 };
 pub use credits::{CreditTransaction, TransactionType};
 pub use error::{BillingError, Result};

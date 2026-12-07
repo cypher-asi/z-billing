@@ -62,7 +62,9 @@ async fn seed(db: &PgPool, customer: &str, period: (DateTime<Utc>, DateTime<Utc>
         created_at: now - Duration::days(90),
     });
     let mut connection = db.acquire().await.unwrap();
-    conn::put_account(&mut connection, &account).await.unwrap();
+    conn::create_account(&mut connection, &account)
+        .await
+        .unwrap();
     account.user_id
 }
 
