@@ -405,3 +405,54 @@ async fn scheduler_status_is_a_protected_constant_not_a_provider_check() {
     response.assert_status_ok();
     response.assert_json(&json!({"status":"ok","schedulerEnabled":true}));
 }
+
+#[sqlx::test(migrations = "../z-billing-store/migrations")]
+#[ignore = "requires disposable PostgreSQL"]
+async fn signed_paid_order_cannot_overwrite_a_storefront_delivery(db: sqlx::PgPool) {
+    let owner: uuid::Uuid = sqlx::query_scalar("INSERT INTO compat_customers(zero_user_id,stripe_customer_id) VALUES ('buyer','cus_buyer') RETURNING billing_id")
+        .fetch_one(&db).await.unwrap();
+    let config = ServiceConfig {
+        stripe_api_key: Some("fixture".into()),
+        stripe_webhook_secret: Some("fixture-signature".into()),
+        payments_internal_token: Some("orders-only".into()),
+        ..Default::default()
+    };
+    let app = TestServer::new(create_router(AppState::new(
+        Arc::new(PgStore::new(db)),
+        config,
+    )))
+    .unwrap();
+    let deliver = |event_id| {
+        let event=json!({"id":event_id,"type":"payment_intent.succeeded","data":{"object":{"id":"pi_pack","amount":499,"amount_received":1,"customer":"cus_buyer","metadata":{"product":"pack","walletAddress":"WALLET","userId":"untrusted","sku":"blue"}}}}).to_string();
+        let t = chrono::Utc::now().timestamp();
+        let tag = z_billing_service::crypto::hmac_sha256_hex(
+            "fixture-signature",
+            &format!("{t}.{event}"),
+        );
+        app.post("/webhooks/stripe")
+            .add_header("stripe-signature", format!("t={t},v1={tag}"))
+            .text(event)
+    };
+    deliver("evt_pack_1").await.assert_status_ok();
+    let list = || {
+        app.get("/internal/orders?zeroUserId=buyer")
+            .add_header("X-Internal-Token", "orders-only")
+    };
+    let initial = list().await.json::<serde_json::Value>();
+    let paid = &initial["orders"][0];
+    assert_eq!(paid["userId"], json!(owner));
+    assert_eq!(paid["amountCents"], 499);
+    assert_eq!(paid["status"], "paid");
+    assert_eq!(paid["walletAddress"], "wallet");
+    assert_eq!(paid["details"], json!({"sku":"blue"}));
+    let confirmed=app.post("/internal/orders").add_header("X-Internal-Token","orders-only").json(&json!({"zeroUserId":"buyer","stripePaymentIntentId":"pi_pack","product":"pack","amountCents":499,"walletAddress":"wallet","status":"delivered","transactionHash":"chain-confirmation"})).await;
+    confirmed.assert_status_ok();
+    let delivered = &confirmed.json::<serde_json::Value>()["order"];
+    assert_eq!(delivered["id"], paid["id"]);
+    assert_eq!(delivered["status"], "delivered");
+    assert!(delivered["deliveredAt"].is_string());
+    for id in ["evt_pack_1", "evt_pack_retry"] {
+        deliver(id).await.assert_json(&json!({"received":true}));
+    }
+    list().await.assert_json(&json!({"orders":[delivered]}));
+}
