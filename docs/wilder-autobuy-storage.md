@@ -15,3 +15,11 @@ Fixture tests (set `DATABASE_URL` to the disposable PostgreSQL instance):
 ```sh
 cargo test --locked --offline -p z-billing-service --lib compat::wilder_autobuys -- --ignored
 ```
+
+## Explicit worker execution
+
+`POST /internal/wilder-packs/run-scheduler` requires the dedicated payments internal token and an explicit `WILDER_PACKS_SCHEDULER_ENABLED=true`. No timer starts when the service boots. Keep the flag off in environments that must not contact a payment provider. The worker claims at most 50 due plans, advances their schedules and processes at most five at once. `succeeded` counts workers that recorded an outcome, not only delivered purchases.
+
+Each occurrence has a durable unique key based on the plan UUID and the advanced UTC timestamp. A restart does not automatically retry unfinished external effects. On ambiguous charge, mint or refund results, reconcile the Stripe intent and provider fulfillment record before releasing a claim. A refund request alone is not proof that the customer was refunded. Unlike the reference, the worker does not blindly submit a refund after a lost fulfillment response: minting may already have succeeded. These safeguards cannot make an external HTTP service transactional.
+
+The local tests use Wiremock for every provider call and a disposable PostgreSQL instance; they do not prove processor acceptance of live credentials, refunds, or blockchain delivery. Run `cargo test --locked --offline -p z-billing-service --lib compat::scheduler -- --include-ignored` with the disposable `DATABASE_URL` set.
