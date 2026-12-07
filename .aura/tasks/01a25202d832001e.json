@@ -1,0 +1,12 @@
+{
+  "id": "01a25202d832001e",
+  "title": "COO9: Verify adapter on landed fix SHA",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-the-adapter-on-the-landed-q21-sha_8bf6869f.plan.md",
+  "items": [],
+  "summary": "q21 has not landed yet. At 19:37 UTC, zpay `main` was still at q20 (`30176556`), and GitHub showed no PR for `aura/vercel-build-table-eng67`.",
+  "updated_ms": 1796672274776,
+  "created_ms": 1796672247858
+}
