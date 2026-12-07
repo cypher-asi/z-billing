@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "HTTP API service for z-billing"
+default-run = "z-billing-service"
 
 [[bin]]
 name = "z-billing-service"
