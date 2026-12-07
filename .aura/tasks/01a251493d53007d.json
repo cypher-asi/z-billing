@@ -1,0 +1,11 @@
+{
+  "id": "01a251493d53007d",
+  "title": "COO9: Restore missing source handoff",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "REV80: The most useful review cases are **equal-rank order replay**, **the timestamp used for Stripe idempotency**, and **what the scheduler counts as success**. I verified the following against archive revision `f3a8008bb075626a5e2bf8c4b5126304a82c8851`. These are reference behaviors, not findings that the Rust port or its docs are wrong.",
+  "updated_ms": 1796662127446,
+  "created_ms": 1796660084051
+}
