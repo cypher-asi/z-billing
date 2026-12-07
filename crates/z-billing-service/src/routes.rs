@@ -101,12 +101,13 @@ pub fn create_router(state: AppState) -> Router {
         .layer(ConcurrencyLimitLayer::new(API_MAX_CONCURRENT_REQUESTS));
 
     // zOS-compatible subscription routes (path-mapped from zos frontend billing module)
-    let zos_subscription_routes = Router::new()
-        .route("/zero-pro", post(subscriptions::subscribe_zero_pro))
-        .route("/status", get(subscriptions::status_zero_pro))
-        .route("/cancel", post(subscriptions::cancel_zero_pro));
+    let zos_subscription_routes = crate::compat::subscriptions::mutations()
+        .route("/status", get(subscriptions::status_zero_pro));
 
     Router::new()
+        .merge(crate::compat::payment_methods::routes())
+        .merge(crate::compat::credits::routes())
+        .route("/internal/billing/top-og-candidates", crate::compat::top_og_candidates::get_report("SELECT zero_user_id, type, status, current_period_end, first_subscribed_at FROM compat_subscriptions"))
         .route("/internal/billing/subscription-payments", get(crate::compat::subscription_payments::report))
         // Checkout result pages (public, served as static HTML)
         .route("/checkout/success", get(checkout_pages::success))

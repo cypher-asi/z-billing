@@ -80,6 +80,16 @@ pub async fn stripe_webhook(
         "Received Stripe webhook"
     );
 
+    if webhook.event_type == "checkout.session.completed"
+        && webhook.data.object.pointer("/metadata/type").and_then(|v| v.as_str()) == Some("credits")
+    {
+        // Unlike the native dispatcher, this ledger claims the settlement atomically by
+        // session and payment intent. Two different event IDs still produce one grant.
+        crate::compat::credits::complete_checkout(&state, &webhook.data.object, None).await
+            .map_err(|error| ApiError::Internal(format!("Credit checkout not settled: {error:?}")))?;
+        return Ok(Json(WebhookResponse { received: true }));
+    }
+
     // Replay protection: reject if this event was already processed
     if state.store.has_webhook_event(&webhook.id)? {
         tracing::warn!(event_id = %webhook.id, "Duplicate Stripe webhook event, skipping");
@@ -368,12 +378,19 @@ async fn handle_checkout_completed(
         grant.commit().await.map_err(db_error)?;
         (balance, tx)
     } else {
-        let account = state.store.get_account(&user_id)?
-            .ok_or_else(|| ApiError::NotFound(format!("Account not found for user {user_id_str}")))?;
-        let balance = account.balance_cents.checked_add(credits_amount)
-            .ok_or_else(|| ApiError::BadRequest("Credit balance overflow".into()))?;
-        let tx = purchase(balance);
-        (state.store.add_credits(&user_id, credits_amount, &tx)?, tx)
+        let Some(tx) = state.store.settle_native_checkout(
+            session_id,
+            &user_id,
+            credits_amount,
+            format!(
+                "Purchased ${:.2} credits via Stripe (session: {})",
+                amount_total as f64 / 100.0,
+                session_id
+            ),
+        )? else {
+            return Ok(());
+        };
+        (tx.balance_after_cents, tx)
     };
 
     // Broadcast balance update to WebSocket clients

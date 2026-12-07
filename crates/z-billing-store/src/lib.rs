@@ -224,6 +224,22 @@ pub trait Store: Send + Sync {
     // Compound Operations
     // =========================================================================
 
+    /// Claim a Stripe checkout session and commit its purchase in one operation.
+    /// Returns the committed ledger entry, or `None` if the session was already settled.
+    ///
+    /// # Errors
+    ///
+    /// Fails without crediting if atomic settlement is unsupported or cannot complete.
+    fn settle_native_checkout(
+        &self,
+        _session_id: &str,
+        _user_id: &UserId,
+        _amount_cents: i64,
+        _description: String,
+    ) -> Result<Option<CreditTransaction>> {
+        Err(StoreError::Database("atomic native checkout settlement unsupported".into()))
+    }
+
     /// Process a usage event: deduct credits and record transaction atomically.
     ///
     /// Returns the new balance after deduction.

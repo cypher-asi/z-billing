@@ -156,7 +156,7 @@ pub(crate) async fn report(
     })?;
     let ids: Vec<_> = page.customer_ids().collect();
     // Never attribute an invoice by email or an ambiguous customer mapping.
-    let rows: Vec<(String, String)> = sqlx::query_as("SELECT stripe_customer_id, min(user_id::text) FROM accounts WHERE stripe_customer_id = ANY($1) GROUP BY stripe_customer_id HAVING count(*) = 1")
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT stripe_customer_id, zero_user_id FROM compat_customers WHERE stripe_customer_id = ANY($1)")
         .bind(&ids).fetch_all(db).await?;
     Ok(axum::Json(transform_page(
         page,
