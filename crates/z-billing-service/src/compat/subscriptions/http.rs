@@ -126,10 +126,25 @@ async fn compat_status(
 ) -> Result<Json<serde_json::Value>, CompatError> {
     // Explicit projection: no processor operation keys or internal flags in responses.
     let subscription: Option<serde_json::Value> = sqlx::query_scalar(
-        "SELECT jsonb_build_object('type', type, 'status', status, 'stripeSubscriptionId', stripe_subscription_id,
-         'currentPeriodEnd', current_period_end, 'subscribedAt', subscribed_at, 'firstSubscribedAt', first_subscribed_at,
-         'cancelledAt', cancelled_at) FROM compat_subscriptions WHERE zero_user_id=$1 AND type=$2 AND stripe_subscription_id IS NOT NULL"
-    ).bind(user).bind(kind).fetch_optional(super::pool(state)?).await?;
+        r#"SELECT jsonb_build_object(
+            'id', s.id, 'userId', c.billing_id, 'type', s.type,
+            'stripeSubscriptionId', s.stripe_subscription_id, 'status', s.status,
+            'latestPaymentIntentId', s.latest_payment_intent_id,
+            'currentPeriodEnd', to_char(s.current_period_end AT TIME ZONE 'UTC', $3),
+            'firstSubscribedAt', to_char(s.first_subscribed_at AT TIME ZONE 'UTC', $3),
+            'subscribedAt', to_char(s.subscribed_at AT TIME ZONE 'UTC', $3),
+            'cancelledAt', to_char(s.cancelled_at AT TIME ZONE 'UTC', $3),
+            'createdAt', to_char(s.created_at AT TIME ZONE 'UTC', $3),
+            'updatedAt', to_char(s.updated_at AT TIME ZONE 'UTC', $3))
+        FROM compat_subscriptions s JOIN compat_customers c USING (zero_user_id)
+        WHERE s.zero_user_id=$1 AND s.type=$2
+          AND (s.stripe_subscription_id IS NOT NULL OR s.status IS NOT NULL)"#,
+    )
+    .bind(user)
+    .bind(kind)
+    .bind(r#"YYYY-MM-DD"T"HH24:MI:SS.MS"Z""#)
+    .fetch_optional(super::pool(state)?)
+    .await?;
     Ok(Json(serde_json::json!({"subscription": subscription})))
 }
 

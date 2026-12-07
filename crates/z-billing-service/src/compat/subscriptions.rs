@@ -131,7 +131,8 @@ impl<'a> Stripe<'a> {
         let mut req = self
             .client
             .request(method, format!("{}/v1/{path}", self.origin))
-            .bearer_auth(self.key);
+            .bearer_auth(self.key)
+            .header("Stripe-Version", crate::compat::STRIPE_VERSION);
         if !fields.is_empty() {
             req = req.form(fields)
         }
@@ -146,7 +147,7 @@ impl<'a> Stripe<'a> {
     }
 }
 fn timestamp(value: Option<&Value>) -> Option<DateTime<Utc>> {
-    DateTime::from_timestamp(value?.as_i64()?, 0)
+    DateTime::from_timestamp(value?.as_i64().filter(|seconds| *seconds != 0)?, 0)
 }
 fn active(status: &str, end: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
     status == "active"

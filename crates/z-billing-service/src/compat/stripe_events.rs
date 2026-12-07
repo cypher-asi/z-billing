@@ -17,7 +17,7 @@ fn text(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
 }
 fn timestamp(v: Option<&Value>) -> Option<DateTime<Utc>> {
-    DateTime::from_timestamp(v?.as_i64()?, 0)
+    DateTime::from_timestamp(v?.as_i64().filter(|seconds| *seconds != 0)?, 0)
 }
 fn invalid() -> CompatError {
     CompatError::new(

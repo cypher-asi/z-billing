@@ -32,7 +32,7 @@ The four `/api/payment-methods` routes use the payments customer mapping. A miss
 
 `/api/credits/tiers`, `/api/credits/checkout-session`, `/api/credits/balance`, and `/api/credits/debit` are separate from `/v1/credits/*`: the former count credit units, not native balance cents. Credit settlement uses the saved quote's amount, currency, customer, and credit units rather than trusting webhook metadata for an award. Unknown quotes and payment mismatches fail without acknowledgment so a premature delivery can be retried. This differs intentionally from the reference's acknowledgment of an unknown checkout. Distinct signed event IDs for the same session grant only once. Debit tests verify user-token ownership despite a conflicting body identity, internal-token requirements, atomic affordability, and current balance on reference replay.
 
-`/internal/billing/top-og-candidates` is mounted with a strict future-period test for cancelled subscriptions. The underlying selection and sorting were verified against `subscription-data.ts`; the HTTP timestamp representation is provisional pending the internal route adapter. No historical records are imported by these migrations. Validation and upstream error envelopes are not uniformly identical to Fastify's.
+`/internal/billing/top-og-candidates` is mounted with a strict future-period test for cancelled subscriptions. The underlying selection and sorting were verified against `subscription-data.ts`; the verified HTTP adapter returns the date as an ISO timestamp with three fractional digits and a trailing `Z`. No historical records are imported by these migrations. Validation and upstream error envelopes are not uniformly identical to Fastify's.
 
 ## Auth, order recovery, and Wilder owner APIs
 

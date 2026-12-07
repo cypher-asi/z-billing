@@ -79,6 +79,7 @@ struct Calculation {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Purchase {
+    wild_spent: Option<serde_json::Number>,
     success: bool,
     packs_purchased: Option<i32>,
     blockchain_tx_hash: Option<String>,
@@ -211,6 +212,7 @@ impl Provider {
                     packs_purchased: p.packs_purchased,
                     amount_charged_cents: Some(0),
                     wild_price_usd: Some("0".into()),
+                    wild_spent: p.wild_spent.map(|n| n.to_string()),
                     blockchain_tx_hash: p.blockchain_tx_hash,
                     ..Outcome::default()
                 }
@@ -299,6 +301,7 @@ impl Provider {
                     .expect("fixed Stripe path"),
             )
             .bearer_auth(key)
+            .header("Stripe-Version", crate::compat::STRIPE_VERSION)
             .header("Idempotency-Key", &job.idempotency_key)
             .form(&form);
         let intent = match req.send().await {
@@ -367,6 +370,7 @@ impl Provider {
             .client
             .post(self.stripe.join("refunds").expect("fixed Stripe path"))
             .bearer_auth(key)
+            .header("Stripe-Version", crate::compat::STRIPE_VERSION)
             .header("Idempotency-Key", format!("autobuy-refund-{}", pi.id))
             .form(&[("payment_intent", &pi.id)]);
         match response::<Refund>(req).await {

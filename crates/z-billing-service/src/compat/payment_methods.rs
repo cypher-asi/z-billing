@@ -123,6 +123,7 @@ impl<'a> Stripe<'a> {
     async fn send<T: DeserializeOwned>(&self, request: RequestBuilder) -> Result<T, CompatError> {
         let response = request
             .bearer_auth(self.key)
+            .header("Stripe-Version", crate::compat::STRIPE_VERSION)
             .send()
             .await
             .map_err(|_| stripe_error())?;

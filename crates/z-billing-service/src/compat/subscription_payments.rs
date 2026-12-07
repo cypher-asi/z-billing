@@ -127,6 +127,13 @@ pub(crate) async fn report(
     axum::extract::Query(query): axum::extract::Query<ReportQuery>,
 ) -> Result<axum::Json<ReportPage>, super::CompatError> {
     use axum::http::StatusCode;
+    if query.start_ts >= query.end_ts {
+        return Err(super::CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "startTs must be less than endTs",
+        ));
+    }
     let key = state
         .config
         .stripe_api_key
@@ -143,7 +150,12 @@ pub(crate) async fn report(
     let client = reqwest::Client::new();
     let page = fetch_page(
         "https://api.stripe.com",
-        |url| client.get(url).bearer_auth(key),
+        |url| {
+            client
+                .get(url)
+                .bearer_auth(key)
+                .header("Stripe-Version", crate::compat::STRIPE_VERSION)
+        },
         &query,
     )
     .await
