@@ -1,0 +1,12 @@
+{
+  "id": "01a251797b5e0010",
+  "title": "COO9: Finish local adapter verification",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/check-the-merged-billing-adapter-revision_1723aa23.plan.md",
+  "items": [],
+  "summary": "**The merged-revision adapter gate is blocked.** For `cypher-asi/zbilling`, local `main` and cached `origin/main` both point to `da66585`, which contains neither `api/billing.rs` nor `vercel.json`. Neither the local Vercel build nor the signed raw-body route check ran against a merged adapter.",
+  "updated_ms": 1796663273413,
+  "created_ms": 1796663245662
+}
