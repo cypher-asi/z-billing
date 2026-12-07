@@ -261,6 +261,52 @@ impl Plan {
        └─────────────────────────────────────────────────────┘
 ```
 
+### Monthly Allowance: Exactly Once per Billing Period
+
+Two paths grant the `monthly_allowance` ledger entry:
+
+- **`invoice.paid`** (Stripe webhook) is the main path. `subscription_create`
+  and `subscription_cycle` invoices grant the plan allowance for the period
+  the invoice pays for. `subscription_update` invoices grant a prorated top-up.
+- **The lazy backstop** (`try_monthly_allowance`) runs on balance checks. It
+  grants once 30 days have passed since `last_monthly_grant_at`, unless the
+  stored billing period is still open and has already received an allowance.
+  It also covers free (Mortal) accounts and a renewal whose webhook never
+  arrived.
+
+The backstop can fire in the gap between a renewal and its `invoice.paid`,
+which is usually about an hour. Before this fix, `invoice.paid` then granted
+the full allowance again.
+
+**Decision:** `invoice.paid` deducts what the invoice's period has already
+received. The backstop stays.
+
+- The period start comes from the plan line's `period.start`. When that is
+  missing, `invoice.period_end` is used, which equals the new period's start.
+- A full invoice grants `max(plan_credits - granted_since_period_start, 0)`.
+  If the backstop got there first, the invoice grants nothing. If the plan
+  went up at renewal, the invoice grants the difference.
+- On PostgreSQL both paths lock the account row (`SELECT … FOR UPDATE`) before
+  they read the period's grants. Each checks and grants in one transaction:
+  the webhook event claim, the ledger entry and the `last_monthly_grant_at`
+  stamp commit together. Notifications go out only after the commit.
+  Concurrent backstop runs and webhook deliveries therefore run one at a time.
+  Each sees what the others committed.
+- Duplicate deliveries of an event are dropped by the event-ID claim. A
+  different event for the same period finds the allowance already granted.
+
+The rejected alternative was to stop the backstop for active subscriptions.
+That would remove the cover for a lost renewal. It would also still
+double-grant past-due subscriptions that renew late.
+
+Known limits:
+
+- A backstop that fires during a renewal uses the stored plan. A downgrade at
+  renewal can therefore receive the old, higher allowance for that one period,
+  never more than once.
+- The optional local RocksDB store has no transactions, so these concurrency
+  guarantees do not apply to it.
+
 ## AutoRefill
 
 Automatic credit purchases when balance drops below a threshold.
