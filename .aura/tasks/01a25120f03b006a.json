@@ -1,0 +1,11 @@
+{
+  "id": "01a25120f03b006a",
+  "title": "COO9: Read the archive from the exact Downloads path",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "The exact path was denied: `sandbox violation: path /home/n3o/Downloads/zero-payments-server-main.zip escapes workspace root`. I could not verify the SHA-256, embedded commit ID, or billing contract. Nothing was changed or committed.",
+  "updated_ms": 1796657450338,
+  "created_ms": 1796657442875
+}
