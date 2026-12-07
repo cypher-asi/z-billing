@@ -1,0 +1,30 @@
+{
+  "id": "01a251649c38008d",
+  "title": "Read docs/vercel-rust-preview.md, README, manifests and append runtime-fit and review gate details per active plan: act…",
+  "state": "running",
+  "agent_id": "33161fae0ffd3211a79b4e72b3a837832072c0f5699c7ad9f0e62fbfd0289151",
+  "agent_name": "implement #212",
+  "assignee": "implement",
+  "parent": "01a25161b8c40087",
+  "plan": ".aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md",
+  "items": [
+    {
+      "id": "1",
+      "content": "Locate and read documentation, manifests and isolated probe evidence.",
+      "state": "completed"
+    },
+    {
+      "id": "2",
+      "content": "Append runtime fit, check results and review gate.",
+      "state": "in_progress"
+    },
+    {
+      "id": "3",
+      "content": "Check the appended documentation against the permitted files.",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796661901858,
+  "created_ms": 1796661877816,
+  "tool_use_id": "call_f2adcb86dde24ed2bff50a90bedcc939"
+}

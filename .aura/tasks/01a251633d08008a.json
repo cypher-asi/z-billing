@@ -1,0 +1,31 @@
+{
+  "id": "01a251633d08008a",
+  "title": "Create self-contained Cargo package in examples/vercel-rust-smoke/ with its own [workspace], lockfile, api/health.rs as…",
+  "state": "completed",
+  "agent_id": "a517c8c14abeaf014912265018a00c3ddd45758fb72135e2a1dba58c1fee6397",
+  "agent_name": "rust-engineer #650",
+  "assignee": "rust-engineer",
+  "parent": "01a25161b8c40087",
+  "plan": ".aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md",
+  "items": [
+    {
+      "id": "inspect",
+      "content": "Check the checkout, Cargo setup, and runtime API.",
+      "state": "completed"
+    },
+    {
+      "id": "create",
+      "content": "Create the standalone health binary, test, and lockfile.",
+      "state": "completed"
+    },
+    {
+      "id": "verify",
+      "content": "Run the requested checks and report their outputs.",
+      "state": "completed"
+    }
+  ],
+  "summary": "Created `examples/vercel-rust-smoke/` as a standalone Cargo package with its own `[workspace]` and `Cargo.lock`. Its `health` binary at `api/health.rs` uses `vercel_runtime` 2.4.1. The deterministic test calls the handler without starting a server and verifies HTTP 200, `Content-Type: application/json`, and the exact body `{\"status\":\"ok\"}`.",
+  "updated_ms": 1796661869294,
+  "created_ms": 1796661787912,
+  "tool_use_id": "call_494a682b8ac74c9a88b8b59ba172b1e6"
+}

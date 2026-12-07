@@ -1,0 +1,12 @@
+{
+  "id": "01a2516110090086",
+  "title": "COO9: Set up Vercel",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md",
+  "items": [],
+  "summary": "**Vercel Functions is the intended Rust runtime.** The current Axum service is not ready for a Vercel test deployment as-is: it has no `api/` function entry point. Connection status is unverified: this checkout has no local project link, and `vercel whoami` failed before identifying an account. That does not rule out a remote Git integration.",
+  "updated_ms": 1796661688417,
+  "created_ms": 1796661645321
+}

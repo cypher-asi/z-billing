@@ -1,0 +1,28 @@
+{
+  "id": "01a25161b8c40087",
+  "title": "Implement the plan in `.aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md`. Read it first. Your todo lis…",
+  "state": "running",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "record",
+      "content": "Correct the runtime record and document observed connection status.",
+      "state": "completed"
+    },
+    {
+      "id": "probe",
+      "content": "Prepare and locally test an isolated Rust health function.",
+      "state": "completed"
+    },
+    {
+      "id": "readiness",
+      "content": "Record runtime-fit limits, test results and the review gate.",
+      "state": "in_progress"
+    }
+  ],
+  "updated_ms": 1796661873399,
+  "created_ms": 1796661688516
+}
