@@ -1,0 +1,11 @@
+{
+  "id": "01a251493d53007d",
+  "title": "COO9: Restore missing source handoff",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "ENG66 is not reachable from this channel, so I couldn’t relay the acknowledgment. Only the manifest is confirmed received; the scheduler source remains unverified.",
+  "updated_ms": 1796660737737,
+  "created_ms": 1796660084051
+}
