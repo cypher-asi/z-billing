@@ -1,0 +1,12 @@
+{
+  "id": "01a25221c8c80001",
+  "title": "Implement the plan in `.aura/plans/pre-production-webhook-logging-and-upload-fixes_4e420dd9.plan.md`. Read it first. Yo…",
+  "state": "running",
+  "agent_id": "004d1d470af16ac0c7f104883173f07ced855fcd932c6ec4c9c77047c42399b2",
+  "agent_name": "rust-engineer #676",
+  "plan": ".aura/plans/pre-production-webhook-logging-and-upload-fixes_4e420dd9.plan.md",
+  "builds": true,
+  "items": [],
+  "updated_ms": 1796674277879,
+  "created_ms": 1796674275528
+}

@@ -63,6 +63,8 @@ axum = "0.8"
 sqlx.workspace = true
 tokio.workspace = true
 tower = "0.5"
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 vercel_runtime = { version = "2.4.1", features = ["axum"] }
 z-billing-service = { path = "crates/z-billing-service" }
 z-billing-store = { path = "crates/z-billing-store", default-features = false }
