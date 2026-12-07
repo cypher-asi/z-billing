@@ -1,0 +1,12 @@
+{
+  "id": "01a2517aca1c0015",
+  "title": "COO9: Land adapter and verify merged revision",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/land-the-tested-adapter-through-review_2e2fe7a3.plan.md",
+  "items": [],
+  "summary": "Adapter candidate `6c8529c` was never submitted to `cypher-asi/zpay`: GitHub shows no associated PR, and the candidate branch is absent from the remote. GitHub access is not the blocker; the current identity has repository admin access.",
+  "updated_ms": 1796663373589,
+  "created_ms": 1796663331356
+}

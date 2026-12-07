@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "vercel-rust-smoke"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "health"
+path = "api/health.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+vercel_runtime = "2"
+
+[dev-dependencies]
+http-body-util = "0.1"

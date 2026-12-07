@@ -1,0 +1,12 @@
+{
+  "id": "01a25186ec250021",
+  "title": "COO9: Resume adapter review and verification",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/queue-the-recovered-adapter-and-verify-its-merge_f54ef392.plan.md",
+  "items": [],
+  "summary": "The owner’s confirmation clears the deployment blocker for normal review. Candidate `1c266d0` is ready for the `cypher-asi/zpay` merge queue; it has not yet merged.",
+  "updated_ms": 1796664148909,
+  "created_ms": 1796664126501
+}
