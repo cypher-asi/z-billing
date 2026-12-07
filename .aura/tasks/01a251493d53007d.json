@@ -1,0 +1,11 @@
+{
+  "id": "01a251493d53007d",
+  "title": "COO9: Restore missing source handoff",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "Recovery confirmed. I answered the separate scheduler request with the route responses, recurring UTC schedule calculation, and persistence rules from the pinned source. The key distinction for q9: a failed run increments `failureCount` and, when `shouldPause` is true, sets status to `failed`, **not** `paused`. A skipped run clears `retryCount` but preserves `failureCount`. These are reference be…",
+  "updated_ms": 1796661321183,
+  "created_ms": 1796660084051
+}
