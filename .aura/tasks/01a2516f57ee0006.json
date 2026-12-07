@@ -1,0 +1,30 @@
+{
+  "id": "01a2516f57ee0006",
+  "title": "Implement and run repeatable script (and helper if needed) under scripts/ for local binary Vercel bridge against fresh …",
+  "state": "running",
+  "agent_id": "e0845317b6f551b99b777243da58d1b2ed3bdef306baab7615cb662268de3d9a",
+  "agent_name": "tests #41",
+  "assignee": "tests",
+  "parent": "01a2516b901f0000",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [
+    {
+      "id": "1",
+      "content": "Inspect bridge, SDK and local test prerequisites",
+      "state": "in_progress"
+    },
+    {
+      "id": "2",
+      "content": "Implement isolated disposable smoke test",
+      "state": "pending"
+    },
+    {
+      "id": "3",
+      "content": "Run test and report observed results",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796662584949,
+  "created_ms": 1796662581230,
+  "tool_use_id": "call_3e3b7824c6b14914a70e8fc3ec06622e"
+}
