@@ -1,0 +1,13 @@
+{
+  "id": "01a25202564b001d",
+  "title": "Implement the plan in `.aura/plans/fix-cargo-configuration-for-offline-vercel-packa_5e549664.plan.md`. Read it first. Y…",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/fix-cargo-configuration-for-offline-vercel-packa_5e549664.plan.md",
+  "builds": true,
+  "items": [],
+  "summary": "I'm blocked on the merge queue, so the landed-binary check can't run yet. The fix (`14ce1ac102b1c219b2f48cab2df71e2ea92cf024` on `aura/vercel-build-table-eng67`) is pushed to `cypher-asi/zpay`. The queue accepted it over an hour ago, but it still hasn't opened a PR, and `main` is still at q20 (`301765567c2a51d698db43a252dd83011a188dfc`). I won't open or merge a PR by hand.",
+  "updated_ms": 1796672237168,
+  "created_ms": 1796672214603
+}
