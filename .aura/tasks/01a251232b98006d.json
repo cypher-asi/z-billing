@@ -1,0 +1,11 @@
+{
+  "id": "01a251232b98006d",
+  "title": "COO9: Retry verification from the workspace copy",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "**Stripe webhook — `POST /webhooks/stripe`.** Verify `stripe-signature` against the **raw request bytes** using `STRIPE_WEBHOOK_SECRET`. Missing signature returns `400 {\"error\":\"Missing signature\"}`; verification failure returns `400 {\"error\":\"Webhook Error: <message>\"}`. After dispatch, return `200 {\"received\":true}`. Handled events: `checkout.session.completed`, `customer.subscription.{created,…",
+  "updated_ms": 1796657833566,
+  "created_ms": 1796657589144
+}
