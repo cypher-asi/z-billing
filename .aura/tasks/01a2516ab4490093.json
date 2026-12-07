@@ -1,0 +1,33 @@
+{
+  "id": "01a2516ab4490093",
+  "title": "Implement the plan in `.aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md`. Read it first. Y…",
+  "state": "open",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "adapter",
+      "content": "Implement the billing function entrypoint, routing and deployment guards.",
+      "state": "in_progress"
+    },
+    {
+      "id": "integration",
+      "content": "Exercise signed and modified raw-body requests through the adapter with disposable PostgreSQL.",
+      "state": "pending"
+    },
+    {
+      "id": "package",
+      "content": "Run the local Vercel build and inspect generated routing and function artifacts.",
+      "state": "pending"
+    },
+    {
+      "id": "handoff",
+      "content": "Record verified results and gaps, review the diff and hand off for main safely.",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796662448052,
+  "created_ms": 1796662277193
+}
