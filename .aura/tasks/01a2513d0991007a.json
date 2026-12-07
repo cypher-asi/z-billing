@@ -1,0 +1,11 @@
+{
+  "id": "01a2513d0991007a",
+  "title": "COO9: Verify deployment keys in the reference archive",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "`firstSubscribedAt` is returned as a **UTC ISO 8601 string with three fractional digits and `Z`**, not Unix seconds or milliseconds. The route does no explicit timestamp conversion. Its exact success path in `src/routes/internal.ts:37–39` is:",
+  "updated_ms": 1796659635490,
+  "created_ms": 1796659284369
+}
