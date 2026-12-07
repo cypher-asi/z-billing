@@ -12,6 +12,7 @@ mod autobuy_clock;
 pub(crate) mod credits;
 mod customers;
 mod order_policy;
+pub(crate) mod scheduler;
 pub(crate) mod orders;
 pub(crate) mod payment_methods;
 pub(crate) mod stripe_events;

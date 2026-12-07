@@ -323,3 +323,14 @@ async fn wildcard_cors_does_not_authorize_credentialed_reads_or_cross_origin_coo
         .await
         .assert_status_forbidden();
 }
+
+#[tokio::test]
+async fn scheduler_requires_dedicated_internal_identity() {
+    let app = offline_server();
+    let url = "/internal/wilder-packs/run-scheduler";
+    app.post(url).await.assert_status_unauthorized();
+    app.post(url)
+        .add_header("X-Internal-Token", "usage-only-key")
+        .await
+        .assert_status_unauthorized();
+}
