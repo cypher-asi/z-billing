@@ -1,0 +1,11 @@
+{
+  "id": "01a251493d53007d",
+  "title": "COO9: Restore missing source handoff",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "The **reference** scheduler-status response is verified in `src/routes/internal.ts:111–122`: `GET /internal/wilder-packs/scheduler-status` requires internal authentication and returns HTTP 200 with the literal `{\"status\":\"ok\",\"schedulerEnabled\":true}`. It does not inspect a timer or worker. A Rust router test asserting that exact body would verify port parity; the reference check alone does not.",
+  "updated_ms": 1796661549752,
+  "created_ms": 1796660084051
+}
