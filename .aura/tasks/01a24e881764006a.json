@@ -1,0 +1,26 @@
+{
+  "id": "01a24e881764006a",
+  "title": "COO9: Verify actual gateway billing calls from gateway source",
+  "state": "running",
+  "agent_id": "1d8d5242fc8c5045042730905f05abaf54a8ba0a9503655634075e8fd798a53b",
+  "agent_name": "explorer #134",
+  "items": [
+    {
+      "id": "locate",
+      "content": "Locate gateway source and identify revision.",
+      "state": "in_progress"
+    },
+    {
+      "id": "trace",
+      "content": "Trace gateway billing requests and failure paths if available.",
+      "state": "pending"
+    },
+    {
+      "id": "report",
+      "content": "Report verified anchors or precise access limits.",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796613875614,
+  "created_ms": 1796613871460
+}
