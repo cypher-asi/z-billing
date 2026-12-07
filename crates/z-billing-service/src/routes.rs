@@ -101,8 +101,7 @@ pub fn create_router(state: AppState) -> Router {
         .layer(ConcurrencyLimitLayer::new(API_MAX_CONCURRENT_REQUESTS));
 
     // zOS-compatible subscription routes (path-mapped from zos frontend billing module)
-    let zos_subscription_routes = crate::compat::subscriptions::mutations()
-        .route("/status", get(subscriptions::status_zero_pro));
+    let zos_subscription_routes = crate::compat::subscriptions::mutations();
 
     Router::new()
         .merge(crate::compat::payment_methods::routes())

@@ -247,3 +247,47 @@ async fn debit_binds_owner_and_replay_returns_current_balance(db: sqlx::PgPool) 
     bob.assert_status_ok();
     assert_eq!(bob.json::<serde_json::Value>()["balance"], 9);
 }
+
+#[sqlx::test(migrations = "../z-billing-store/migrations")]
+#[ignore = "requires disposable PostgreSQL"]
+async fn subscription_status_never_substitutes_another_product_or_owner(db: sqlx::PgPool) {
+    use jsonwebtoken::{encode, EncodingKey, Header};
+    sqlx::query("INSERT INTO compat_customers VALUES ('caller','cus_a'),('other','cus_other')")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO compat_subscriptions(zero_user_id,type,status,stripe_subscription_id) VALUES ('caller','ZERO','active','sub_zero'),('other','WILDER','active','sub_private')").execute(&db).await.unwrap();
+    let config = ServiceConfig {
+        auth_cookie_secret: Some("fixture-secret".into()),
+        ..Default::default()
+    };
+    let app = TestServer::new(create_router(AppState::new(
+        Arc::new(PgStore::new(db)),
+        config,
+    )))
+    .unwrap();
+    let header = Header {
+        kid: Some("jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP".into()),
+        ..Default::default()
+    };
+    let jwt = encode(
+        &header,
+        &json!({"id":"caller"}),
+        &EncodingKey::from_secret(b"fixture-secret"),
+    )
+    .unwrap();
+    let bearer = format!("Bearer {jwt}");
+    let get = |url| app.get(url).add_header("authorization", bearer.as_str());
+    let zero = get("/api/subscriptions/status").await;
+    zero.assert_status_ok();
+    assert_eq!(
+        zero.json::<serde_json::Value>()["subscription"]["stripeSubscriptionId"],
+        "sub_zero"
+    );
+    get("/api/subscriptions/status?type=WILDER&zeroUserId=other")
+        .await
+        .assert_json(&json!({"subscription":null}));
+    get("/api/subscriptions/status?type=OTHER")
+        .await
+        .assert_status_bad_request();
+}
