@@ -1,0 +1,30 @@
+{
+  "id": "01a252021b43001c",
+  "title": "Wait for commit 14ce1ac102b1c219b2f48cab2df71e2ea92cf024 to be an ancestor of origin/main using git fetch. When it is, …",
+  "state": "running",
+  "agent_id": "bb38679edbd5364a5307e8ba4974a46e9eb63867949469eee22c3a9b2c731899",
+  "agent_name": "engineer #86",
+  "assignee": "engineer",
+  "parent": "01a251f402680000",
+  "plan": ".aura/plans/fix-cargo-configuration-for-offline-vercel-packa_5e549664.plan.md",
+  "items": [
+    {
+      "id": "merge",
+      "content": "Fetch origin/main and identify the first-parent merge.",
+      "state": "completed"
+    },
+    {
+      "id": "build",
+      "content": "Archive the selected files and run the offline build in fresh scratch.",
+      "state": "completed"
+    },
+    {
+      "id": "verify",
+      "content": "Verify build output, run the bridge test, and clean scratch.",
+      "state": "completed"
+    }
+  ],
+  "updated_ms": 1796672666787,
+  "created_ms": 1796672199491,
+  "tool_use_id": "call_e63cf7ba2e5f48c9aa5fcd6d617dcd68"
+}
