@@ -1,0 +1,30 @@
+{
+  "id": "01a2511ad955005f",
+  "title": "COO9: Read local reference ZIP",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [
+    {
+      "id": "1",
+      "content": "Verify read access to the designated ZIP",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "2",
+      "content": "Digest and commit metadata unavailable: sandbox denied archive access",
+      "state": "cancelled"
+    },
+    {
+      "id": "3",
+      "content": "API inventory deferred until the original ZIP is accessible",
+      "state": "cancelled"
+    }
+  ],
+  "summary": "The sandbox denied access to `~/Downloads/zero-payments-server-main.zip`. Please attach the original ZIP to the assignment without unpacking or re-zipping it, so its SHA-256 identifies the exact reference file.",
+  "updated_ms": 1796657056356,
+  "created_ms": 1796657043797
+}
