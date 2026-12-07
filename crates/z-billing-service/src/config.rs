@@ -121,7 +121,7 @@ impl ServiceConfig {
                 .ok()
                 .filter(|s| !s.is_empty()),
             service_api_key: std::env::var("SERVICE_API_KEY").ok().filter(|s| !s.is_empty()),
-            payments_internal_token: std::env::var("PAYMENTS_INTERNAL_TOKEN").ok().filter(|s| !s.is_empty()),
+            payments_internal_token: std::env::var("PAYMENTS_INTERNAL_TOKEN").ok().filter(|s| !s.is_empty()).or_else(|| std::env::var("INTERNAL_SERVICE_TOKEN").ok().filter(|s| !s.is_empty())),
             admin_api_key: std::env::var("ADMIN_API_KEY").ok().filter(|s| !s.is_empty()),
             lago_api_url,
             lago_api_key,
@@ -148,7 +148,8 @@ impl ServiceConfig {
             zos_api_url: std::env::var("ZOS_API_URL").ok().filter(|s| !s.is_empty()),
             zos_api_internal_token: std::env::var("ZOS_API_INTERNAL_TOKEN")
                 .ok()
-                .filter(|s| !s.is_empty()),
+                .filter(|s| !s.is_empty())
+                .or_else(|| std::env::var("INTERNAL_SERVICE_TOKEN").ok().filter(|s| !s.is_empty())),
             mixpanel_token: std::env::var("MIXPANEL_PROJECT_TOKEN")
                 .ok()
                 .filter(|s| !s.is_empty()),

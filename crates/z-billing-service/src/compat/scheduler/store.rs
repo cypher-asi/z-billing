@@ -1,12 +1,25 @@
 use super::{Job, Outcome};
 use crate::compat::{
-    autobuy_clock::{first_run, Frequency},
+    autobuy_clock::{advance, Frequency},
     CompatError,
 };
 use axum::http::StatusCode;
-use chrono::{DateTime, NaiveTime, Utc};
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
-use std::time::Duration;
+
+fn next_run(
+    now: DateTime<Utc>,
+    frequency: Frequency,
+    hour: u32,
+    delay: u32,
+) -> Option<DateTime<Utc>> {
+    Some(
+        advance(now, frequency)?
+            .date_naive()
+            .and_hms_opt(hour, delay, 0)?
+            .and_utc(),
+    )
+}
 
 fn setting(name: &str, max: u32, fallback: u32) -> u32 {
     std::env::var(name)
@@ -20,13 +33,7 @@ pub(super) async fn claim(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<Job>, C
     let reset_hour = setting("WILDER_PACKS_DAILY_RESET_HOUR_UTC", 23, 0);
     let delay = setting("WILDER_PACKS_AUTOBUY_DELAY_MINUTES", 59, 1);
     let next = |frequency| {
-        first_run(
-            now,
-            NaiveTime::from_hms_opt(reset_hour, 0, 0).unwrap(),
-            Duration::from_secs(u64::from(delay) * 60),
-            frequency,
-        )
-        .ok_or_else(|| {
+        next_run(now, frequency, reset_hour, delay).ok_or_else(|| {
             CompatError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "SCHEDULE_OVERFLOW",
@@ -66,7 +73,7 @@ pub(super) async fn claim(db: &PgPool, now: DateTime<Utc>) -> Result<Vec<Job>, C
 pub(super) async fn finish(db: &PgPool, job: &Job, outcome: &Outcome) -> Result<(), CompatError> {
     let success = match (outcome.status, outcome.hard_failure) {
         ("success", false) => true,
-        ("skipped", false) | ("failed", true) => false,
+        ("skipped", false) | ("failed", _) => false,
         _ => {
             return Err(CompatError::new(
                 StatusCode::CONFLICT,
@@ -100,7 +107,11 @@ pub(super) async fn finish(db: &PgPool, job: &Job, outcome: &Outcome) -> Result<
     .bind(job.id)
     .bind(outcome.status)
     .bind(&outcome.wild_price_usd)
-    .bind(outcome.packs_requested)
+    .bind(if success {
+        outcome.packs_purchased
+    } else {
+        outcome.packs_requested
+    })
     .bind(outcome.packs_purchased)
     .bind(outcome.amount_charged_cents)
     .bind(&outcome.stripe_payment_intent_id)
@@ -113,16 +124,15 @@ pub(super) async fn finish(db: &PgPool, job: &Job, outcome: &Outcome) -> Result<
     .await?;
     // Increment from the locked current row, not the snapshot at claim time.
     // Owner cancellation/pause and subsequent schedule edits must survive.
-    sqlx::query("UPDATE wilder_packs_autobuys SET last_run_at=now(), updated_at=now(),
+    sqlx::query("UPDATE wilder_packs_autobuys SET last_run_at=CASE WHEN $5 THEN now() ELSE last_run_at END, updated_at=now(),
             total_packs_purchased=total_packs_purchased+$2, total_usd_spent_cents=total_usd_spent_cents+$3,
-            consecutive_failures=CASE WHEN $4 THEN consecutive_failures+1 WHEN $5 THEN 0 ELSE consecutive_failures END,
-            retry_count=CASE WHEN $5 THEN 0 ELSE retry_count END,
-            status=CASE WHEN $4 AND status='active' THEN 'failed' ELSE status END,
-            paused_at=CASE WHEN $4 AND status='active' THEN now() ELSE paused_at END
+            consecutive_failures=CASE WHEN $6 THEN consecutive_failures+1 WHEN $5 THEN 0 ELSE consecutive_failures END,
+            retry_count=CASE WHEN $6 THEN retry_count ELSE 0 END,
+            status=CASE WHEN $4 AND status='active' THEN 'failed' ELSE status END
             WHERE id=$1")
             .bind(job.id).bind(if success { i64::from(outcome.packs_purchased.unwrap_or(0)) } else { 0 })
             .bind(if success { outcome.amount_charged_cents.unwrap_or(0) } else { 0 })
-            .bind(outcome.hard_failure).bind(success).execute(&mut *tx).await?;
+            .bind(outcome.hard_failure).bind(success).bind(outcome.status == "failed").execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -137,6 +147,22 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         "2028-07-14T23:59:59Z".parse().unwrap()
+    }
+
+    #[test]
+    fn before_reset_advances_a_full_period_then_sets_the_clock() {
+        use super::{next_run, Frequency::*};
+        let before = "2025-01-31T02:30:45.123Z".parse().unwrap();
+        for (freq, expected) in [
+            (Daily, "2025-02-01T04:05:00Z"),
+            (Weekly, "2025-02-07T04:05:00Z"),
+            (Monthly, "2025-03-03T04:05:00Z"),
+        ] {
+            assert_eq!(
+                next_run(before, freq, 4, 5),
+                Some(expected.parse().unwrap())
+            );
+        }
     }
 
     async fn seed(db: &PgPool, count: i32) {
@@ -202,8 +228,17 @@ mod tests {
     async fn finish_race_and_state_transitions(db: PgPool) {
         seed(&db, 5).await;
         let jobs = claim(&db, now()).await.unwrap();
+        // Mutate the live counters after claim so a snapshot-based finish cannot pass.
+        sqlx::query(
+            "UPDATE wilder_packs_autobuys SET consecutive_failures=3, retry_count=2,
+            last_run_at='2001-01-01Z', total_packs_purchased=10, total_usd_spent_cents=20",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
         let success = Outcome {
             status: "success",
+            packs_requested: Some(5),
             packs_purchased: Some(2),
             amount_charged_cents: Some(123),
             ..Default::default()
@@ -234,16 +269,22 @@ mod tests {
         finish(&db, &jobs[4], &uncertain).await.unwrap();
         assert!(finish(&db, &jobs[4], &uncertain).await.is_err());
         for (i, expected) in [
-            (0, ("active", 2, 123, 0)),
-            (1, ("active", 0, 0, 0)),
-            (2, ("failed", 0, 0, 1)),
-            (3, ("cancelled", 0, 0, 1)),
-            (4, ("failed", 0, 0, 1)),
+            (0, ("active", 12, 143, 0, 0)),
+            (1, ("active", 10, 20, 3, 0)),
+            (2, ("failed", 10, 20, 4, 2)),
+            (3, ("cancelled", 10, 20, 4, 2)),
+            (4, ("failed", 10, 20, 4, 2)),
         ] {
-            let row: (String,i64,i64,i32) = sqlx::query_as("SELECT status,total_packs_purchased,total_usd_spent_cents,consecutive_failures FROM wilder_packs_autobuys WHERE id=$1")
-                .bind(jobs[i].id).fetch_one(&db).await.unwrap();
-            assert_eq!((row.0.as_str(), row.1, row.2, row.3), expected);
+            let row: (String,i64,i64,i32,i32,bool,bool) = sqlx::query_as("SELECT status,total_packs_purchased,total_usd_spent_cents,consecutive_failures,retry_count,
+                CASE WHEN $2 THEN last_run_at=c.completed_at ELSE last_run_at='2001-01-01Z' END,paused_at IS NULL
+                FROM wilder_packs_autobuys a JOIN wilder_autobuy_scheduler_claims c ON c.autobuy_id=a.id WHERE a.id=$1")
+                .bind(jobs[i].id).bind(i == 0).fetch_one(&db).await.unwrap();
+            assert_eq!((row.0.as_str(), row.1, row.2, row.3, row.4), expected);
+            assert!(row.5 && row.6);
         }
+        let packs: (i32, i32) = sqlx::query_as("SELECT packs_requested,packs_purchased FROM wilder_packs_autobuy_runs WHERE autobuy_id=$1")
+            .bind(jobs[0].id).fetch_one(&db).await.unwrap();
+        assert_eq!(packs, (2, 2));
         let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM wilder_packs_autobuy_runs")
             .fetch_one(&db)
             .await
