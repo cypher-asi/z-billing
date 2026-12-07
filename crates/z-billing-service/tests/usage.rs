@@ -211,10 +211,9 @@ async fn report_xai_llm_usage_uses_grok_rates_and_provider() {
 
     response.assert_status_ok();
     let body: serde_json::Value = response.json();
-    // Base xAI cost: 125 input + 125 output = 250 cents. Existing z-billing
-    // LLM markup adds 20%, so the direct calculated charge is 300 cents.
-    assert_eq!(body["cost_cents"], 300);
-    assert_eq!(body["balance_cents"], 9700);
+    // Long-context input and output each cost 250 cents, before the 20% markup.
+    assert_eq!(body["cost_cents"], 600);
+    assert_eq!(body["balance_cents"], 9400);
 
     let event = harness
         .store
@@ -574,7 +573,8 @@ async fn quote_usage_calculates_llm_cost_without_account_mutation() {
 
     response.assert_status_ok();
     let body: serde_json::Value = response.json();
-    assert_eq!(body["cost_cents"], 2_100);
+    // Long-context GPT-5.4: (500 input + 2,250 output) cents plus 20%.
+    assert_eq!(body["cost_cents"], 3_300);
     assert_eq!(body["currency"], "USD_CENTS");
     assert!(harness
         .store
@@ -605,7 +605,8 @@ async fn quote_usage_calculates_cheaper_xai_grok_build_cost() {
 
     response.assert_status_ok();
     let body: serde_json::Value = response.json();
-    assert_eq!(body["cost_cents"], 240);
+    // Long-context Grok Build: (200 input + 200 output) cents plus 20%.
+    assert_eq!(body["cost_cents"], 480);
     assert_eq!(body["currency"], "USD_CENTS");
     assert!(harness
         .store

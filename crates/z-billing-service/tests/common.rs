@@ -6,11 +6,29 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum_test::TestServer;
+use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use tempfile::TempDir;
 
 use z_billing_core::UserId;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::RocksStore;
+
+// Exercise the zOS JWT path with a signing secret used only by the test server.
+const TEST_SECRET: &str = "integration-test-signing-secret-only";
+const ZOS_KID: &str = "jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP";
+
+fn signed_user_header(user_id: &UserId) -> String {
+    let mut header = Header::new(Algorithm::HS256);
+    header.kid = Some(ZOS_KID.into());
+    let claims = serde_json::json!({"id": user_id.to_string()});
+    let token = encode(
+        &header,
+        &claims,
+        &EncodingKey::from_secret(TEST_SECRET.as_bytes()),
+    )
+    .expect("failed to sign test user JWT");
+    format!("Bearer {token}")
+}
 
 /// Test harness containing everything needed for integration tests.
 pub struct TestHarness {
@@ -43,7 +61,7 @@ impl TestHarness {
             data_dir: temp_dir.path().to_string_lossy().to_string(),
             auth_base_url: "http://localhost".into(),
             auth_audience: "z-billing".into(),
-            auth_cookie_secret: None,
+            auth_cookie_secret: Some(TEST_SECRET.into()),
             service_api_key: Some(service_api_key.clone()),
             admin_api_key: Some("test-admin-key".to_string()),
             lago_api_url: None,
@@ -81,7 +99,7 @@ impl TestHarness {
 
     /// Get the authorization header for user authentication.
     pub fn user_auth_header(&self) -> String {
-        format!("Bearer test-token:{}", self.test_user_id)
+        signed_user_header(&self.test_user_id)
     }
 
     /// Get the admin API key header value.
@@ -91,8 +109,7 @@ impl TestHarness {
 
     /// Get a different user's auth header (for testing isolation).
     pub fn other_user_auth_header() -> String {
-        let other_user = UserId::generate();
-        format!("Bearer test-token:{}", other_user)
+        signed_user_header(&UserId::generate())
     }
 }
 
