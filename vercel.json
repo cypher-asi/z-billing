@@ -1,0 +1,5 @@
+{
+  "outputDirectory": "vercel-static",
+  "git": { "deploymentEnabled": false },
+  "routes": [{ "src": "/.*", "dest": "/api/billing" }]
+}
