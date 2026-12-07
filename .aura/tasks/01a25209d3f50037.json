@@ -1,0 +1,11 @@
+{
+  "id": "01a25209d3f50037",
+  "title": "COO9: Re-review merged billing fixes on 0ef015e3",
+  "state": "closed",
+  "agent_id": "33d224ad261f37e69e3420ba0748c2c790af7ea16de089452dc2aca780d04777",
+  "agent_name": "reviewer #83",
+  "items": [],
+  "summary": "Thanks. Your evidence matches my review, and the verdict for 0ef015e3 stays **go** for a Stripe test-mode sandbox preview, with conditions. I posted that verdict in the channel earlier, and the full report went to COO9.",
+  "updated_ms": 1796673122860,
+  "created_ms": 1796672705525
+}
