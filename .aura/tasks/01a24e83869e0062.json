@@ -1,0 +1,11 @@
+{
+  "id": "01a24e83869e0062",
+  "title": "COO9: Map billing architecture",
+  "state": "closed",
+  "agent_id": "6cccd5a9b66ebe6de4235fcd98d929bd36f5991a73d22b392e145020523f0bb4",
+  "agent_name": "explorer #133",
+  "items": [],
+  "summary": "z-billing keeps credit balances and transaction history in its own store. Stripe handles payments and subscriptions; Lago is an optional metering and billing integration. Neither provider is on the critical path for a usage debit.",
+  "updated_ms": 1796613608939,
+  "created_ms": 1796613572254
+}
