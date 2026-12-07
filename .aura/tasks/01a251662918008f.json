@@ -1,0 +1,31 @@
+{
+  "id": "01a251662918008f",
+  "title": "Read-only audit of Rust runtime env lookups in crates and docs (no live values, env files, credential access). Return e…",
+  "state": "completed",
+  "agent_id": "8502107026c6f36ba0d888d13ec12209c1ae02d733c2733286a4e8698cf009c7",
+  "agent_name": "explorer #152",
+  "assignee": "explorer",
+  "parent": "01a25161b8c40087",
+  "plan": ".aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md",
+  "items": [
+    {
+      "id": "a",
+      "content": "Locate Rust runtime lookups across workspaces",
+      "state": "completed"
+    },
+    {
+      "id": "b",
+      "content": "Trace fallback and failure paths; compare docs and tests",
+      "state": "completed"
+    },
+    {
+      "id": "c",
+      "content": "Report names and behavior without values",
+      "state": "completed"
+    }
+  ],
+  "summary": "**`DATABASE_URL` is the only environment variable required to start the default service build.** The README also marks `SERVICE_API_KEY` required, but the binary starts without it; requests that require native service authentication then fail. With the optional `rocksdb-backend` feature, even `DATABASE_URL` can be omitted. PostgreSQL-backed payments operations still need PostgreSQL.",
+  "updated_ms": 1796662124348,
+  "created_ms": 1796661979416,
+  "tool_use_id": "call_843d252cc28f4752b0c180815425ab80"
+}
