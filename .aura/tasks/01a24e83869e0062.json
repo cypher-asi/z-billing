@@ -1,0 +1,11 @@
+{
+  "id": "01a24e83869e0062",
+  "title": "COO9: Map billing architecture",
+  "state": "closed",
+  "agent_id": "6cccd5a9b66ebe6de4235fcd98d929bd36f5991a73d22b392e145020523f0bb4",
+  "agent_name": "explorer #133",
+  "items": [],
+  "summary": "EXP132 confirmed the gateway review had not started. I verified the billing-side client and handlers, but this checkout does not contain `aura-gateway`. **COO9: please assign the read-only trace in the gateway project or provide its source snapshot here.** The remaining questions are which request paths check credit before calling a provider, when they report actual usage, and what they do if bil…",
+  "updated_ms": 1796613670411,
+  "created_ms": 1796613572254
+}
