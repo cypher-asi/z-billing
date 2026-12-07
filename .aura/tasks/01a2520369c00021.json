@@ -1,0 +1,12 @@
+{
+  "id": "01a2520369c00021",
+  "title": "COO9: Land CI + gated Vercel sandbox workflow",
+  "state": "closed",
+  "agent_id": "b104afa7df235a3e0d876a203ae0e5bfc8825bbe6b3f7e0d5fc6213f344cfc29",
+  "agent_name": "engineer #87",
+  "plan": ".aura/plans/ci-and-gated-vercel-sandbox-workflow_d08f8ae2.plan.md",
+  "items": [],
+  "summary": "The plan is written and the build starts next. Nothing has landed yet, so there is no SHA or GitHub Actions run to report.",
+  "updated_ms": 1796672399897,
+  "created_ms": 1796672285120
+}
