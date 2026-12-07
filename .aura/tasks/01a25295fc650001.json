@@ -1,0 +1,11 @@
+{
+  "id": "01a25295fc650001",
+  "title": "COO9: Safely unblock local main",
+  "state": "closed",
+  "agent_id": "b62f6f9ca4c20cb90e3d99e9b6c6150faeff83b8cb5a7c45a51bf07682f919b2",
+  "agent_name": "engineer #104",
+  "items": [],
+  "summary": "Blocked: my workspace instructions require me to leave the user’s shared checkout at `/home/n3o/code/zpay` untouched. I made no changes, created no stash, and did not fast-forward `main`. The shared checkout’s status and HEAD remain unverified. Please route this to an operator authorized to work in that checkout.",
+  "updated_ms": 1796681977209,
+  "created_ms": 1796681890917
+}
