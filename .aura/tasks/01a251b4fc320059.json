@@ -1,0 +1,35 @@
+{
+  "id": "01a251b4fc320059",
+  "title": "Implement the plan in `.aura/plans/verify-merged-zpay-adapter-30176556_f0a0cc36.plan.md`. Read it first. Your todo list…",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-merged-zpay-adapter-30176556_f0a0cc36.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "build",
+      "content": "Ran the exact q20 offline build; @vercel/rust failed reading build.target before emitting a function.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "test",
+      "content": "No executable emitted; signed, modified and replayed requests cannot be tested against the package.",
+      "state": "cancelled"
+    },
+    {
+      "id": "report",
+      "content": "Report SHA-specific results and hosted-ingress limits to review.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "`cypher-asi/zpay` main is still at q20 (`301765567c2a51d698db43a252dd83011a188dfc`). The offline package build failed, so the webhook checks were **not run**. Deployment remains a no-go.",
+  "updated_ms": 1796667267298,
+  "created_ms": 1796667145266
+}

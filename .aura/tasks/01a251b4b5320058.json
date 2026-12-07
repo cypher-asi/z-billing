@@ -1,0 +1,12 @@
+{
+  "id": "01a251b4b5320058",
+  "title": "COO9: Verify merged adapter SHA",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-merged-zpay-adapter-30176556_f0a0cc36.plan.md",
+  "items": [],
+  "summary": "Confirmed that `cypher-asi/zpay` main points to q20 merge `301765567c2a51d698db43a252dd83011a188dfc`. The plan targets that exact commit: build it offline with synthetic Vercel settings, then test the emitted executable against disposable PostgreSQL using signed, one-byte-modified, and replayed webhook requests.",
+  "updated_ms": 1796667145182,
+  "created_ms": 1796667127090
+}
