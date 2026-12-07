@@ -6,7 +6,55 @@
   "agent_name": "rust-engineer #676",
   "plan": ".aura/plans/pre-production-webhook-logging-and-upload-fixes_4e420dd9.plan.md",
   "builds": true,
-  "items": [],
-  "updated_ms": 1796674277879,
+  "items": [
+    {
+      "id": "vercelignore",
+      "content": "Add allowlist .vercelignore, verify with git check-ignore, ship on its own branch",
+      "state": "completed"
+    },
+    {
+      "id": "logging",
+      "content": "Initialize logging and ship",
+      "state": "completed"
+    },
+    {
+      "id": "local-pg",
+      "content": "Start disposable local PostgreSQL cluster",
+      "state": "completed"
+    },
+    {
+      "id": "store-conn",
+      "content": "Extract connection-level operations and delegate PgStore",
+      "state": "completed",
+      "assignee": "implement",
+      "task": "01a25222bd950003"
+    },
+    {
+      "id": "ledger",
+      "content": "Create transaction ledger and after-commit notices",
+      "state": "completed"
+    },
+    {
+      "id": "handlers",
+      "content": "Route Stripe webhook through transaction and deferred notices",
+      "state": "completed"
+    },
+    {
+      "id": "tests",
+      "content": "Add rollback and concurrent native webhook integration tests plus store test",
+      "state": "completed"
+    },
+    {
+      "id": "verify-ship",
+      "content": "Run safe local tests, lint and ship webhook change",
+      "state": "in_progress"
+    },
+    {
+      "id": "report",
+      "content": "Collect merge SHAs from origin/main and report to COO9",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796675151604,
   "created_ms": 1796674275528
 }

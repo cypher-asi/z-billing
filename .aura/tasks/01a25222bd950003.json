@@ -1,0 +1,32 @@
+{
+  "id": "01a25222bd950003",
+  "title": "Implement store-conn todo exactly per .aura/plans/pre-production-webhook-logging-and-upload-fixes_4e420dd9.plan.md line…",
+  "state": "failed",
+  "agent_id": "b77177906d7f101bace18e888bbe43fbdfbb9197bd167465a588599b19ae8166",
+  "agent_name": "implement #239",
+  "assignee": "implement",
+  "parent": "01a25221c8c80001",
+  "plan": ".aura/plans/pre-production-webhook-logging-and-upload-fixes_4e420dd9.plan.md",
+  "plan_todo": "store-conn",
+  "items": [
+    {
+      "id": "1",
+      "content": "Read store-conn requirements and existing queries",
+      "state": "completed"
+    },
+    {
+      "id": "2",
+      "content": "Implement connection-level functions and preserve pool behavior",
+      "state": "pending"
+    },
+    {
+      "id": "3",
+      "content": "Check changes offline and report signatures",
+      "state": "pending"
+    }
+  ],
+  "summary": "ran out of time: it stopped after 9 minutes without a reply",
+  "updated_ms": 1796674908213,
+  "created_ms": 1796674338197,
+  "tool_use_id": "call_0e54facd0a6f453d8fa0e9242a16ea58"
+}
