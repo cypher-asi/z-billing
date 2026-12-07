@@ -95,9 +95,48 @@ fn parse_cancel(body: &[u8]) -> Result<Cancel, CompatError> {
         .map_err(|_| invalid())
 }
 
+/// Native accounts only have a ZERO subscription. Never answer a WILDER
+/// request with native ZERO data, even when both products use the same login.
+async fn status(
+    State(state): State<Arc<AppState>>,
+    owner: Owner,
+    query: Result<axum::extract::Query<Cancel>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let Ok(axum::extract::Query(query)) = query else {
+        return invalid().into_response();
+    };
+    let none = Json(serde_json::json!({"subscription": null}));
+    match owner {
+        Owner::Native(auth) if query.kind() == "ZERO" => {
+            native::status_zero_pro(State(state), auth)
+                .await
+                .into_response()
+        }
+        Owner::Native(_) => none.into_response(),
+        Owner::Compat(User(id)) => compat_status(&state, &id, query.kind())
+            .await
+            .into_response(),
+    }
+}
+
+async fn compat_status(
+    state: &AppState,
+    user: &str,
+    kind: &str,
+) -> Result<Json<serde_json::Value>, CompatError> {
+    // Explicit projection: no processor operation keys or internal flags in responses.
+    let subscription: Option<serde_json::Value> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('type', type, 'status', status, 'stripeSubscriptionId', stripe_subscription_id,
+         'currentPeriodEnd', current_period_end, 'subscribedAt', subscribed_at, 'firstSubscribedAt', first_subscribed_at,
+         'cancelledAt', cancelled_at) FROM compat_subscriptions WHERE zero_user_id=$1 AND type=$2 AND stripe_subscription_id IS NOT NULL"
+    ).bind(user).bind(kind).fetch_optional(super::pool(state)?).await?;
+    Ok(Json(serde_json::json!({"subscription": subscription})))
+}
+
 pub(crate) fn mutations() -> axum::Router<Arc<AppState>> {
     use axum::routing::post;
     axum::Router::new()
+        .route("/status", axum::routing::get(status))
         .route("/zero-pro", post(zero_pro))
         .route("/cancel", post(cancel_subscription))
 }
