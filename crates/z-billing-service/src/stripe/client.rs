@@ -482,7 +482,7 @@ impl StripeClient {
         self.handle_response(response).await
     }
 
-    /// Verify a webhook signature and parse the event.
+    /// Verify a webhook signature with a five-minute tolerance for clock skew.
     ///
     /// # Arguments
     ///
@@ -491,7 +491,7 @@ impl StripeClient {
     ///
     /// # Returns
     ///
-    /// The verified webhook event, or an error if signature is invalid.
+    /// `Ok(())` if the signature is valid and the timestamp is within tolerance.
     pub fn verify_webhook_signature(
         &self,
         payload: &str,
