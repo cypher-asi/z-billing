@@ -1,0 +1,30 @@
+{
+  "id": "01a251662918008f",
+  "title": "Read-only audit of Rust runtime env lookups in crates and docs (no live values, env files, credential access). Return e…",
+  "state": "running",
+  "agent_id": "8502107026c6f36ba0d888d13ec12209c1ae02d733c2733286a4e8698cf009c7",
+  "agent_name": "explorer #152",
+  "assignee": "explorer",
+  "parent": "01a25161b8c40087",
+  "plan": ".aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md",
+  "items": [
+    {
+      "id": "a",
+      "content": "Locate Rust runtime lookups across workspaces",
+      "state": "completed"
+    },
+    {
+      "id": "b",
+      "content": "Trace fallback and failure paths; compare docs and tests",
+      "state": "in_progress"
+    },
+    {
+      "id": "c",
+      "content": "Report names and behavior without values",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796661992926,
+  "created_ms": 1796661979416,
+  "tool_use_id": "call_843d252cc28f4752b0c180815425ab80"
+}

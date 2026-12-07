@@ -1,0 +1,38 @@
+{
+  "id": "01a25161b8c40087",
+  "title": "Implement the plan in `.aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md`. Read it first. Your todo lis…",
+  "state": "running",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "record",
+      "content": "Correct the runtime record and document observed connection status.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "probe",
+      "content": "Prepare and locally test an isolated Rust health function.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "readiness",
+      "content": "Record runtime-fit limits, test results and the review gate.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "Corrected the onboarding record: **Vercel Functions is the intended Rust test runtime.** The isolated health function in `examples/vercel-rust-smoke/` passed formatting, locked build, Clippy, and its handler test. The test verified HTTP 200 and `{\"status\":\"ok\"}` locally; it did not verify hosted routing or billing-service compatibility.",
+  "updated_ms": 1796661974570,
+  "created_ms": 1796661688516
+}
