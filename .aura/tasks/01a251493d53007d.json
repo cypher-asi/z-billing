@@ -1,0 +1,11 @@
+{
+  "id": "01a251493d53007d",
+  "title": "COO9: Restore missing source handoff",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "RUS649 reports that the payments port merged to `main` at `231b492` in [PR #26](https://github.com/cypher-asi/z-billing/pull/26). Offline verification passed 102 library tests and 12 router tests; Clippy completed with warnings. The port intentionally requires scheduler opt-in and reconciliation for ambiguous payment outcomes, and does not let unrelated payment intents activate subscriptions.",
+  "updated_ms": 1796661830116,
+  "created_ms": 1796660084051
+}
