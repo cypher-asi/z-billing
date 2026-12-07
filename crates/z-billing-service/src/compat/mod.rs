@@ -7,15 +7,18 @@ use axum::{
     Json,
 };
 
-mod auth;
+pub(crate) mod auth;
 mod autobuy_clock;
 pub(crate) mod credits;
 mod customers;
 mod order_policy;
+pub(crate) mod orders;
 pub(crate) mod payment_methods;
+pub(crate) mod stripe_events;
 pub(crate) mod subscription_payments;
 pub(crate) mod subscriptions;
 pub(crate) mod top_og_candidates;
+pub(crate) mod wilder_autobuys;
 
 #[derive(Debug)]
 pub(crate) struct CompatError(StatusCode, &'static str, String);

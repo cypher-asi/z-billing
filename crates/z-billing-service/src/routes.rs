@@ -62,6 +62,7 @@ pub fn create_router(state: AppState) -> Router {
 
     // Build CORS layer
     let cors = build_cors_layer(&cors_origins);
+    let cookie_origins = Arc::new(cors_origins);
 
     let state = Arc::new(state);
 
@@ -104,7 +105,9 @@ pub fn create_router(state: AppState) -> Router {
     let zos_subscription_routes = crate::compat::subscriptions::mutations();
 
     Router::new()
+        .merge(crate::compat::orders::routes())
         .merge(crate::compat::payment_methods::routes())
+        .merge(crate::compat::wilder_autobuys::routes())
         .merge(crate::compat::credits::routes())
         .route("/internal/billing/top-og-candidates", crate::compat::top_og_candidates::get_report("SELECT zero_user_id, type, status, current_period_end, first_subscribed_at FROM compat_subscriptions"))
         .route("/internal/billing/subscription-payments", get(crate::compat::subscription_payments::report))
@@ -124,6 +127,15 @@ pub fn create_router(state: AppState) -> Router {
         .route("/webhooks/lago", post(webhooks::lago_webhook))
         // Global middleware
         .layer(TraceLayer::new_for_http())
+        .layer(axum::middleware::from_fn(move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let origins = Arc::clone(&cookie_origins);
+            async move {
+                if rejects_cross_site_cookie_write(&request, &origins) {
+                    return axum::response::IntoResponse::into_response(axum::http::StatusCode::FORBIDDEN);
+                }
+                next.run(request).await
+            }
+        }))
         .layer(cors)
         .layer(RequestBodyLimitLayer::new(max_body_bytes))
         .layer(TimeoutLayer::new(Duration::from_secs(
@@ -158,10 +170,9 @@ fn build_cors_layer(origins: &[String]) -> CorsLayer {
 
     if origins.iter().any(|o| o == "*") {
         CorsLayer::new()
-            .allow_origin(tower_http::cors::AllowOrigin::mirror_request())
+            .allow_origin(Any)
             .allow_methods(allowed_methods)
             .allow_headers(allowed_headers)
-            .allow_credentials(true)
     } else {
         let origins: Vec<_> = origins.iter().filter_map(|o| o.parse().ok()).collect();
 
@@ -170,5 +181,20 @@ fn build_cors_layer(origins: &[String]) -> CorsLayer {
             .allow_methods(allowed_methods)
             .allow_headers(allowed_headers)
             .allow_credentials(true)
+    }
+}
+
+/// CORS hides responses; it does not prevent simple cross-site form posts.
+fn rejects_cross_site_cookie_write(request: &axum::extract::Request, origins: &[String]) -> bool {
+    use axum::http::{header, Method};
+    let headers = request.headers();
+    if matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+        || !headers.contains_key(header::COOKIE)
+        || headers.get("sec-fetch-site").is_some_and(|v| v == "same-origin") {
+        return false;
+    }
+    match headers.get(header::ORIGIN) {
+        Some(value) => !value.to_str().ok().is_some_and(|origin| origin != "null" && origins.iter().any(|o| o != "*" && o == origin)),
+        None => headers.get("sec-fetch-site").is_some_and(|v| v == "cross-site"),
     }
 }

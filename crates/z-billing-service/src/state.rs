@@ -17,6 +17,9 @@ pub struct AppState {
     /// Service configuration.
     pub config: ServiceConfig,
 
+    /// Issuer-scoped key cache for the separate payments token contract.
+    pub(crate) payments_auth: Arc<crate::compat::auth::PaymentsAuth>,
+
     /// Lago client for usage reporting (optional).
     pub lago: Option<Arc<LagoClient>>,
 
@@ -73,6 +76,7 @@ impl AppState {
 
         Self {
             store,
+            payments_auth: Arc::new(crate::compat::auth::PaymentsAuth::new(&config)),
             config,
             lago,
             stripe,
