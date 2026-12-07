@@ -7,8 +7,8 @@ use axum::http::HeaderMap;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use z_billing_core::{CreditTransaction, Plan, Subscription, SubscriptionStatus};
 use super::webhook_ledger::{Ledger, Notice};
+use z_billing_core::{CreditTransaction, Plan, Subscription, SubscriptionStatus};
 
 use crate::crypto::{constant_time_eq, hmac_sha256_hex};
 use crate::error::ApiError;
@@ -60,15 +60,15 @@ pub async fn stripe_webhook(
 
     if state.config.stripe_webhook_secret.is_none() {
         tracing::error!("Stripe webhook received but STRIPE_WEBHOOK_SECRET not configured");
-        return Err(ApiError::Internal(
-            "Webhook processing unavailable".into(),
-        ));
+        return Err(ApiError::Internal("Webhook processing unavailable".into()));
     }
 
-    stripe.verify_webhook_signature(&body, signature).map_err(|e| {
-        tracing::warn!(error = %e, "Invalid Stripe webhook signature");
-        ApiError::StripeWebhookSignature("Webhook Error: Invalid webhook signature")
-    })?;
+    stripe
+        .verify_webhook_signature(&body, signature)
+        .map_err(|e| {
+            tracing::warn!(error = %e, "Invalid Stripe webhook signature");
+            ApiError::StripeWebhookSignature("Webhook Error: Invalid webhook signature")
+        })?;
 
     // Parse webhook payload
     let webhook: StripeWebhook =
@@ -81,17 +81,29 @@ pub async fn stripe_webhook(
     );
 
     if webhook.event_type == "checkout.session.completed"
-        && webhook.data.object.pointer("/metadata/type").and_then(|v| v.as_str()) == Some("credits")
+        && webhook
+            .data
+            .object
+            .pointer("/metadata/type")
+            .and_then(|v| v.as_str())
+            == Some("credits")
     {
         // This ledger claims the settlement atomically by
         // session and payment intent. Two different event IDs still produce one grant.
-        crate::compat::credits::complete_checkout(&state, &webhook.data.object, None).await
-            .map_err(|error| ApiError::Internal(format!("Credit checkout not settled: {error:?}")))?;
+        crate::compat::credits::complete_checkout(&state, &webhook.data.object, None)
+            .await
+            .map_err(|error| {
+                ApiError::Internal(format!("Credit checkout not settled: {error:?}"))
+            })?;
         return Ok(Json(WebhookResponse { received: true }));
     }
 
-    if crate::compat::stripe_events::dispatch(&state, &webhook).await
-        .map_err(|error| ApiError::Internal(format!("Payments event processing failed: {error:?}")))? {
+    if crate::compat::stripe_events::dispatch(&state, &webhook)
+        .await
+        .map_err(|error| {
+            ApiError::Internal(format!("Payments event processing failed: {error:?}"))
+        })?
+    {
         return Ok(Json(WebhookResponse { received: true }));
     }
 
@@ -112,7 +124,8 @@ pub async fn stripe_webhook(
             handle_payment_succeeded(&webhook.data.object).await?;
         }
         "customer.subscription.created" | "customer.subscription.updated" => {
-            handle_subscription_update(&mut ledger, &mut notices, &webhook.data.object, event_type).await?;
+            handle_subscription_update(&mut ledger, &mut notices, &webhook.data.object, event_type)
+                .await?;
         }
         "customer.subscription.deleted" => {
             handle_subscription_deleted(&mut ledger, &mut notices, &webhook.data.object).await?;
@@ -230,7 +243,10 @@ async fn handle_checkout_completed(
     notices: &mut Vec<Notice>,
     data: &serde_json::Value,
 ) -> Result<(), ApiError> {
-    let mode = data.get("mode").and_then(|v| v.as_str()).unwrap_or("payment");
+    let mode = data
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("payment");
 
     // Subscription checkouts are handled via customer.subscription.created webhook
     // which fires after checkout. Here we just save the stripe_customer_id.
@@ -304,12 +320,16 @@ async fn handle_checkout_completed(
         .unwrap_or(0);
 
     let session_id = session_id
-        .filter(|s| s.strip_prefix("cs_").is_some_and(|id| {
-            !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        }))
+        .filter(|s| {
+            s.strip_prefix("cs_").is_some_and(|id| {
+                !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+        })
         .ok_or_else(|| ApiError::BadRequest("Missing or invalid checkout session ID".into()))?;
     if credits_amount <= 0 || amount_total <= 0 {
-        return Err(ApiError::BadRequest("Checkout amounts must be positive".into()));
+        return Err(ApiError::BadRequest(
+            "Checkout amounts must be positive".into(),
+        ));
     }
 
     let payment_intent = data
@@ -331,20 +351,31 @@ async fn handle_checkout_completed(
         .parse()
         .map_err(|_| ApiError::BadRequest(format!("Invalid user_id: {user_id_str}")))?;
 
-    let purchase = CreditTransaction::purchase(user_id, credits_amount, 0,
-        format!("Purchased ${:.2} credits via Stripe (session: {session_id})", amount_total as f64 / 100.0));
-    let Some(tx) = ledger.settle_checkout(session_id, purchase).await? else { return Ok(()); };
+    let purchase = CreditTransaction::purchase(
+        user_id,
+        credits_amount,
+        0,
+        format!(
+            "Purchased ${:.2} credits via Stripe (session: {session_id})",
+            amount_total as f64 / 100.0
+        ),
+    );
+    let Some(tx) = ledger.settle_checkout(session_id, purchase).await? else {
+        return Ok(());
+    };
     let balance = tx.balance_after_cents;
 
     // Broadcast balance update to WebSocket clients
     #[allow(clippy::cast_precision_loss)]
-    notices.push(Notice::Balance(serde_json::json!({
+    notices.push(Notice::Balance(
+        serde_json::json!({
             "type": "balance.updated",
             "userId": user_id_str,
             "balanceCents": balance,
             "balanceFormatted": format!("${:.2}", balance as f64 / 100.0),
         })
-        .to_string()));
+        .to_string(),
+    ));
 
     tracing::info!(
         user_id = %user_id_str,
@@ -354,7 +385,9 @@ async fn handle_checkout_completed(
         "Credits added from Stripe checkout"
     );
 
-    notices.push(Notice::Track("payment_completed", user_id_str.to_owned(),
+    notices.push(Notice::Track(
+        "payment_completed",
+        user_id_str.to_owned(),
         serde_json::json!({
             "amount_cents": amount_total,
             "amount_dollars": amount_total as f64 / 100.0,
@@ -366,9 +399,7 @@ async fn handle_checkout_completed(
     Ok(())
 }
 
-async fn handle_payment_succeeded(
-    data: &serde_json::Value,
-) -> Result<(), ApiError> {
+async fn handle_payment_succeeded(data: &serde_json::Value) -> Result<(), ApiError> {
     let payment_intent_id = data.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
 
     tracing::info!(
@@ -409,10 +440,7 @@ fn plan_from_stripe_price_id(price_id: &str) -> Plan {
 /// Reading from the invoice (rather than `account.subscription`) avoids any
 /// dependency on `customer.subscription.updated` having been persisted before
 /// `invoice.paid` arrives.
-fn plan_from_invoice_lines_with_resolver<F>(
-    data: &serde_json::Value,
-    resolver: F,
-) -> Option<Plan>
+fn plan_from_invoice_lines_with_resolver<F>(data: &serde_json::Value, resolver: F) -> Option<Plan>
 where
     F: Fn(&str) -> Plan,
 {
@@ -446,7 +474,10 @@ fn plan_from_invoice_lines(data: &serde_json::Value) -> Option<Plan> {
 ///
 /// Tries metadata first, then falls back to looking up the account
 /// by the Stripe customer ID (saved during checkout.session.completed).
-async fn extract_user_id(data: &serde_json::Value, ledger: &mut Ledger<'_>) -> Result<Option<z_billing_core::UserId>, ApiError> {
+async fn extract_user_id(
+    data: &serde_json::Value,
+    ledger: &mut Ledger<'_>,
+) -> Result<Option<z_billing_core::UserId>, ApiError> {
     // Try metadata.user_id on the object itself
     let uid_str = data
         .get("metadata")
@@ -465,8 +496,13 @@ async fn extract_user_id(data: &serde_json::Value, ledger: &mut Ledger<'_>) -> R
     }
 
     // Fallback: look up account by Stripe customer ID
-    let Some(customer_id) = data.get("customer").and_then(|v| v.as_str()) else { return Ok(None); };
-    Ok(ledger.find_account_by_stripe_customer(customer_id).await?.map(|account| account.user_id))
+    let Some(customer_id) = data.get("customer").and_then(|v| v.as_str()) else {
+        return Ok(None);
+    };
+    Ok(ledger
+        .find_account_by_stripe_customer(customer_id)
+        .await?
+        .map(|account| account.user_id))
 }
 
 /// Handle Stripe subscription created or updated.
@@ -480,8 +516,14 @@ async fn handle_subscription_update(
     event_type: &str,
 ) -> Result<(), ApiError> {
     let subscription_id = data.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
-    let status = data.get("status").and_then(|v| v.as_str()).unwrap_or("unknown");
-    let cancel_at_period_end = data.get("cancel_at_period_end").and_then(|v| v.as_bool()).unwrap_or(false);
+    let status = data
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown");
+    let cancel_at_period_end = data
+        .get("cancel_at_period_end")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
 
     let user_id = match extract_user_id(data, ledger).await? {
         Some(uid) => uid,
@@ -504,10 +546,14 @@ async fn handle_subscription_update(
     let plan = plan_from_stripe_price_id(price_id);
 
     // Parse billing period
-    let period_start = data.get("current_period_start").and_then(|v| v.as_i64())
+    let period_start = data
+        .get("current_period_start")
+        .and_then(|v| v.as_i64())
         .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
         .unwrap_or_else(chrono::Utc::now);
-    let period_end = data.get("current_period_end").and_then(|v| v.as_i64())
+    let period_end = data
+        .get("current_period_end")
+        .and_then(|v| v.as_i64())
         .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
         .unwrap_or_else(chrono::Utc::now);
 
@@ -543,7 +589,10 @@ async fn handle_subscription_update(
         current_period_end: period_end,
         lago_subscription_id: String::new(),
         stripe_subscription_id: Some(subscription_id.to_string()),
-        created_at: account.subscription.as_ref().map_or_else(chrono::Utc::now, |s| s.created_at),
+        created_at: account
+            .subscription
+            .as_ref()
+            .map_or_else(chrono::Utc::now, |s| s.created_at),
     });
     account.updated_at = chrono::Utc::now();
     ledger.put_account(&account).await?;
@@ -560,9 +609,17 @@ async fn handle_subscription_update(
 
                 // Grant to invitee
                 let invitee_balance = {
-                    let acc = ledger.get_account(&user_id).await?.unwrap_or(account.clone());
+                    let acc = ledger
+                        .get_account(&user_id)
+                        .await?
+                        .unwrap_or(account.clone());
                     let nb = acc.balance_cents + amount;
-                    let tx = CreditTransaction::referral_bonus(user_id, amount, nb, format!("Referral bonus — invited by {inviter_id_str}"));
+                    let tx = CreditTransaction::referral_bonus(
+                        user_id,
+                        amount,
+                        nb,
+                        format!("Referral bonus — invited by {inviter_id_str}"),
+                    );
                     ledger.add_credits(&user_id, amount, &tx).await?
                 };
 
@@ -577,7 +634,12 @@ async fn handle_subscription_update(
                         }
                     };
                     let nb = acc.balance_cents + amount;
-                    let tx = CreditTransaction::referral_bonus(inviter_id, amount, nb, format!("Referral bonus — {} subscribed", user_id));
+                    let tx = CreditTransaction::referral_bonus(
+                        inviter_id,
+                        amount,
+                        nb,
+                        format!("Referral bonus — {} subscribed", user_id),
+                    );
                     ledger.add_credits(&inviter_id, amount, &tx).await?
                 };
 
@@ -590,16 +652,22 @@ async fn handle_subscription_update(
 
                 // Broadcast balance updates
                 #[allow(clippy::cast_precision_loss)]
-                notices.push(Notice::Balance(serde_json::json!({
-                    "type": "balance.updated",
-                    "userId": user_id.to_string(),
-                    "balanceCents": invitee_balance,
-                }).to_string()));
-                notices.push(Notice::Balance(serde_json::json!({
-                    "type": "balance.updated",
-                    "userId": inviter_id_str,
-                    "balanceCents": inviter_balance,
-                }).to_string()));
+                notices.push(Notice::Balance(
+                    serde_json::json!({
+                        "type": "balance.updated",
+                        "userId": user_id.to_string(),
+                        "balanceCents": invitee_balance,
+                    })
+                    .to_string(),
+                ));
+                notices.push(Notice::Balance(
+                    serde_json::json!({
+                        "type": "balance.updated",
+                        "userId": inviter_id_str,
+                        "balanceCents": inviter_balance,
+                    })
+                    .to_string(),
+                ));
             }
         }
     }
@@ -614,7 +682,9 @@ async fn handle_subscription_update(
     );
 
     if event_type == "customer.subscription.created" {
-        notices.push(Notice::Track("subscription_created", user_id.to_string(),
+        notices.push(Notice::Track(
+            "subscription_created",
+            user_id.to_string(),
             serde_json::json!({
                 "plan": format!("{plan:?}"),
                 "subscription_id": subscription_id,
@@ -656,7 +726,9 @@ async fn handle_subscription_deleted(
 
         tracing::info!(user_id = %user_id, subscription_id = %subscription_id, "Subscription ended — reverted to Mortal");
 
-        notices.push(Notice::Track("subscription_cancelled", user_id.to_string(),
+        notices.push(Notice::Track(
+            "subscription_cancelled",
+            user_id.to_string(),
             serde_json::json!({}),
         ));
 
@@ -680,7 +752,11 @@ async fn handle_subscription_deleted(
 /// allowance prorated, which is only correct when no prior allowance has been
 /// granted this cycle (e.g. fresh subscription created mid-cycle, if that ever
 /// happens — current flow grants full month for create/cycle billing reasons).
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
 fn prorated_upgrade_credits(
     plan_credits: i64,
     already_granted: i64,
@@ -782,7 +858,9 @@ async fn handle_invoice_paid(
             let now = chrono::Utc::now();
             let cycle_seconds = (sub.current_period_end - sub.current_period_start).num_seconds();
             let remaining_seconds = (sub.current_period_end - now).num_seconds();
-            let already_granted = ledger.sum_monthly_allowance_since(&user_id, sub.current_period_start).await?;
+            let already_granted = ledger
+                .sum_monthly_allowance_since(&user_id, sub.current_period_start)
+                .await?;
             let c = prorated_upgrade_credits(
                 plan_credits,
                 already_granted,
@@ -825,20 +903,24 @@ async fn handle_invoice_paid(
     // so the lazy try_monthly_allowance check still fires at the right time
     // if a later invoice.paid is dropped.
     if grant_kind == "full" {
-        let mut updated = ledger.get_account(&user_id).await?
+        let mut updated = ledger
+            .get_account(&user_id)
+            .await?
             .unwrap_or_else(|| account.clone());
         updated.last_monthly_grant_at = Some(chrono::Utc::now());
         updated.updated_at = chrono::Utc::now();
         ledger.put_account(&updated).await?;
     }
 
-    notices.push(Notice::Balance(serde_json::json!({
+    notices.push(Notice::Balance(
+        serde_json::json!({
             "type": "balance.updated",
             "userId": user_id.to_string(),
             "balanceCents": balance,
             "balanceFormatted": format!("${:.2}", balance as f64 / 100.0),
         })
-        .to_string()));
+        .to_string(),
+    ));
 
     tracing::info!(
         user_id = %user_id,
@@ -851,7 +933,9 @@ async fn handle_invoice_paid(
         "invoice.paid — credits granted",
     );
 
-    notices.push(Notice::Track("subscription_payment_received", user_id.to_string(),
+    notices.push(Notice::Track(
+        "subscription_payment_received",
+        user_id.to_string(),
         serde_json::json!({
             "plan": format!("{plan:?}"),
             "amount_cents": invoice_amount_cents,
@@ -883,7 +967,9 @@ async fn handle_payment_failed(
 
                 tracing::warn!(user_id = %user_id, invoice_id = %invoice_id, "Payment failed — subscription past_due");
 
-                notices.push(Notice::Track("payment_failed", user_id.to_string(),
+                notices.push(Notice::Track(
+                    "payment_failed",
+                    user_id.to_string(),
                     serde_json::json!({}),
                 ));
 
@@ -1101,7 +1187,11 @@ fn verify_lago_signature(body: &str, signature: &str, secret: &str) -> Result<()
 /// Mortal (or no subscription) sets it to false.
 ///
 /// Fire-and-forget: logs errors but does not fail the webhook handler.
-pub(super) fn sync_pro_status_to_zos(state: &AppState, user_id: &z_billing_core::UserId, is_pro: bool) {
+pub(super) fn sync_pro_status_to_zos(
+    state: &AppState,
+    user_id: &z_billing_core::UserId,
+    is_pro: bool,
+) {
     let zos_url = match &state.config.zos_api_url {
         Some(url) => url.clone(),
         None => return, // Not configured, skip silently
@@ -1155,7 +1245,11 @@ pub(super) fn sync_pro_status_to_zos(state: &AppState, user_id: &z_billing_core:
 }
 
 #[cfg(test)]
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
 mod tests {
     use super::*;
 
@@ -1211,7 +1305,10 @@ mod tests {
     fn prorated_upgrade_credits_remaining_exceeds_cycle_clamps_to_full_diff() {
         // Defensive: a remaining > cycle should never happen, but ratio clamps to 1.0.
         let cycle = 30 * 86_400_i64;
-        assert_eq!(prorated_upgrade_credits(12_000, 5_000, cycle, cycle * 2), 7_000);
+        assert_eq!(
+            prorated_upgrade_credits(12_000, 5_000, cycle, cycle * 2),
+            7_000
+        );
     }
 
     #[test]
@@ -1219,7 +1316,10 @@ mod tests {
         // No remaining differential to grant.
         let cycle = 30 * 86_400_i64;
         let remaining = 10 * 86_400_i64;
-        assert_eq!(prorated_upgrade_credits(12_000, 12_000, cycle, remaining), 0);
+        assert_eq!(
+            prorated_upgrade_credits(12_000, 12_000, cycle, remaining),
+            0
+        );
     }
 
     #[test]
