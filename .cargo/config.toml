@@ -1,3 +1,7 @@
+# Vercel CLI 63.1.2 expects this table when a Cargo config is present.
+# Leave the target unset so Cargo still uses its native default.
+[build]
+
 [env]
 # RocksDB 8.10 assumes its C++ headers transitively provide uint64_t. GCC 15+
 # no longer does. Apply only to native C++ builds for the Linux queue target.
