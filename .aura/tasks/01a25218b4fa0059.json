@@ -1,7 +1,7 @@
 {
   "id": "01a25218b4fa0059",
   "title": "Implement the plan in `.aura/plans/pre-production-webhook-logging-and-upload-fixes_4e420dd9.plan.md`. Read it first. Yo…",
-  "state": "open",
+  "state": "closed",
   "agent_id": "004d1d470af16ac0c7f104883173f07ced855fcd932c6ec4c9c77047c42399b2",
   "agent_name": "rust-engineer #676",
   "plan": ".aura/plans/pre-production-webhook-logging-and-upload-fixes_4e420dd9.plan.md",
@@ -10,49 +10,52 @@
     {
       "id": "vercelignore",
       "content": "Add allowlist .vercelignore, verify with git check-ignore, ship on its own branch",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "logging",
       "content": "Init tracing subscriber in api/billing.rs, add dep, verify build and no RocksDB, ship",
-      "state": "pending"
+      "state": "closed"
     },
     {
       "id": "local-pg",
       "content": "Start disposable local PostgreSQL cluster; never use inherited DATABASE_URL",
-      "state": "pending"
+      "state": "closed"
     },
     {
       "id": "store-conn",
       "content": "Move postgres.rs to postgres/mod.rs, add conn.rs connection-level fns, delegate PgStore",
-      "state": "pending"
+      "state": "closed"
     },
     {
       "id": "ledger",
       "content": "Add webhook_ledger.rs with Ledger enum and after-commit Notice",
-      "state": "pending"
+      "state": "closed"
     },
     {
       "id": "handlers",
       "content": "Route stripe_webhook and native handlers through claim, ledger, commit, notices",
-      "state": "pending"
+      "state": "closed"
     },
     {
       "id": "tests",
       "content": "Add stripe_native_webhooks.rs concurrent invoice.paid and checkout tests plus store conn test",
-      "state": "pending"
+      "state": "closed"
     },
     {
       "id": "verify-ship",
       "content": "Run builds, tests against local PG, clippy on changed code; ship webhook branch",
-      "state": "pending"
+      "state": "closed"
     },
     {
       "id": "report",
       "content": "Collect merge SHAs from origin/main and report to COO9",
-      "state": "pending"
+      "state": "closed"
     }
   ],
-  "updated_ms": 1796674760134,
+  "updated_ms": 1796675484008,
   "created_ms": 1796673680634
 }
