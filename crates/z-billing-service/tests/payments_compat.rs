@@ -392,3 +392,16 @@ async fn report_rejects_empty_or_reversed_intervals_without_contacting_stripe() 
         response.assert_status_bad_request();
     }
 }
+
+#[tokio::test]
+async fn scheduler_status_is_a_protected_constant_not_a_provider_check() {
+    let app = offline_server();
+    let url = "/internal/wilder-packs/scheduler-status";
+    app.get(url).await.assert_status_unauthorized();
+    let response = app
+        .get(url)
+        .add_header("X-Internal-Token", "internal-report-token")
+        .await;
+    response.assert_status_ok();
+    response.assert_json(&json!({"status":"ok","schedulerEnabled":true}));
+}

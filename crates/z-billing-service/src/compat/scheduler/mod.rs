@@ -37,7 +37,12 @@ struct Outcome {
 
 use super::{auth::Internal, pool, CompatError};
 use crate::AppState;
-use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
+use axum::{
+    extract::State,
+    http::StatusCode,
+    routing::{get, post},
+    Json, Router,
+};
 use futures::{stream, StreamExt};
 use serde::Serialize;
 use std::sync::Arc;
@@ -50,8 +55,29 @@ struct Summary {
     skipped: bool,
 }
 
+#[derive(Serialize)]
+struct RunResponse {
+    success: bool,
+    #[serde(flatten)]
+    summary: Summary,
+}
+
+fn response(summary: Summary) -> Json<RunResponse> {
+    Json(RunResponse {
+        success: true,
+        summary,
+    })
+}
+
+async fn status(_: Internal) -> Json<serde_json::Value> {
+    // This is a compatibility constant, not a readiness or timer probe.
+    Json(serde_json::json!({"status":"ok","schedulerEnabled":true}))
+}
+
 pub(crate) fn routes() -> Router<Arc<AppState>> {
-    Router::new().route("/internal/wilder-packs/run-scheduler", post(run))
+    Router::new()
+        .route("/internal/wilder-packs/run-scheduler", post(run))
+        .route("/internal/wilder-packs/scheduler-status", get(status))
 }
 
 static RUN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -59,7 +85,7 @@ static RUN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 async fn run(
     _: Internal,
     State(state): State<Arc<AppState>>,
-) -> Result<Json<Summary>, CompatError> {
+) -> Result<Json<RunResponse>, CompatError> {
     // Never start paid work by merely booting the HTTP service. Operators must
     // explicitly enable this route as well as provide the internal credential.
     if std::env::var("WILDER_PACKS_SCHEDULER_ENABLED").as_deref() != Ok("true") {
@@ -69,8 +95,12 @@ async fn run(
             "Wilder scheduler is disabled",
         ));
     }
+    run_enabled(state).await
+}
+
+async fn run_enabled(state: Arc<AppState>) -> Result<Json<RunResponse>, CompatError> {
     let Ok(guard) = RUN_LOCK.try_lock() else {
-        return Ok(Json(Summary {
+        return Ok(response(Summary {
             skipped: true,
             ..Default::default()
         }));
@@ -88,7 +118,7 @@ async fn run(
             store::finish(db, &job, &outcome).await
         })
         .await;
-        Ok(Json(summary))
+        Ok(response(summary))
     })
     .await
     .map_err(|_| {
@@ -126,6 +156,20 @@ where
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[sqlx::test(migrations = "../z-billing-store/migrations")]
+    #[ignore = "requires disposable PostgreSQL"]
+    async fn idle_scheduler_returns_the_reference_envelope(db: sqlx::PgPool) {
+        let state = Arc::new(AppState::new(
+            Arc::new(z_billing_store::PgStore::new(db)),
+            crate::ServiceConfig::default(),
+        ));
+        let value = run_enabled(state).await.unwrap().0;
+        assert_eq!(
+            serde_json::to_value(value).unwrap(),
+            serde_json::json!({"success":true,"processed":0,"succeeded":0,"failed":0,"skipped":false})
+        );
+    }
 
     #[tokio::test]
     async fn dispatch_bounds_parallelism_and_counts_worker_errors() {

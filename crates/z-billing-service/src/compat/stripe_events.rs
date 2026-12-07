@@ -149,7 +149,7 @@ pub(crate) async fn dispatch(state: &AppState, event: &StripeWebhook) -> Result<
     if let Some(pro) = sync {
         // Serialize boolean writes under the owner lock. A retry of a failed
         // commit or ambiguous HTTP acknowledgement sets the same boolean.
-        sync_pro(state, &user, pro).await?;
+        sync_pro(state, &user, pro).await;
     }
     tx.commit().await?;
     Ok(true)
@@ -231,37 +231,51 @@ fn entitled(status: &str, end: Option<DateTime<Utc>>) -> bool {
     status == "active" || status == "cancelled" && end.is_some_and(|e| e > Utc::now())
 }
 
-async fn sync_pro(state: &AppState, user: &str, pro: bool) -> Result<(), CompatError> {
+async fn sync_pro(state: &AppState, user: &str, pro: bool) {
+    use std::time::Duration;
+
+    #[cfg(not(test))]
+    let delays = [Duration::from_secs(1), Duration::from_secs(2)];
+    #[cfg(test)]
+    let delays = [Duration::ZERO; 2];
+
     let (Some(url), Some(token)) = (
         &state.config.zos_api_url,
         &state.config.zos_api_internal_token,
     ) else {
-        return Ok(());
+        return;
     };
-    let unavailable = |_| {
-        CompatError::new(
-            StatusCode::BAD_GATEWAY,
-            "ZOS_UNAVAILABLE",
-            "Subscription sync failed",
-        )
-    };
-    reqwest::Client::builder()
+    let Ok(client) = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(5))
+        .retry(reqwest::retry::never())
+        .timeout(Duration::from_secs(5))
         .build()
-        .map_err(unavailable)?
-        .post(format!(
-            "{}/internal/billing/pro-status-changed",
-            url.trim_end_matches('/')
-        ))
-        .header("x-internal-token", token)
-        .json(&serde_json::json!({"userId":user,"isZeroPro":pro}))
-        .send()
-        .await
-        .map_err(unavailable)?
-        .error_for_status()
-        .map_err(unavailable)?;
-    Ok(())
+    else {
+        tracing::warn!("Could not initialize ZOS pro status notification client");
+        return;
+    };
+    let endpoint = format!(
+        "{}/internal/billing/pro-status-changed",
+        url.trim_end_matches('/')
+    );
+    let mut backoff = delays.into_iter();
+    loop {
+        if client
+            .post(&endpoint)
+            .header("x-internal-token", token)
+            .json(&serde_json::json!({"userId":user,"isZeroPro":pro}))
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success())
+        {
+            return;
+        }
+        let Some(delay) = backoff.next() else {
+            tracing::warn!("ZOS pro status notification failed after three attempts");
+            return;
+        };
+        tokio::time::sleep(delay).await;
+    }
 }
 
 #[cfg(test)]
@@ -278,6 +292,41 @@ mod tests {
         let event =
             serde_json::from_value(json!({"id":id,"type":ty,"data":{"object":obj}})).unwrap();
         dispatch(s, &event).await
+    }
+
+    #[sqlx::test(migrations = "../z-billing-store/migrations")]
+    #[ignore = "requires disposable PostgreSQL"]
+    async fn failed_zos_notifications_do_not_roll_back_event(db: sqlx::PgPool) {
+        let mock = MockServer::start().await;
+        let state = AppState::new(
+            Arc::new(z_billing_store::PgStore::new(db.clone())),
+            crate::ServiceConfig {
+                zos_api_url: Some(mock.uri()),
+                zos_api_internal_token: Some("fixture".into()),
+                ..Default::default()
+            },
+        );
+        sqlx::query("INSERT INTO compat_customers(zero_user_id,stripe_customer_id) VALUES('owner','cus_one')").execute(&db).await.unwrap();
+        Mock::given(method("POST"))
+            .and(path("/internal/billing/pro-status-changed"))
+            .and(header("x-internal-token", "fixture"))
+            .and(body_json(json!({"userId":"owner","isZeroPro":true})))
+            .respond_with(ResponseTemplate::new(503))
+            .expect(3)
+            .mount(&mock)
+            .await;
+        let sub =
+            json!({"id":"sub_one","customer":"cus_one","created":1710000000,"status":"active"});
+        let create = || deliver(&state, "evt_create", "customer.subscription.created", &sub);
+        assert!(create().await.unwrap());
+        mock.verify().await;
+        let (status, source): (String, String) = sqlx::query_as(
+            "SELECT s.status,w.source FROM compat_subscriptions s, processed_webhooks w WHERE s.zero_user_id='owner' AND s.type='ZERO' AND w.event_id='evt_create'",
+        ).fetch_one(&db).await.unwrap();
+        assert_eq!(status, "active");
+        assert_eq!(source, SOURCE);
+        assert!(create().await.unwrap()); // replay must not notify again
+        assert_eq!(mock.received_requests().await.unwrap().len(), 3);
     }
 
     #[sqlx::test(migrations = "../z-billing-store/migrations")]
