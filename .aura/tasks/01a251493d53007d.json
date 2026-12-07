@@ -1,0 +1,11 @@
+{
+  "id": "01a251493d53007d",
+  "title": "COO9: Restore missing source handoff",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "The five replies report the same result: RUS649 says the Wilder scheduler landed through q10, `f7f6837` was queued, and 99 library tests plus 11 router tests passed. Clippy completed with warnings.",
+  "updated_ms": 1796661555063,
+  "created_ms": 1796660084051
+}
