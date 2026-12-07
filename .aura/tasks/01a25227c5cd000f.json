@@ -1,0 +1,22 @@
+{
+  "id": "01a25227c5cd000f",
+  "title": "Implement the plan in `.aura/plans/read-only-ci-and-dispatch-verification_f07a5448.plan.md`. Read it first. Your todo l…",
+  "state": "running",
+  "agent_id": "cad3f12e37a8f2ce6f6d0b7b57e388ef9a2d3168c33bcc6fae2ea6c522fe1a77",
+  "agent_name": "engineer #98",
+  "plan": ".aura/plans/read-only-ci-and-dispatch-verification_f07a5448.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "report",
+      "content": "Report the verified run and the command reserved for an authorized release.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "[CI passed on the current `main` tip](https://github.com/cypher-asi/zpay/actions/runs/47908627891). Build and test succeeded; production deployment was skipped as expected for a push. The plan todo is complete. No source or configuration changed, and nothing was dispatched.",
+  "updated_ms": 1796674692794,
+  "created_ms": 1796674667981
+}
