@@ -1,0 +1,13 @@
+{
+  "id": "01a25133828a0076",
+  "title": "Privately deliver ONLY credit-data.ts and credit-controller.ts from .aura/zero-payments-server-main.zip to agent id 387…",
+  "state": "running",
+  "agent_id": "d563f3aa12e7c12c1e7f359b167e7712a2d80bd0560ad91fc10c2890ba07b078",
+  "agent_name": "engineer #64",
+  "assignee": "engineer",
+  "parent": "01a251232b98006d",
+  "items": [],
+  "updated_ms": 1796658659978,
+  "created_ms": 1796658659978,
+  "tool_use_id": "call_070083a161b8415bada2f49b1ef9c999"
+}
