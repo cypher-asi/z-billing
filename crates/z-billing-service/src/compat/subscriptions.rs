@@ -171,6 +171,21 @@ async fn subscribe_at(
     if !safe(pm) {
         return Err(invalid());
     }
+    // A native account can predate the compatibility customer mapping (for
+    // example, the owner subsequently attached a card). Do not sell a second
+    // ZERO subscription while an existing native subscription is on record.
+    if let Ok(native_id) = Uuid::parse_str(user) {
+        let has_native: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE user_id=$1 AND subscription IS NOT NULL AND subscription <> 'null'::jsonb)",
+        ).bind(native_id).fetch_one(pool(state)?).await?;
+        if has_native {
+            return Err(CompatError::new(
+                StatusCode::CONFLICT,
+                "EXISTING_SUBSCRIPTION",
+                "A native subscription already exists for this account",
+            ));
+        }
+    }
     let fields = billing_fields(body)?;
     let stripe = Stripe::new(state, origin)?;
     let customer = customers::ensure_with_details(state, user, origin, &fields).await?;
