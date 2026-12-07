@@ -418,12 +418,12 @@ async fn signed_paid_order_cannot_overwrite_a_storefront_delivery(db: sqlx::PgPo
         ..Default::default()
     };
     let app = TestServer::new(create_router(AppState::new(
-        Arc::new(PgStore::new(db)),
+        Arc::new(PgStore::new(db.clone())),
         config,
     )))
     .unwrap();
-    let deliver = |event_id| {
-        let event=json!({"id":event_id,"type":"payment_intent.succeeded","data":{"object":{"id":"pi_pack","amount":499,"amount_received":1,"customer":"cus_buyer","metadata":{"product":"pack","walletAddress":"WALLET","userId":"untrusted","sku":"blue"}}}}).to_string();
+    let deliver = |event_id, sku| {
+        let event=json!({"id":event_id,"type":"payment_intent.succeeded","data":{"object":{"id":"pi_pack","amount":499,"amount_received":1,"customer":"cus_buyer","metadata":{"product":"pack","walletAddress":"WALLET","userId":"untrusted","sku":sku}}}}).to_string();
         let t = chrono::Utc::now().timestamp();
         let tag = z_billing_service::crypto::hmac_sha256_hex(
             "fixture-signature",
@@ -433,7 +433,15 @@ async fn signed_paid_order_cannot_overwrite_a_storefront_delivery(db: sqlx::PgPo
             .add_header("stripe-signature", format!("t={t},v1={tag}"))
             .text(event)
     };
-    deliver("evt_pack_1").await.assert_status_ok();
+    sqlx::query("ALTER TABLE compat_orders ADD CONSTRAINT fixture_reject_pack CHECK (stripe_payment_intent_id <> 'pi_pack')")
+        .execute(&db).await.unwrap();
+    let failed = deliver("evt_pack_1", "blue").await;
+    assert!(failed.status_code().is_server_error());
+    sqlx::query("ALTER TABLE compat_orders DROP CONSTRAINT fixture_reject_pack")
+        .execute(&db)
+        .await
+        .unwrap();
+    deliver("evt_pack_1", "blue").await.assert_status_ok();
     let list = || {
         app.get("/internal/orders?zeroUserId=buyer")
             .add_header("X-Internal-Token", "orders-only")
@@ -445,6 +453,29 @@ async fn signed_paid_order_cannot_overwrite_a_storefront_delivery(db: sqlx::PgPo
     assert_eq!(paid["status"], "paid");
     assert_eq!(paid["walletAddress"], "wallet");
     assert_eq!(paid["details"], json!({"sku":"blue"}));
+    // Read the stored row to compare timestamps at full PostgreSQL precision.
+    let snapshot = || {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT to_jsonb(o) FROM compat_orders o WHERE stripe_payment_intent_id = 'pi_pack'",
+        )
+        .fetch_one(&db)
+    };
+    deliver("evt_pack_2", "red").await.assert_status_ok();
+    let newer = snapshot().await.unwrap();
+    assert_eq!(newer["status"], "paid");
+    assert_eq!(newer["details"], json!({"sku":"red"}));
+    let (a, b) = tokio::join!(async { deliver("evt_pack_1", "blue").await }, async {
+        deliver("evt_pack_1", "blue").await
+    });
+    for response in [a, b] {
+        response.assert_status_ok();
+        response.assert_json(&json!({"received":true}));
+    }
+    assert_eq!(
+        snapshot().await.unwrap(),
+        newer,
+        "replayed paid event changed the stored order"
+    );
     let confirmed=app.post("/internal/orders").add_header("X-Internal-Token","orders-only").json(&json!({"zeroUserId":"buyer","stripePaymentIntentId":"pi_pack","product":"pack","amountCents":499,"walletAddress":"wallet","status":"delivered","transactionHash":"chain-confirmation"})).await;
     confirmed.assert_status_ok();
     let delivered = &confirmed.json::<serde_json::Value>()["order"];
@@ -452,7 +483,9 @@ async fn signed_paid_order_cannot_overwrite_a_storefront_delivery(db: sqlx::PgPo
     assert_eq!(delivered["status"], "delivered");
     assert!(delivered["deliveredAt"].is_string());
     for id in ["evt_pack_1", "evt_pack_retry"] {
-        deliver(id).await.assert_json(&json!({"received":true}));
+        deliver(id, "blue")
+            .await
+            .assert_json(&json!({"received":true}));
     }
     list().await.assert_json(&json!({"orders":[delivered]}));
 }
