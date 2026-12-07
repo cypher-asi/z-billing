@@ -1,6 +1,6 @@
-//! Z-Billing Client SDK.
+//! zpay Client SDK.
 //!
-//! This crate provides a client library for services to interact with the z-billing API.
+//! This crate provides a client library for services to interact with the zpay API.
 //!
 //! # Example
 //!

@@ -1,6 +1,6 @@
-//! Z-Billing Service - HTTP API for Z Credits and Billing
+//! zpay Service - HTTP API for Z Credits and Billing
 //!
-//! This is the main entry point for the z-billing service.
+//! This is the main entry point for the zpay service.
 //! Supports PostgreSQL (preferred) or RocksDB as the storage backend.
 
 use std::sync::Arc;
@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    tracing::info!("Starting Z-Billing Service");
+    tracing::info!("Starting zpay Service");
 
     // Load configuration from environment
     let config = ServiceConfig::from_env();

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Client SDK for z-billing service"
+description = "Client SDK for zpay service"
 
 [dependencies]
 z-billing-core = { path = "../z-billing-core" }

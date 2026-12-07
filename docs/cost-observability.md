@@ -38,7 +38,7 @@ event. For requests reported by `aura-router`, it now includes:
 | `pricing_source` | string | Versioned AURA pricing-table identifier |
 | `org_id`, `project_id`, `agent_id` | string | Available AURA workload dimensions |
 
-All cost metadata is allowlisted by z-billing and is accepted only from the
+All cost metadata is allowlisted by zpay and is accepted only from the
 trusted `aura-router` service identity.
 
 ### `anthropic_provider_cost`
@@ -110,7 +110,7 @@ identifier at that grain.
 
 Claude Sonnet 5 uses Anthropic's permanent $2/$10 per-million input/output
 pricing. Anthropic cancelled the previously announced September 1 increase,
-so request estimation and z-billing no longer carry a scheduled rate change.
+so request estimation and zpay no longer carry a scheduled rate change.
 
 Provider references:
 

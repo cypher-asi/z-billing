@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Storage layer for z-billing (PostgreSQL and RocksDB backends)"
+description = "Storage layer for zpay (PostgreSQL and RocksDB backends)"
 
 [features]
 default = ["rocksdb-backend"]

@@ -1,4 +1,4 @@
-//! Pricing configuration for z-billing.
+//! Pricing configuration for zpay.
 //!
 //! This module defines pricing for compute resources and LLM models.
 

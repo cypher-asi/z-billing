@@ -1,4 +1,4 @@
-//! `RocksDB` storage layer for z-billing.
+//! `RocksDB` storage layer for zpay.
 //!
 //! This crate provides persistent storage for accounts, transactions, and usage events
 //! using `RocksDB` with column families for efficient indexing.

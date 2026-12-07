@@ -1,4 +1,4 @@
-<h1 align="center">z-billing</h1>
+<h1 align="center">zpay</h1>
 
 <p align="center">
   <b>Credit-based billing system for the AURA platform.</b>
@@ -6,7 +6,13 @@
 
 ## Overview
 
-z-billing is the billing service for AURA. It handles credit accounts, usage-based billing, and payment processing. Users purchase Z Credits which are spent on LLM inference, compute resources, and API calls. aura-router calls z-billing to check balances and debit credits on every LLM request.
+zpay is the billing service for AURA. It handles credit accounts, usage-based billing, and payment processing. Users purchase Z Credits which are spent on LLM inference, compute resources, and API calls. aura-router calls zpay to check balances and debit credits on every LLM request.
+
+Repository: [cypher-asi/zpay](https://github.com/cypher-asi/zpay)
+
+Intended public domain: `zpay.zero.tech`
+
+The Rust crates, JWT audience, and health response retain their `z-billing` identifiers for compatibility.
 
 ---
 

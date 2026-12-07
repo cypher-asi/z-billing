@@ -1,4 +1,4 @@
-//! Static checkout result pages served directly by z-billing.
+//! Static checkout result pages served directly by zpay.
 //!
 //! These are shown after Stripe Checkout redirects back.
 

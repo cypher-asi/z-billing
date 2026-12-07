@@ -19,7 +19,7 @@ pub struct ServiceConfig {
     /// Auth0 / ZID domain for JWKS RS256 validation.
     pub auth_base_url: String,
 
-    /// Expected JWT audience (default: "z-billing").
+    /// Expected JWT audience (default: "zpay").
     pub auth_audience: String,
 
     /// Shared secret for HS256 token validation (same as aura-network/zOS).

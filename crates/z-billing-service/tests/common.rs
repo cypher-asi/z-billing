@@ -1,4 +1,4 @@
-//! Common test utilities for z-billing integration tests.
+//! Common test utilities for zpay integration tests.
 
 #![allow(dead_code)] // Some utilities are used by different test files
 

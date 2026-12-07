@@ -70,7 +70,7 @@ impl LagoClient {
 
     /// Create a customer in Lago.
     ///
-    /// This should be called when a new account is created in z-billing.
+    /// This should be called when a new account is created in zpay.
     pub async fn create_customer(&self, input: CustomerInput) -> Result<Customer, LagoError> {
         let url = format!("{}/api/v1/customers", self.base_url);
         let request = CreateCustomerRequest { customer: input };
@@ -155,7 +155,7 @@ impl LagoClient {
     /// Send a usage event to Lago.
     ///
     /// This forwards usage events for analytics and dashboards.
-    /// Note: z-billing handles the actual credit deduction, Lago is for reporting.
+    /// Note: zpay handles the actual credit deduction, Lago is for reporting.
     pub async fn send_event(&self, input: EventInput) -> Result<Event, LagoError> {
         let url = format!("{}/api/v1/events", self.base_url);
         let request = CreateEventRequest { event: input };

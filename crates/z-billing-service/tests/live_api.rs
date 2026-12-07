@@ -1,6 +1,6 @@
 //! Live API integration tests.
 //!
-//! These tests run against a real running z-billing service instance.
+//! These tests run against a real running zpay service instance.
 //! Set the `Z_BILLING_URL` environment variable to the service URL.
 //!
 //! Run with: cargo test --test live_api -- --nocapture --ignored
@@ -427,7 +427,7 @@ async fn live_full_e2e_flow() {
     let service_api_key =
         std::env::var("Z_BILLING_SERVICE_KEY").unwrap_or_else(|_| "test-service-key".to_string());
 
-    println!("=== Z-Billing E2E Test ===");
+    println!("=== zpay E2E Test ===");
     println!("Base URL: {base_url}");
     println!("Test User: {user_id}");
     println!();

@@ -1,4 +1,4 @@
-//! Lago deployment and management for z-billing.
+//! Lago deployment and management for zpay.
 //!
 //! This crate provides tooling to manage Lago deployment via Docker Compose,
 //! including starting, stopping, and monitoring the Lago services.

@@ -1,6 +1,6 @@
-//! Usage event types for z-billing.
+//! Usage event types for zpay.
 //!
-//! This module defines usage events that services report to z-billing.
+//! This module defines usage events that services report to zpay.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,7 @@ use crate::{AgentId, UserId};
 
 /// A usage event reported by a service.
 ///
-/// Services like aura-runtime report usage events to z-billing,
+/// Services like aura-runtime report usage events to zpay,
 /// which deducts credits and forwards to Lago for analytics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageEvent {

@@ -1,11 +1,11 @@
-//! Error types for z-billing.
+//! Error types for zpay.
 
 use crate::ids::IdError;
 
-/// Result type for z-billing operations.
+/// Result type for zpay operations.
 pub type Result<T> = std::result::Result<T, BillingError>;
 
-/// Errors that can occur in z-billing operations.
+/// Errors that can occur in zpay operations.
 #[derive(Debug, thiserror::Error)]
 pub enum BillingError {
     /// Insufficient credits for the operation.

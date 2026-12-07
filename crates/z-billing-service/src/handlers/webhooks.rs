@@ -540,7 +540,7 @@ fn extract_user_id(data: &serde_json::Value, state: &AppState) -> Option<z_billi
 
 /// Handle Stripe subscription created or updated.
 ///
-/// Updates the z-billing Account to mirror Stripe subscription state.
+/// Updates the zpay Account to mirror Stripe subscription state.
 /// Handles new subscriptions, plan changes, cancellation pending, and status changes.
 async fn handle_subscription_update(
     state: &AppState,
@@ -678,7 +678,7 @@ async fn handle_subscription_update(
         plan = ?plan,
         status = %status,
         cancel_at_period_end = %cancel_at_period_end,
-        "Subscription synced to z-billing"
+        "Subscription synced to zpay"
     );
 
     if event_type == "customer.subscription.created" {
