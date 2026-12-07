@@ -1,0 +1,62 @@
+{
+  "id": "01a252215a680000",
+  "title": "Implement the plan in `.aura/plans/ci-and-gated-vercel-sandbox-workflow_d08f8ae2.plan.md`. Read it first. Your todo lis…",
+  "state": "completed",
+  "agent_id": "b104afa7df235a3e0d876a203ae0e5bfc8825bbe6b3f7e0d5fc6213f344cfc29",
+  "agent_name": "engineer #87",
+  "plan": ".aura/plans/ci-and-gated-vercel-sandbox-workflow_d08f8ae2.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "branch",
+      "content": "Start task branch",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "workflow",
+      "content": "Implement shared CI and manual production release",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "docs",
+      "content": "Document release procedure",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "verify",
+      "content": "Validate workflow, workspace and bridge",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "ship",
+      "content": "Ship the manual production workflow through the queue (q23)",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "confirm",
+      "content": "Confirm q23 on main and the successful first main CI run",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "Yes. Queue entry q23 landed the manual **production** release workflow on `main` at `4e8697665bddd3a43293589484e3842ddc1142b5`. The [first CI run on main](https://github.com/cypher-asi/zpay/actions/runs/47906759759) passed. The merge deployed nothing.",
+  "updated_ms": 1796674351527,
+  "created_ms": 1796674247272
+}
