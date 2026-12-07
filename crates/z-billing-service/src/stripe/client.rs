@@ -497,31 +497,51 @@ impl StripeClient {
         payload: &str,
         signature: &str,
     ) -> Result<(), StripeError> {
+        self.verify_webhook_signature_at(payload, signature, chrono::Utc::now().timestamp())
+    }
+
+    fn verify_webhook_signature_at(
+        &self,
+        payload: &str,
+        signature: &str,
+        now: i64,
+    ) -> Result<(), StripeError> {
+        const TOLERANCE_SECONDS: u64 = 300;
         let secret = self
             .webhook_secret
-            .as_ref()
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| StripeError::Configuration("Webhook secret not configured".into()))?;
 
-        // Parse the signature header
-        // Format: t=timestamp,v1=signature,v1=signature2,...
-        let mut timestamp: Option<&str> = None;
-        let mut signatures: Vec<&str> = Vec::new();
-
+        let mut timestamp = None;
+        let mut signatures = Vec::new();
         for part in signature.split(',') {
-            let mut kv = part.splitn(2, '=');
-            match (kv.next(), kv.next()) {
-                (Some("t"), Some(ts)) => timestamp = Some(ts),
-                (Some("v1"), Some(sig)) => signatures.push(sig),
-                _ => {}
+            let (key, value) = part.trim_matches([' ', '\t']).split_once('=')
+                .ok_or(StripeError::InvalidSignature)?;
+            if key.is_empty() || value.is_empty() {
+                return Err(StripeError::InvalidSignature);
+            }
+            match key {
+                "t" => {
+                    if timestamp.is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err(StripeError::InvalidSignature);
+                    }
+                    let seconds: i64 = value.parse().map_err(|_| StripeError::InvalidSignature)?;
+                    if now.abs_diff(seconds) > TOLERANCE_SECONDS {
+                        return Err(StripeError::InvalidSignature);
+                    }
+                    timestamp = Some(value);
+                }
+                "v1" => {
+                    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Err(StripeError::InvalidSignature);
+                    }
+                    signatures.push(value);
+                }
+                _ => {} // Ignore other signature versions.
             }
         }
-
-        let timestamp =
-            timestamp.ok_or_else(|| StripeError::Configuration("Missing timestamp".into()))?;
-
-        if signatures.is_empty() {
-            return Err(StripeError::InvalidSignature);
-        }
+        let timestamp = timestamp.ok_or(StripeError::InvalidSignature)?;
 
         // Compute expected signature
         let signed_payload = format!("{timestamp}.{payload}");
@@ -585,6 +605,74 @@ mod tests {
     fn client_with_webhook_secret() {
         let client = StripeClient::new("sk_test_xxx", Some("whsec_xxx".to_string())).unwrap();
         assert!(client.webhook_secret.is_some());
+    }
+
+    const NOW: i64 = 1_700_000_000;
+    const BODY: &str = r#"{"id":"evt_test"}"#;
+    // Independently computed HMAC-SHA256 of `1700000000.{"id":"evt_test"}`.
+    const TAG: &str = "14c4f43763339dcb1c15f41a1ff31a94f2f09f8de278f8b4392ca0d7cbcd257e";
+
+    #[test]
+    fn webhook_verifies_raw_body_and_rotated_signatures() {
+        let client = StripeClient::new("test", Some("whsec_test".into())).unwrap();
+        let header = format!("v0=ignored,v1={}, t={NOW},v1={TAG}", "0".repeat(64));
+        assert!(client.verify_webhook_signature_at(BODY, &header, NOW).is_ok());
+        assert!(matches!(
+            client.verify_webhook_signature_at(&format!("{BODY}\n"), &header, NOW),
+            Err(StripeError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn webhook_timestamp_window_is_inclusive_in_both_directions() {
+        let client = StripeClient::new("test", Some("whsec_test".into())).unwrap();
+        let header = format!("t={NOW},v1={TAG}");
+        for skew in [-300, 300] {
+            assert!(client.verify_webhook_signature_at(BODY, &header, NOW + skew).is_ok());
+        }
+        for skew in [-301, 301] {
+            assert!(matches!(
+                client.verify_webhook_signature_at(BODY, &header, NOW + skew),
+                Err(StripeError::InvalidSignature)
+            ));
+        }
+    }
+
+    #[test]
+    fn webhook_rejects_malformed_headers() {
+        let client = StripeClient::new("test", Some("whsec_test".into())).unwrap();
+        for ts in ["", "not-a-time", "-1", "+1700000000", "18446744073709551616"] {
+            let tag = compute_hmac_sha256("whsec_test", &format!("{ts}.{BODY}"));
+            assert!(matches!(
+                client.verify_webhook_signature_at(BODY, &format!("t={ts},v1={tag}"), NOW),
+                Err(StripeError::InvalidSignature)
+            ));
+        }
+        for header in [
+            format!("v1={TAG}"),
+            format!("t={NOW},v0={TAG}"),
+            format!("t={NOW},t={NOW},v1={TAG}"),
+            format!("t={NOW},v1={TAG},broken"),
+            format!("t={NOW},v1={TAG},v1="),
+            format!("t={NOW},v1={TAG},v1=00"),
+            format!("t={NOW},v1={TAG},v1={}", "z".repeat(64)),
+        ] {
+            assert!(matches!(
+                client.verify_webhook_signature_at(BODY, &header, NOW),
+                Err(StripeError::InvalidSignature)
+            ), "{header}");
+        }
+    }
+
+    #[test]
+    fn webhook_requires_configured_secret() {
+        for secret in [None, Some(String::new())] {
+            let client = StripeClient::new("test", secret).unwrap();
+            assert!(matches!(
+                client.verify_webhook_signature(BODY, ""),
+                Err(StripeError::Configuration(_))
+            ));
+        }
     }
 
     #[test]
