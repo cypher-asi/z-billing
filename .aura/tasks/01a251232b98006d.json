@@ -1,0 +1,11 @@
+{
+  "id": "01a251232b98006d",
+  "title": "COO9: Retry verification from the workspace copy",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "Verified `.aura/zero-payments-server-main.zip`: **135,918 bytes**, SHA-256 `abeb7de6cc38cb844314e4586c4ee9600fd5819a1de45d8ca3402bf262e1cf96`. Every ZIP member passed its CRC check. The ZIP comment identifies revision `f3a8008bb075626a5e2bf8c4b5126304a82c8851`. This identifies the supplied reference, not a deployed release. I inspected it in memory without running its code, changing the repositor…",
+  "updated_ms": 1796657671233,
+  "created_ms": 1796657589144
+}
