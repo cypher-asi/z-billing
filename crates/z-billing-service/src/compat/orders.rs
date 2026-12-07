@@ -13,7 +13,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use sqlx::PgPool;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
@@ -128,11 +128,17 @@ async fn record(
                     "No billing user for that zeroUserId",
                 )
             })?;
-    Ok(Json(json!({"order": upsert(db, user, &order).await?})))
+    let mut tx = db.begin().await?;
+    let row = upsert(&mut tx, user, &order).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"order": row})))
 }
 
-async fn upsert(db: &PgPool, user: Uuid, order: &OrderInput) -> Result<Order, CompatError> {
-    let mut tx = db.begin().await?;
+async fn upsert(
+    conn: &mut PgConnection,
+    user: Uuid,
+    order: &OrderInput,
+) -> Result<Order, CompatError> {
     let row = sqlx::query_as::<_, Order>(r"
         INSERT INTO compat_orders AS o (user_id, product, stripe_payment_intent_id, amount_cents,
             wallet_address, status, transaction_hash, details, error_code, error_message, delivered_at)
@@ -151,7 +157,7 @@ async fn upsert(db: &PgPool, user: Uuid, order: &OrderInput) -> Result<Order, Co
         .bind(order.amount_cents).bind(order.wallet_address.to_lowercase()).bind(order.status.as_str())
         .bind(&order.transaction_hash).bind(order.details.as_ref().map(sqlx::types::Json))
         .bind(&order.error_code).bind(&order.error_message).bind(i32::from(order.status.rank()))
-        .fetch_optional(&mut *tx).await?;
+        .fetch_optional(&mut *conn).await?;
     // PostgreSQL locked the conflicting row even if the rank predicate was false.
     // Read it before releasing that lock; a separate SELECT sees a concurrent insert.
     let row = match row {
@@ -159,11 +165,10 @@ async fn upsert(db: &PgPool, user: Uuid, order: &OrderInput) -> Result<Order, Co
         None => {
             sqlx::query_as("SELECT * FROM compat_orders WHERE stripe_payment_intent_id = $1")
                 .bind(&order.stripe_payment_intent_id)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut *conn)
                 .await?
         }
     };
-    tx.commit().await?;
     Ok(row)
 }
 
@@ -211,37 +216,30 @@ async fn list(
     Ok(Json(json!({"orders": orders})))
 }
 
-/// Record a verified payment intent, using only Stripe's customer for ownership.
-pub(crate) async fn record_intent(state: &AppState, obj: &Value) -> Result<(), CompatError> {
+/// Record an order in the caller's claimed webhook transaction. `user` comes
+/// from the Stripe customer mapping, never from intent metadata.
+pub(super) async fn record_intent(
+    conn: &mut PgConnection,
+    user: Uuid,
+    obj: &Value,
+) -> Result<bool, CompatError> {
     let Some(metadata) = obj["metadata"].as_object() else {
-        return Ok(());
+        return Ok(false);
     };
-    let (Some(customer), Some(intent), Some(amount), Some(wallet), Some(product)) = (
-        obj["customer"]
-            .as_str()
-            .or_else(|| obj["customer"]["id"].as_str()),
+    let (Some(intent), Some(amount), Some(wallet), Some(product)) = (
         obj["id"].as_str(),
         obj["amount"].as_i64(),
         metadata.get("walletAddress").and_then(Value::as_str),
         metadata.get("product"),
     ) else {
-        return Ok(());
+        return Ok(false);
     };
     let Ok(product) = OrderProduct::deserialize(product) else {
-        return Ok(());
+        return Ok(false);
     };
-    if customer.is_empty() || intent.is_empty() || wallet.is_empty() || amount < 0 {
-        return Ok(());
+    if intent.is_empty() || wallet.is_empty() || amount < 0 {
+        return Ok(false);
     }
-    let db = pool(state)?;
-    let Some(user) =
-        sqlx::query_scalar("SELECT billing_id FROM compat_customers WHERE stripe_customer_id = $1")
-            .bind(customer)
-            .fetch_optional(db)
-            .await?
-    else {
-        return Ok(());
-    };
     let mut details = metadata.clone();
     for key in ["userId", "product", "walletAddress"] {
         details.remove(key);
@@ -257,14 +255,23 @@ pub(crate) async fn record_intent(state: &AppState, obj: &Value) -> Result<(), C
         error_code: None,
         error_message: None,
     };
-    upsert(db, user, &order).await?;
-    Ok(())
+    upsert(conn, user, &order).await?;
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum_test::TestServer;
+    use sqlx::PgPool;
+
+    async fn dispatch_intent(state: &AppState, id: &str, pi: &Value) -> Result<bool, CompatError> {
+        let event = serde_json::from_value(
+            json!({"id":id,"type":"payment_intent.succeeded","data":{"object":pi}}),
+        )
+        .unwrap();
+        crate::compat::stripe_events::dispatch(state, &event).await
+    }
 
     #[sqlx::test(migrations = "../z-billing-store/migrations")]
     #[ignore = "requires disposable PostgreSQL"]
@@ -307,10 +314,13 @@ mod tests {
         missing.assert_json(&json!({"error":"INVALID_REQUEST","message":"one of zeroUserId, walletAddress or status is required"}));
 
         let mut pi = json!({"id":"pi_1", "amount":72, "amount_received":5, "customer":"cus_missing", "metadata":{"product":"pack","walletAddress":"W1","userId":"other","color":"blue"}});
-        record_intent(&state, &pi).await.unwrap();
+        dispatch_intent(&state, "evt_unmapped", &pi).await.unwrap();
         get("?status=paid").await.assert_json(&json!({"orders":[]}));
         pi["customer"] = json!("cus_1");
-        let (a, b) = tokio::join!(record_intent(&state, &pi), record_intent(&state, &pi));
+        let (a, b) = tokio::join!(
+            dispatch_intent(&state, "evt_a", &pi),
+            dispatch_intent(&state, "evt_b", &pi)
+        );
         a.unwrap();
         b.unwrap();
         let listed = get("?zeroUserId=zero&walletAddress=absent&status=refunded")
@@ -364,8 +374,10 @@ mod tests {
         body["status"] = json!("undelivered");
         assert_eq!(post(&body).await.json::<Value>()["order"], equal_rank);
         body["status"] = json!("refunded");
-        let (refund, replay) =
-            tokio::join!(async { post(&body).await }, record_intent(&state, &pi));
+        let (refund, replay) = tokio::join!(
+            async { post(&body).await },
+            dispatch_intent(&state, "evt_refund_race", &pi)
+        );
         refund.assert_status_ok();
         replay.unwrap();
         let final_row = refund.json::<Value>()["order"].clone();

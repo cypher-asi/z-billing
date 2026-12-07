@@ -60,9 +60,6 @@ pub(crate) async fn dispatch(state: &AppState, event: &StripeWebhook) -> Result<
     };
     let obj = &event.data.object;
     let kind = event.event_type.as_str();
-    if kind == "payment_intent.succeeded" {
-        super::orders::record_intent(state, obj).await?;
-    }
     let Some(customer) = text(&obj["customer"]).or_else(|| text(&obj["customer"]["id"])) else {
         return Ok(false);
     };
@@ -117,16 +114,16 @@ pub(crate) async fn dispatch(state: &AppState, event: &StripeWebhook) -> Result<
                 .await?;
         return Ok(source == SOURCE);
     }
-    let user: Option<String> = sqlx::query_scalar(
-        "SELECT zero_user_id FROM compat_customers WHERE stripe_customer_id=$1 FOR UPDATE",
-    )
-    .bind(customer)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(user) = user else { return Ok(false) };
-    let order = kind == "payment_intent.succeeded" && sqlx::query_scalar::<_,bool>(
-        "SELECT EXISTS(SELECT FROM compat_orders o JOIN compat_customers c ON c.billing_id=o.user_id WHERE c.zero_user_id=$1 AND o.stripe_payment_intent_id=$2)"
-    ).bind(&user).bind(text(&obj["id"])).fetch_one(&mut *tx).await?;
+    let owner: Option<(String, uuid::Uuid)> = sqlx::query_as(
+        "SELECT zero_user_id, billing_id FROM compat_customers WHERE stripe_customer_id=$1 FOR UPDATE",
+    ).bind(customer).fetch_optional(&mut *tx).await?;
+    let Some((user, billing_id)) = owner else {
+        return Ok(false);
+    };
+    // The event claim guards equal-rank order writes too. If a later effect
+    // fails, PostgreSQL rolls back both the order and the claim for retry.
+    let order = kind == "payment_intent.succeeded"
+        && super::orders::record_intent(&mut tx, billing_id, obj).await?;
     let Some(sub) = sub else {
         return finish_order(tx, order).await;
     };
