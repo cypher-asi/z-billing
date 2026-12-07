@@ -56,4 +56,6 @@ The native build output contained the catch-all route (`/.*` to `/api/billing`) 
 
 ## Review and deployment scope
 
-The owner confirmed that review-branch pushes and merges for `cypher-asi/zpay` cannot trigger deployments. This permits normal code review and merge, not deployment or cloud configuration changes. Keep Vercel Git deployment disabled and static output restricted. `zpay.zero.tech` is the intended domain only; these checks do not verify a domain binding or hosted ingress.
+The owner confirmed that review-branch pushes and merges for `cypher-asi/zpay` cannot trigger deployments. This permits normal code review and merge, not deployment or cloud configuration changes. Keep Vercel Git deployment disabled and static output restricted.
+
+Source uploads are restricted by the root `.vercelignore`, an allowlist: only `api/`, `crates/`, `.cargo/`, `Cargo.toml`, `Cargo.lock`, `vercel.json` and `vercel-static/` are sent, and `target`, `.secrets` and `.env*` are excluded at any depth. Add a path there before the Rust build depends on it. `zpay.zero.tech` is the intended domain only; these checks do not verify a domain binding or hosted ingress.
