@@ -1,0 +1,16 @@
+# Source uploads to Vercel are an allowlist: everything at the top level is
+# dropped, then only what the @vercel/rust build of `api/billing.rs` needs is
+# re-included. Anything new (notes, dumps, credentials) stays local by default.
+/*
+!/api
+!/crates
+!/.cargo
+!/Cargo.toml
+!/Cargo.lock
+!/vercel.json
+!/vercel-static
+
+# Never upload build output, secrets or environment files, at any depth.
+target
+.secrets
+.env*

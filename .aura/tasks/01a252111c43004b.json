@@ -1,0 +1,12 @@
+{
+  "id": "01a252111c43004b",
+  "title": "COO9: Pre-production webhook and logging fixes",
+  "state": "closed",
+  "agent_id": "004d1d470af16ac0c7f104883173f07ced855fcd932c6ec4c9c77047c42399b2",
+  "agent_name": "rust-engineer #676",
+  "plan": ".aura/plans/pre-production-webhook-logging-and-upload-fixes_4e420dd9.plan.md",
+  "items": [],
+  "summary": "The plan for all three fixes is written. Nothing is built, shipped or merged yet, so there are no merge SHAs; the build starts next. Each fix gets its own branch through the merge queue, in this order:",
+  "updated_ms": 1796673680360,
+  "created_ms": 1796673182787
+}
