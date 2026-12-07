@@ -307,6 +307,66 @@ Known limits:
 - The optional local RocksDB store has no transactions, so these concurrency
   guarantees do not apply to it.
 
+### Account Writes Never Carry a Balance
+
+The account row is written in two ways, and only these two:
+
+- **Money** (`balance_cents`, `lifetime_purchased_cents`, `lifetime_granted_cents`,
+  `lifetime_used_cents`) changes only through atomic increments of the stored
+  value: `add_credits` (`SET balance_cents = balance_cents + $n`),
+  `process_usage` (locks the row, checks the balance, then decrements) and the
+  deprecated `update_balance`. Each also writes its ledger entry in the same
+  transaction.
+- **Everything else** changes through `Store::update_account(user_id, &AccountPatch)`
+  (`conn::update_account` on a caller's transaction). An `AccountPatch` names
+  only the fields being edited: subscription, auto-refill, Lago and Stripe
+  customer IDs, ZERO Pro flag, referrer, and the signup/daily/monthly grant
+  stamps. It has no money fields, so it cannot write them. The PostgreSQL
+  statement is one `UPDATE … SET field = COALESCE($n, field) … RETURNING *`.
+
+New accounts are inserted with `Store::create_account`, which is
+`INSERT … ON CONFLICT (user_id) DO NOTHING` and returns whether it inserted.
+It never touches an existing row. `Store::get_or_create_account` combines the
+two for auto-create paths.
+
+**Decision:** the old `put_account`, which upserted the whole row from a copy
+read without a lock, is removed from the `Store` trait and from
+`postgres::conn`. That copy could be older than a webhook grant, a usage
+charge or a refill that committed while the caller waited (on Stripe, or on
+the webhook's row lock). The full-row write then restored the old balance and
+totals. Removing it, rather than guarding each caller, means no new caller can
+bring the bug back.
+
+How each caller writes now:
+
+| Path | Write |
+|------|-------|
+| Auto-refill settings | `update_account` with `auto_refill` only |
+| Subscription setup (`subscribe_zero_pro`, after Stripe) | `create_account` if absent, then `update_account` with `stripe_customer_id` |
+| `POST /v1/accounts` (after Stripe/Lago) | `create_account`; if another request created the row meanwhile, `update_account` with the new integration IDs |
+| Auto-create (`/accounts/me`, usage, referral, Lago) | `get_or_create_account` |
+| Signup grant | locked ledger transaction: lock (create if absent), check `signup_grant_at`, `add_credits`, patch `signup_grant_at` / `is_zero_pro` / `referred_by`, commit, then broadcast |
+| Daily grant | locked ledger transaction: lock, check `last_daily_grant_at`, `add_credits`, patch the stamp, commit, then broadcast |
+| Monthly backstop and `invoice.paid` | unchanged flow; the `last_monthly_grant_at` stamp is a patch |
+| Stripe subscription webhooks | locked `get_or_create_account`, then patch subscription and customer ID |
+
+The signup and daily grants now follow the same pattern as the monthly
+backstop: the check, the credit and the stamp commit together under the
+account row lock, so concurrent calls grant once, and the broadcast goes out
+only after the commit. The webhook guarantees are unchanged: the event claim,
+the grant and the stamps commit in one transaction, and notifications are
+published after the commit. Each billing period still receives its monthly
+allowance exactly once.
+
+The RocksDB store applies patches and inserts under its existing balance
+mutex, so within one process they are serialized with every balance change.
+
+`crates/z-billing-service/tests/account_write_races.rs` covers each path on
+PostgreSQL: a real grant or usage charge holds the row lock uncommitted while
+the path runs until it blocks; after the competitor commits, the stored balance
+and lifetime totals must equal the seed plus the ledger. The tests are
+`#[ignore]` and need `DATABASE_URL` pointing at a disposable server.
+
 ## AutoRefill
 
 Automatic credit purchases when balance drops below a threshold.

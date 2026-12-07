@@ -10,7 +10,7 @@ use rocksdb::{
     Options, WriteBatch,
 };
 
-use z_billing_core::{Account, CreditTransaction, TransactionId, UsageEvent, UserId};
+use z_billing_core::{Account, AccountPatch, CreditTransaction, TransactionId, UsageEvent, UserId};
 
 use crate::error::{Result, StoreError};
 use crate::keys;
@@ -87,8 +87,11 @@ impl Store for RocksStore {
     // Account Operations
     // =========================================================================
 
-    fn put_account(&self, account: &Account) -> Result<()> {
+    fn create_account(&self, account: &Account) -> Result<bool> {
         let _guard = self.lock_balance()?;
+        if self.get_account(&account.user_id)?.is_some() {
+            return Ok(false);
+        }
         let cf = self.cf(cf::ACCOUNTS)?;
         let key = keys::account_key(&account.user_id);
         let value = Self::serialize(account)?;
@@ -97,7 +100,28 @@ impl Store for RocksStore {
             .put_cf(&cf, key, value)
             .map_err(|e| StoreError::Database(e.to_string()))?;
 
-        Ok(())
+        Ok(true)
+    }
+
+    // The balance lock serializes this read-modify-write with every balance
+    // change, so the stored balance it rewrites is always the current one.
+    fn update_account(&self, user_id: &UserId, patch: &AccountPatch) -> Result<Account> {
+        let _guard = self.lock_balance()?;
+        let mut account = self
+            .get_account(user_id)?
+            .ok_or_else(|| StoreError::NotFound {
+                entity: "account",
+                id: user_id.to_string(),
+            })?;
+        patch.apply(&mut account, chrono::Utc::now());
+        self.db
+            .put_cf(
+                &self.cf(cf::ACCOUNTS)?,
+                keys::account_key(user_id),
+                Self::serialize(&account)?,
+            )
+            .map_err(|e| StoreError::Database(e.to_string()))?;
+        Ok(account)
     }
 
     fn get_account(&self, user_id: &UserId) -> Result<Option<Account>> {
@@ -515,7 +539,7 @@ mod tests {
     fn racing_checkout_sessions_and_credits() {
         let (store, _dir) = create_test_store();
         let user = UserId::generate();
-        store.put_account(&Account::new(user)).unwrap();
+        store.create_account(&Account::new(user)).unwrap();
         let start = std::sync::Barrier::new(12);
         std::thread::scope(|scope| {
             for i in 0..12 {
@@ -545,7 +569,7 @@ mod tests {
         let user = UserId::generate();
         let other = UserId::generate();
         for id in [user, other] {
-            store.put_account(&Account::new(id)).unwrap();
+            store.create_account(&Account::new(id)).unwrap();
         }
         let tx = store.settle_native_checkout("cs_paid", &user, 25, "checkout".into()).unwrap().unwrap();
         drop(store);
@@ -571,14 +595,61 @@ mod tests {
             let mut account = Account::new(user);
             account.balance_cents = balance;
             account.lifetime_purchased_cents = purchased;
-            store.put_account(&account).unwrap();
+            let _ = store.delete_account(&user);
+            assert!(store.create_account(&account).unwrap());
             assert!(settle().is_err());
             let account = store.get_account(&user).unwrap().unwrap();
             assert_eq!((account.balance_cents, account.lifetime_purchased_cents), (balance, purchased));
             assert!(store.list_transactions_by_user(&user, 10, 0).unwrap().is_empty());
         }
-        store.put_account(&Account::new(user)).unwrap();
+        store.delete_account(&user).unwrap();
+        store.create_account(&Account::new(user)).unwrap();
         assert_eq!(settle().unwrap().unwrap().balance_after_cents, 1);
+    }
+
+    #[test]
+    fn create_account_never_overwrites_existing_account() {
+        let (store, _dir) = create_test_store();
+        let user = UserId::generate();
+        assert!(store.create_account(&Account::new(user)).unwrap());
+        let tx = CreditTransaction::purchase(user, 40, 40, "purchase".into());
+        store.add_credits(&user, 40, &tx).unwrap();
+
+        let mut stale = Account::new(user);
+        stale.stripe_customer_id = Some("cus_stale".into());
+        assert!(!store.create_account(&stale).unwrap());
+
+        let account = store.get_account(&user).unwrap().unwrap();
+        assert_eq!(
+            (account.balance_cents, account.stripe_customer_id),
+            (40, None)
+        );
+    }
+
+    #[test]
+    fn update_account_keeps_balance_from_concurrent_credits() {
+        let (store, _dir) = create_test_store();
+        let user = UserId::generate();
+        store.create_account(&Account::new(user)).unwrap();
+        // The patch is built before the credit lands, like a handler that read early.
+        let patch = AccountPatch {
+            auto_refill: Some(Some(z_billing_core::AutoRefill::default())),
+            ..AccountPatch::default()
+        };
+        let tx = CreditTransaction::purchase(user, 25, 25, "purchase".into());
+        store.add_credits(&user, 25, &tx).unwrap();
+
+        let updated = store.update_account(&user, &patch).unwrap();
+
+        assert_eq!(
+            (updated.balance_cents, updated.lifetime_purchased_cents),
+            (25, 25)
+        );
+        assert!(updated.auto_refill.is_some());
+        assert!(matches!(
+            store.update_account(&UserId::generate(), &patch),
+            Err(StoreError::NotFound { .. })
+        ));
     }
 
     #[test]
@@ -589,7 +660,7 @@ mod tests {
         account.balance_cents = 5000;
 
         // Create
-        store.put_account(&account).unwrap();
+        store.create_account(&account).unwrap();
 
         // Read
         let retrieved = store.get_account(&user_id).unwrap().unwrap();
@@ -615,7 +686,7 @@ mod tests {
 
         // Create account first
         let account = Account::new(user_id);
-        store.put_account(&account).unwrap();
+        store.create_account(&account).unwrap();
 
         // Create and store transactions with a delay to ensure different ULID timestamps
         // (ULIDs are generated at creation time, not storage time)
@@ -654,7 +725,7 @@ mod tests {
         // Create account with balance
         let mut account = Account::new(user_id);
         account.balance_cents = 1000;
-        store.put_account(&account).unwrap();
+        store.create_account(&account).unwrap();
 
         let event = UsageEvent {
             event_id: "evt_123".to_string(),
@@ -690,7 +761,7 @@ mod tests {
         // Create account with low balance
         let mut account = Account::new(user_id);
         account.balance_cents = 5;
-        store.put_account(&account).unwrap();
+        store.create_account(&account).unwrap();
 
         let event = UsageEvent {
             event_id: "evt_456".to_string(),
@@ -726,7 +797,7 @@ mod tests {
 
         // Create account
         let account = Account::new(user_id);
-        store.put_account(&account).unwrap();
+        store.create_account(&account).unwrap();
 
         // Add credits
         let tx = CreditTransaction::purchase(user_id, 5000, 5000, "Purchase $50".into());
@@ -747,7 +818,7 @@ mod tests {
     fn has_referral_bonus_returns_false_when_none_exists() {
         let (store, _dir) = create_test_store();
         let user_id = UserId::generate();
-        store.put_account(&Account::new(user_id)).unwrap();
+        store.create_account(&Account::new(user_id)).unwrap();
 
         // Other transaction types should not count.
         let tx = CreditTransaction::purchase(user_id, 5000, 5000, "Purchase".into());
@@ -760,7 +831,7 @@ mod tests {
     fn has_referral_bonus_returns_true_when_one_exists() {
         let (store, _dir) = create_test_store();
         let user_id = UserId::generate();
-        store.put_account(&Account::new(user_id)).unwrap();
+        store.create_account(&Account::new(user_id)).unwrap();
 
         let tx = CreditTransaction::referral_bonus(
             user_id,
@@ -778,8 +849,8 @@ mod tests {
         let (store, _dir) = create_test_store();
         let user_with = UserId::generate();
         let user_without = UserId::generate();
-        store.put_account(&Account::new(user_with)).unwrap();
-        store.put_account(&Account::new(user_without)).unwrap();
+        store.create_account(&Account::new(user_with)).unwrap();
+        store.create_account(&Account::new(user_without)).unwrap();
 
         let tx = CreditTransaction::referral_bonus(
             user_with,

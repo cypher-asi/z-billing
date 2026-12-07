@@ -6,7 +6,7 @@ pub mod conn;
 
 use sqlx::PgPool;
 
-use z_billing_core::{Account, CreditTransaction, TransactionId, UsageEvent, UserId};
+use z_billing_core::{Account, AccountPatch, CreditTransaction, TransactionId, UsageEvent, UserId};
 
 use crate::error::{Result, StoreError};
 use crate::Store;
@@ -41,10 +41,17 @@ impl Store for PgStore {
         Some(&self.pool)
     }
 
-    fn put_account(&self, account: &Account) -> Result<()> {
+    fn create_account(&self, account: &Account) -> Result<bool> {
         wait(async {
             let mut db = self.pool.acquire().await.map_err(database_error)?;
-            conn::put_account(&mut db, account).await
+            conn::create_account(&mut db, account).await
+        })
+    }
+
+    fn update_account(&self, user_id: &UserId, patch: &AccountPatch) -> Result<Account> {
+        wait(async {
+            let mut db = self.pool.acquire().await.map_err(database_error)?;
+            conn::update_account(&mut db, user_id, patch).await
         })
     }
 
@@ -279,121 +286,11 @@ impl Store for PgStore {
     }
 
     fn process_usage(&self, event: &UsageEvent, transaction: &CreditTransaction) -> Result<i64> {
-        let pool = self.pool.clone();
-        let event = event.clone();
-        let tx = transaction.clone();
-        tokio::task::block_in_place(|| {
-            tokio::runtime::Handle::current().block_on(async {
-                // Use a database transaction for atomicity
-                let mut db_tx = pool
-                    .begin()
-                    .await
-                    .map_err(|e| StoreError::Database(e.to_string()))?;
-
-                // Check idempotency
-                let exists = sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(SELECT 1 FROM usage_events WHERE event_id = $1)",
-                )
-                .bind(&event.event_id)
-                .fetch_one(&mut *db_tx)
-                .await
-                .map_err(|e| StoreError::Database(e.to_string()))?;
-
-                if exists {
-                    return Err(StoreError::DuplicateEvent {
-                        event_id: event.event_id.clone(),
-                    });
-                }
-
-                // Lock and check balance
-                let balance = sqlx::query_scalar::<_, i64>(
-                    "SELECT balance_cents FROM accounts WHERE user_id = $1 FOR UPDATE",
-                )
-                .bind(event.user_id.as_uuid())
-                .fetch_optional(&mut *db_tx)
-                .await
-                .map_err(|e| StoreError::Database(e.to_string()))?
-                .ok_or(StoreError::NotFound {
-                    entity: "account",
-                    id: event.user_id.to_string(),
-                })?;
-
-                if balance < event.cost_cents {
-                    return Err(StoreError::InsufficientCredits {
-                        balance,
-                        required: event.cost_cents,
-                    });
-                }
-
-                // Deduct credits
-                let new_balance = sqlx::query_scalar::<_, i64>(
-                    r#"
-                    UPDATE accounts
-                    SET balance_cents = balance_cents - $2,
-                        lifetime_used_cents = lifetime_used_cents + $2,
-                        updated_at = NOW()
-                    WHERE user_id = $1
-                    RETURNING balance_cents
-                    "#,
-                )
-                .bind(event.user_id.as_uuid())
-                .bind(event.cost_cents)
-                .fetch_one(&mut *db_tx)
-                .await
-                .map_err(|e| StoreError::Database(e.to_string()))?;
-
-                // Record transaction
-                sqlx::query(
-                    r#"
-                    INSERT INTO credit_transactions (id, user_id, amount_cents, transaction_type,
-                        balance_after_cents, description, metadata, created_at)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                    "#,
-                )
-                .bind(tx.id.to_string())
-                .bind(tx.user_id.as_uuid())
-                .bind(tx.amount_cents)
-                .bind(
-                    serde_json::to_string(&tx.transaction_type)
-                        .unwrap_or_default()
-                        .trim_matches('"'),
-                )
-                .bind(new_balance)
-                .bind(&tx.description)
-                .bind(&tx.metadata)
-                .bind(tx.created_at)
-                .execute(&mut *db_tx)
-                .await
-                .map_err(|e| StoreError::Database(e.to_string()))?;
-
-                // Record usage event
-                sqlx::query(
-                    r#"
-                    INSERT INTO usage_events (event_id, user_id, agent_id, source, metric,
-                        quantity, cost_cents, event_timestamp, metadata)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                    "#,
-                )
-                .bind(&event.event_id)
-                .bind(event.user_id.as_uuid())
-                .bind(event.agent_id.map(|a| *a.as_uuid()))
-                .bind(serde_json::to_value(&event.source).unwrap_or_default())
-                .bind(serde_json::to_value(&event.metric).unwrap_or_default())
-                .bind(event.quantity)
-                .bind(event.cost_cents)
-                .bind(event.timestamp)
-                .bind(&event.metadata)
-                .execute(&mut *db_tx)
-                .await
-                .map_err(|e| StoreError::Database(e.to_string()))?;
-
-                db_tx
-                    .commit()
-                    .await
-                    .map_err(|e| StoreError::Database(e.to_string()))?;
-
-                Ok(new_balance)
-            })
+        wait(async {
+            let mut db = self.pool.begin().await.map_err(database_error)?;
+            let balance = conn::process_usage(&mut db, event, transaction).await?;
+            db.commit().await.map_err(database_error)?;
+            Ok(balance)
         })
     }
 

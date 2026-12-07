@@ -127,7 +127,11 @@ pub fn usage_event_key(event_id: &str) -> Vec<u8> {
 ```rust
 pub trait Store: Send + Sync {
     // Account Operations
-    fn put_account(&self, account: &Account) -> Result<()>;
+    // Insert if absent; never overwrites an existing row (see 03-accounts.md).
+    fn create_account(&self, account: &Account) -> Result<bool>;
+    // Set only the patched non-money fields.
+    fn update_account(&self, user_id: &UserId, patch: &AccountPatch) -> Result<Account>;
+    fn get_or_create_account(&self, user_id: &UserId) -> Result<Account>;
     fn get_account(&self, user_id: &UserId) -> Result<Option<Account>>;
     fn delete_account(&self, user_id: &UserId) -> Result<()>;
     fn update_balance(&self, user_id: &UserId, delta_cents: i64) -> Result<i64>;
@@ -268,7 +272,7 @@ let store = RocksStore::open("/data/z-billing")?;
 // Create an account
 let user_id = UserId::generate();
 let account = Account::new(user_id);
-store.put_account(&account)?;
+store.create_account(&account)?;
 
 // Add credits
 let tx = CreditTransaction::purchase(

@@ -8,7 +8,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 
 use super::webhook_ledger::{Ledger, Notice};
-use z_billing_core::{CreditTransaction, Plan, Subscription, SubscriptionStatus};
+use z_billing_core::{AccountPatch, CreditTransaction, Plan, Subscription, SubscriptionStatus};
 
 use crate::crypto::{constant_time_eq, hmac_sha256_hex};
 use crate::error::ApiError;
@@ -256,17 +256,12 @@ async fn handle_checkout_completed(
 
         if let (Some(uid_str), Some(cid)) = (user_id_str, customer_id) {
             if let Ok(user_id) = uid_str.parse::<z_billing_core::UserId>() {
-                let mut account = match ledger.get_account(&user_id).await? {
-                    Some(a) => a,
-                    None => {
-                        let a = z_billing_core::Account::new(user_id);
-                        ledger.put_account(&a).await?;
-                        a
-                    }
+                ledger.get_or_create_account(&user_id).await?;
+                let patch = AccountPatch {
+                    stripe_customer_id: Some(cid.to_string()),
+                    ..AccountPatch::default()
                 };
-                account.stripe_customer_id = Some(cid.to_string());
-                account.updated_at = chrono::Utc::now();
-                ledger.put_account(&account).await?;
+                ledger.update_account(&user_id, &patch).await?;
 
                 tracing::info!(
                     user_id = %uid_str,
@@ -595,33 +590,27 @@ async fn handle_subscription_update(
     };
 
     // Update account
-    let mut account = match ledger.get_account(&user_id).await? {
-        Some(a) => a,
-        None => {
-            let a = z_billing_core::Account::new(user_id);
-            ledger.put_account(&a).await?;
-            a
-        }
+    let existing = ledger.get_or_create_account(&user_id).await?;
+    let patch = AccountPatch {
+        stripe_customer_id: data
+            .get("customer")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        subscription: Some(Some(Subscription {
+            plan: plan.clone(),
+            status: sub_status,
+            current_period_start: period_start,
+            current_period_end: period_end,
+            lago_subscription_id: String::new(),
+            stripe_subscription_id: Some(subscription_id.to_string()),
+            created_at: existing
+                .subscription
+                .as_ref()
+                .map_or_else(chrono::Utc::now, |s| s.created_at),
+        })),
+        ..AccountPatch::default()
     };
-
-    if let Some(cid) = data.get("customer").and_then(|v| v.as_str()) {
-        account.stripe_customer_id = Some(cid.to_string());
-    }
-
-    account.subscription = Some(Subscription {
-        plan: plan.clone(),
-        status: sub_status,
-        current_period_start: period_start,
-        current_period_end: period_end,
-        lago_subscription_id: String::new(),
-        stripe_subscription_id: Some(subscription_id.to_string()),
-        created_at: account
-            .subscription
-            .as_ref()
-            .map_or_else(chrono::Utc::now, |s| s.created_at),
-    });
-    account.updated_at = chrono::Utc::now();
-    ledger.put_account(&account).await?;
+    let account = ledger.update_account(&user_id, &patch).await?;
 
     // Grant referral credits on first subscription if this user was referred.
     // Only fires once — checked via ReferralBonus transaction history.
@@ -651,14 +640,7 @@ async fn handle_subscription_update(
 
                 // Grant to inviter
                 let inviter_balance = {
-                    let acc = match ledger.get_account(&inviter_id).await? {
-                        Some(a) => a,
-                        None => {
-                            let a = z_billing_core::Account::new(inviter_id);
-                            ledger.put_account(&a).await?;
-                            a
-                        }
-                    };
+                    let acc = ledger.get_or_create_account(&inviter_id).await?;
                     let nb = acc.balance_cents + amount;
                     let tx = CreditTransaction::referral_bonus(
                         inviter_id,
@@ -745,10 +727,12 @@ async fn handle_subscription_deleted(
         }
     };
 
-    if let Some(mut account) = ledger.get_account(&user_id).await? {
-        account.subscription = None;
-        account.updated_at = chrono::Utc::now();
-        ledger.put_account(&account).await?;
+    if ledger.get_account(&user_id).await?.is_some() {
+        let patch = AccountPatch {
+            subscription: Some(None),
+            ..AccountPatch::default()
+        };
+        ledger.update_account(&user_id, &patch).await?;
 
         tracing::info!(user_id = %user_id, subscription_id = %subscription_id, "Subscription ended — reverted to Mortal");
 
@@ -944,13 +928,11 @@ async fn handle_invoice_paid(
     // so the lazy try_monthly_allowance check still fires at the right time
     // if a later invoice.paid is dropped.
     if grant_kind == "full" {
-        let mut updated = ledger
-            .get_account(&user_id)
-            .await?
-            .unwrap_or_else(|| account.clone());
-        updated.last_monthly_grant_at = Some(chrono::Utc::now());
-        updated.updated_at = chrono::Utc::now();
-        ledger.put_account(&updated).await?;
+        let patch = AccountPatch {
+            last_monthly_grant_at: Some(chrono::Utc::now()),
+            ..AccountPatch::default()
+        };
+        ledger.update_account(&user_id, &patch).await?;
     }
 
     notices.push(Notice::Balance(
@@ -1000,11 +982,16 @@ async fn handle_payment_failed(
     let invoice_id = data.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
 
     if let Some(user_id) = extract_user_id(data, ledger).await? {
-        if let Some(mut account) = ledger.get_account(&user_id).await? {
-            if let Some(ref mut sub) = account.subscription {
+        if let Some(account) = ledger.get_account(&user_id).await? {
+            if let Some(mut sub) = account.subscription {
+                // The row is locked on PostgreSQL, so the subscription read
+                // above is current when the patch writes it back.
                 sub.status = SubscriptionStatus::PastDue;
-                account.updated_at = chrono::Utc::now();
-                ledger.put_account(&account).await?;
+                let patch = AccountPatch {
+                    subscription: Some(Some(sub)),
+                    ..AccountPatch::default()
+                };
+                ledger.update_account(&user_id, &patch).await?;
 
                 tracing::warn!(user_id = %user_id, invoice_id = %invoice_id, "Payment failed — subscription past_due");
 
@@ -1086,17 +1073,13 @@ async fn handle_lago_subscription_started(
     }
 
     // Get or create account
-    let account = if let Some(acc) = state.store.get_account(&user_id)? {
-        acc
-    } else {
+    if state.store.get_account(&user_id)?.is_none() {
         tracing::warn!(
             user_id = %user_id_str,
             "Account not found for Lago subscription, creating new account"
         );
-        let new_account = z_billing_core::Account::new(user_id);
-        state.store.put_account(&new_account)?;
-        new_account
-    };
+    }
+    let account = state.store.get_or_create_account(&user_id)?;
 
     // Create transaction for subscription credits
     let new_balance = account.balance_cents + monthly_credits;

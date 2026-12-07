@@ -6,7 +6,7 @@ use z_billing_store::postgres::conn;
 async fn receipts_and_grants_share_transaction(db: sqlx::PgPool) {
     let id = UserId::generate();
     let mut connection = db.acquire().await.unwrap();
-    conn::put_account(&mut connection, &Account::new(id))
+    conn::create_account(&mut connection, &Account::new(id))
         .await
         .unwrap();
     for commit in [false, true] {

@@ -6,7 +6,8 @@ use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use z_billing_core::Plan;
+use z_billing_core::{Account, AccountPatch, UserId};
+use z_billing_store::Store;
 
 use crate::auth::AuthUser;
 use crate::error::ApiError;
@@ -251,6 +252,27 @@ pub struct ZosCancelResponse {
     pub cancelled: bool,
 }
 
+/// Record the user's Stripe customer ID, creating the account if needed.
+///
+/// Writes only `stripe_customer_id` (and `updated_at`), never the balance or
+/// lifetime totals, so a grant, usage charge or refill that landed while the
+/// caller waited on Stripe is kept.
+///
+/// # Errors
+/// Returns an error if the store fails.
+pub fn save_stripe_customer(
+    store: &dyn Store,
+    user_id: &UserId,
+    customer_id: &str,
+) -> Result<Account, ApiError> {
+    store.create_account(&Account::new(*user_id))?;
+    let patch = AccountPatch {
+        stripe_customer_id: Some(customer_id.to_string()),
+        ..AccountPatch::default()
+    };
+    Ok(store.update_account(user_id, &patch)?)
+}
+
 /// Create a Zero Pro subscription (zos-compatible inline card flow).
 ///
 /// Accepts a payment method ID from the frontend Stripe Elements card form,
@@ -291,11 +313,9 @@ pub async fn subscribe_zero_pro(
             .await
             .map_err(|e| ApiError::Internal(format!("Failed to create customer: {e}")))?;
 
-        // Save customer ID
-        let mut acc = account.unwrap_or_else(|| z_billing_core::Account::new(auth.user_id));
-        acc.stripe_customer_id = Some(customer.id.clone());
-        acc.updated_at = chrono::Utc::now();
-        state.store.put_account(&acc)?;
+        // Save customer ID. The account read above is stale by now (the
+        // Stripe call took a while), so write only the customer ID.
+        save_stripe_customer(state.store.as_ref(), &auth.user_id, &customer.id)?;
 
         customer.id
     };
