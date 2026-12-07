@@ -1,0 +1,40 @@
+{
+  "id": "01a2516bd7ea0002",
+  "title": "Implement adapter per active .aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md section Entr…",
+  "state": "completed",
+  "agent_id": "654398b58a5ccaadc50090f203adceaddf9c8fa1223fc70559a880296419d872",
+  "agent_name": "rust-engineer #652",
+  "assignee": "rust-engineer",
+  "parent": "01a2516b901f0000",
+  "plan": ".aura/plans/verify-the-billing-adapter-on-vercel-s-rust-runt_c1076e74.plan.md",
+  "items": [
+    {
+      "id": "inspect",
+      "content": "Inspect the plan, billing router, and available runtime bridge.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "implement",
+      "content": "Wire the root binary and routing configuration.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "verify",
+      "content": "Format, compile, and verify the adapter locally.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "Both background jobs exited successfully. The adapter was formatted and compiled, and the offline, locked build, test, and Clippy commands passed with `-p z-billing-vercel`. The crate has no Rust tests; the disposable-PostgreSQL HTTP checks verified the bridge behavior.",
+  "updated_ms": 1796662501441,
+  "created_ms": 1796662351850,
+  "tool_use_id": "call_9926c9f4b36e4dbc957626fd5e3d8430"
+}

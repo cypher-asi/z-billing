@@ -1,0 +1,38 @@
+{
+  "id": "01a25161b8c40087",
+  "title": "Implement the plan in `.aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md`. Read it first. Your todo lis…",
+  "state": "completed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-vercel-rust-preview-readiness_aa5d43d7.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "record",
+      "content": "Correct the runtime record and document observed connection status.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "probe",
+      "content": "Prepare and locally test an isolated Rust health function.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "readiness",
+      "content": "Record runtime-fit limits, test results and the review gate.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "**The isolated Vercel Rust smoke function needs no application environment variables.** Leave its Preview environment empty: it does not need a database, billing keys, provider credentials, or a Vercel token. For the separate **billing service**, `DATABASE_URL` is the only variable required to start the default build. `SERVICE_API_KEY` is required for protected service requests, not for startup.",
+  "updated_ms": 1796662171747,
+  "created_ms": 1796661688516
+}
