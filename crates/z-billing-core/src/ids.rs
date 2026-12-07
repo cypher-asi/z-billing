@@ -1,4 +1,4 @@
-//! Identifier types for z-billing.
+//! Identifier types for zpay.
 //!
 //! This module provides strongly-typed identifiers for users, transactions, and agents.
 //!

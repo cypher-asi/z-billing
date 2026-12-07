@@ -1,6 +1,6 @@
-//! Z-Billing HTTP API Service.
+//! zpay HTTP API Service.
 //!
-//! This crate provides the HTTP API for the z-billing service, including:
+//! This crate provides the HTTP API for the zpay service, including:
 //!
 //! - Account management
 //! - Credit balance and transactions

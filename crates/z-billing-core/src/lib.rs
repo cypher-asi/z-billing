@@ -1,6 +1,6 @@
-//! Core types and utilities for z-billing.
+//! Core types and utilities for zpay.
 //!
-//! This crate provides the foundational types used throughout the z-billing platform:
+//! This crate provides the foundational types used throughout the zpay platform:
 //!
 //! - **Identifiers**: `UserId`, `TransactionId`, `AgentId`
 //! - **Accounts**: `Account`, `Subscription`, `AutoRefill`

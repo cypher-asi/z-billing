@@ -1,4 +1,4 @@
-//! Credit transaction types for z-billing.
+//! Credit transaction types for zpay.
 //!
 //! This module defines credit transactions that track all balance changes.
 

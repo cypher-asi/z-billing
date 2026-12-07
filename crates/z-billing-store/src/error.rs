@@ -1,4 +1,4 @@
-//! Error types for z-billing storage.
+//! Error types for zpay storage.
 
 /// Result type for storage operations.
 pub type Result<T> = std::result::Result<T, StoreError>;

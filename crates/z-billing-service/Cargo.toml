@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "HTTP API service for z-billing"
+description = "HTTP API service for zpay"
 
 [[bin]]
 name = "z-billing-service"

@@ -1,4 +1,4 @@
-//! Request and response types for the z-billing client.
+//! Request and response types for the zpay client.
 
 use serde::{Deserialize, Serialize};
 

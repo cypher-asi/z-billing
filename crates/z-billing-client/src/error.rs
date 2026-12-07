@@ -1,6 +1,6 @@
 //! Client error types.
 
-/// Errors that can occur when using the z-billing client.
+/// Errors that can occur when using the zpay client.
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     /// HTTP request failed.

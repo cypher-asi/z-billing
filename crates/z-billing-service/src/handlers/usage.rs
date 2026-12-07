@@ -65,7 +65,7 @@ pub struct UsageRequest {
     /// Pre-calculated cost in cents (optional, will be calculated if not provided).
     pub cost_cents: Option<i64>,
     /// Whether the user has a ZERO Pro entitlement. This is separate from
-    /// z-billing subscription plans and controls LLM markup.
+    /// zpay subscription plans and controls LLM markup.
     #[serde(
         default,
         alias = "zeroProUser",
@@ -128,7 +128,7 @@ pub struct UsageQuoteRequest {
     /// Usage metric details.
     pub metric: UsageMetricRequest,
     /// Whether the user has a ZERO Pro entitlement. This is separate from
-    /// z-billing subscription plans and controls LLM markup.
+    /// zpay subscription plans and controls LLM markup.
     #[serde(
         default,
         alias = "zeroProUser",

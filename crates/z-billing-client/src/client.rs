@@ -1,4 +1,4 @@
-//! Z-Billing HTTP client implementation.
+//! zpay HTTP client implementation.
 
 use reqwest::Client;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use crate::types::{
     UsageQuoteResponse, UsageRequest, UsageResponse,
 };
 
-/// Z-Billing API client.
+/// zpay API client.
 ///
 /// Provides methods for reporting usage and checking balances.
 #[derive(Debug, Clone)]
@@ -22,11 +22,11 @@ pub struct ZBillingClient {
 }
 
 impl ZBillingClient {
-    /// Create a new z-billing client.
+    /// Create a new zpay client.
     ///
     /// # Arguments
     ///
-    /// * `base_url` - Base URL of the z-billing service (e.g., `"http://z-billing:8080"`)
+    /// * `base_url` - Base URL of the zpay service (e.g., `"http://z-billing:8080"`)
     /// * `api_key` - Service API key for authentication
     ///
     /// # Errors
@@ -39,7 +39,7 @@ impl ZBillingClient {
         Self::with_options(base_url, api_key, ClientOptions::default())
     }
 
-    /// Create a new z-billing client with custom options.
+    /// Create a new zpay client with custom options.
     ///
     /// # Errors
     ///
@@ -236,7 +236,7 @@ impl ZBillingClient {
         self.handle_response(response).await
     }
 
-    /// Check balance using a model-aware reserve derived by z-billing.
+    /// Check balance using a model-aware reserve derived by zpay.
     ///
     /// # Errors
     ///

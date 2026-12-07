@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Lago deployment and management for z-billing"
+description = "Lago deployment and management for zpay"
 
 [dependencies]
 tokio = { workspace = true, features = ["process"] }

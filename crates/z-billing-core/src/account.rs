@@ -1,4 +1,4 @@
-//! Account types for z-billing.
+//! Account types for zpay.
 //!
 //! This module defines the account structure including subscriptions and auto-refill settings.
 

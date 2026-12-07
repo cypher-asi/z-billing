@@ -1,4 +1,4 @@
-//! PostgreSQL storage backend for z-billing.
+//! PostgreSQL storage backend for zpay.
 //!
 //! Implements the `Store` trait using sqlx with PostgreSQL.
 
@@ -9,7 +9,7 @@ use z_billing_core::{Account, CreditTransaction, TransactionId, UsageEvent, User
 use crate::error::{Result, StoreError};
 use crate::Store;
 
-/// PostgreSQL-backed store for z-billing.
+/// PostgreSQL-backed store for zpay.
 #[derive(Clone)]
 pub struct PgStore {
     pool: PgPool,
