@@ -149,3 +149,33 @@ async fn controller_mutations(db: sqlx::PgPool) {
         ("cancelled".into(), 1710000000, 1910000000, 1710000300)
     );
 }
+
+#[sqlx::test(migrations = "../z-billing-store/migrations")]
+#[ignore = "requires disposable PostgreSQL"]
+async fn adding_a_compat_card_does_not_allow_a_second_native_subscription(db: sqlx::PgPool) {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO accounts(user_id,subscription) VALUES ($1,'{\"status\":\"active\"}'::jsonb)",
+    )
+    .bind(id)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO compat_customers VALUES ($1,'cus_existing')")
+        .bind(id.to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+    let state = AppState::new(
+        Arc::new(z_billing_store::PgStore::new(db)),
+        crate::ServiceConfig::default(),
+    );
+    let mock = MockServer::start().await;
+    let body =
+        serde_json::from_value(json!({"billingDetails":{},"paymentMethodId":"pm_new"})).unwrap();
+    let err = subscribe_at(&state, &id.to_string(), &body, &mock.uri(), "price_pro")
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, StatusCode::CONFLICT);
+    assert!(mock.received_requests().await.unwrap().is_empty());
+}
