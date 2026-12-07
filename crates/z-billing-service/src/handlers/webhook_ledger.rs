@@ -1,6 +1,10 @@
 //! Native Stripe receipts and mutations share a PostgreSQL transaction. Dropping
 //! the ledger rolls back both. The optional local Store backend retains its
 //! existing non-transactional event receipts and session-level settlement.
+//!
+//! Lazy grants (the monthly allowance backstop) use the same ledger without an
+//! event claim, so their check and grant run under the same account row lock
+//! that `invoice.paid` takes.
 use crate::{error::ApiError, AppState};
 use sqlx::{Postgres, Transaction};
 use z_billing_core::{Account, CreditTransaction, UserId};
@@ -8,7 +12,8 @@ use z_billing_store::{postgres::conn, Store};
 
 pub(super) enum Ledger<'s> {
     Postgres(Transaction<'static, Postgres>),
-    Local(&'s dyn Store, &'s str),
+    /// The local store and, for webhooks, the event ID recorded on commit.
+    Local(&'s dyn Store, Option<&'s str>),
 }
 fn db_error(error: sqlx::Error) -> ApiError {
     ApiError::Internal(format!("Native webhook transaction: {error}"))
@@ -24,13 +29,21 @@ impl<'s> Ledger<'s> {
         } else if store.has_webhook_event(id)? {
             Ok(None)
         } else {
-            Ok(Some(Self::Local(store, id)))
+            Ok(Some(Self::Local(store, Some(id))))
+        }
+    }
+    /// Open a ledger for a grant that is not tied to a webhook event.
+    pub async fn begin_unclaimed(store: &'s dyn Store) -> Result<Self, ApiError> {
+        match store.payments_pool() {
+            Some(pool) => Ok(Self::Postgres(pool.begin().await.map_err(db_error)?)),
+            None => Ok(Self::Local(store, None)),
         }
     }
     pub async fn commit(self) -> Result<(), ApiError> {
         match self {
             Self::Postgres(tx) => tx.commit().await.map_err(db_error)?,
-            Self::Local(store, id) => store.record_webhook_event(id, "stripe")?,
+            Self::Local(store, Some(id)) => store.record_webhook_event(id, "stripe")?,
+            Self::Local(_, None) => {}
         }
         Ok(())
     }

@@ -12,6 +12,7 @@ use z_billing_core::{
 };
 use z_billing_store::Store;
 
+use super::webhook_ledger::Ledger;
 use crate::auth::{AdminAuth, AuthUser};
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -57,7 +58,7 @@ pub async fn get_balance(
 
     // Lazy monthly allowance: if not granted in the last 30 days, issue monthly credits
     if let Some(new_balance) =
-        try_monthly_allowance(state.store.as_ref(), &state.balance_tx, &account)?
+        try_monthly_allowance(state.store.as_ref(), &state.balance_tx, &account).await?
     {
         account.balance_cents = new_balance;
         // Re-read account to get updated last_monthly_grant_at for daily check
@@ -678,7 +679,9 @@ pub fn try_daily_grant(
 ///
 /// Only applies while the stored period is still open (`period_end > now`). Once
 /// the period has ended — a renewal we have not processed yet — the backstop is
-/// allowed to fire so a genuinely dropped renewal is still covered.
+/// allowed to fire so a genuinely dropped renewal is still covered. A backstop
+/// grant made at renewal falls inside the new period, so the renewal's
+/// `invoice.paid` deducts it instead of granting the period a second time.
 fn period_already_granted(
     now: chrono::DateTime<chrono::Utc>,
     period_end: chrono::DateTime<chrono::Utc>,
@@ -687,60 +690,105 @@ fn period_already_granted(
     period_end > now && granted_in_period_cents > 0
 }
 
-/// Check if the account is eligible for a monthly credit allowance and issue it if so.
-///
-/// Returns the new balance if a grant was issued, or None if not eligible.
-/// Checks `last_monthly_grant_at` — grants if it's been more than 30 days.
-pub fn try_monthly_allowance(
-    store: &dyn Store,
-    balance_tx: &tokio::sync::broadcast::Sender<String>,
+/// The monthly allowance the account is due by its own fields, before the
+/// billing-period check: signup granted, 30 days since the last monthly grant
+/// and a positive plan allowance.
+fn monthly_allowance_due(
     account: &z_billing_core::Account,
-) -> Result<Option<i64>, ApiError> {
-    // Only activate monthly grants for users who have received their signup grant.
-    if account.signup_grant_at.is_none() {
-        return Ok(None);
-    }
-
-    let now = chrono::Utc::now();
-
-    // Check if already granted this month (within last 30 days)
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<i64> {
+    account.signup_grant_at?;
     if let Some(last_grant) = account.last_monthly_grant_at {
-        let days_since = (now - last_grant).num_days();
-        if days_since < 30 {
-            return Ok(None);
+        if (now - last_grant).num_days() < 30 {
+            return None;
         }
     }
+    let amount = account.current_plan().monthly_credits();
+    (amount > 0).then_some(amount)
+}
 
-    let plan = account.current_plan();
-    let amount = plan.monthly_credits();
-    if amount <= 0 {
+/// A monthly allowance written by [`grant_monthly_allowance`].
+struct MonthlyGrant {
+    plan: z_billing_core::Plan,
+    amount: i64,
+    balance: i64,
+}
+
+/// Check eligibility on the locked account row and, if due, credit the
+/// allowance and stamp `last_monthly_grant_at` in the ledger's transaction.
+async fn grant_monthly_allowance(
+    ledger: &mut Ledger<'_>,
+    user_id: &z_billing_core::UserId,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Option<MonthlyGrant>, ApiError> {
+    let Some(account) = ledger.get_account(user_id).await? else {
         return Ok(None);
-    }
-
-    // Guard against a second grant within the same billing period. The 30-day
-    // check above can pass while a >30-day billing cycle has not yet rolled
-    // over, in which case the renewal's invoice.paid would grant again for the
-    // same period. This query only runs on the rare path (>30 days since the
-    // last grant), so the hot path is unaffected.
+    };
+    let Some(amount) = monthly_allowance_due(&account, now) else {
+        return Ok(None);
+    };
     if let Some(sub) = account.subscription.as_ref() {
-        let granted =
-            store.sum_monthly_allowance_since(&account.user_id, sub.current_period_start)?;
+        let granted = ledger
+            .sum_monthly_allowance_since(user_id, sub.current_period_start)
+            .await?;
         if period_already_granted(now, sub.current_period_end, granted) {
             return Ok(None);
         }
     }
 
-    let user_id = account.user_id;
-    let new_balance = account.balance_cents + amount;
-    let tx = CreditTransaction::monthly_allowance(user_id, amount, new_balance);
+    let tx = CreditTransaction::monthly_allowance(*user_id, amount, account.balance_cents + amount);
+    let balance = ledger.add_credits(user_id, amount, &tx).await?;
 
-    let balance = store.add_credits(&user_id, amount, &tx)?;
-
-    // Update last_monthly_grant_at
-    let mut updated = store.get_account(&user_id)?.unwrap_or_else(|| account.clone());
+    // Re-read so the full-row write keeps the balance add_credits just set.
+    let mut updated = ledger.get_account(user_id).await?.unwrap_or(account);
     updated.last_monthly_grant_at = Some(now);
     updated.updated_at = now;
-    store.put_account(&updated)?;
+    ledger.put_account(&updated).await?;
+
+    Ok(Some(MonthlyGrant {
+        plan: updated.current_plan(),
+        amount,
+        balance,
+    }))
+}
+
+/// Check if the account is eligible for a monthly credit allowance and issue it if so.
+///
+/// Returns the new balance if a grant was issued, or None if not eligible.
+/// Grants if it has been 30 days since `last_monthly_grant_at`, unless the
+/// current billing period already received an allowance.
+///
+/// On PostgreSQL the check and the grant run in one transaction holding the
+/// account row lock, the same lock `invoice.paid` takes, so this backstop and
+/// the renewal webhook never both grant one period. The balance broadcast goes
+/// out only after the commit. `account` is the caller's unlocked snapshot: it
+/// only short-circuits the hot path, since `last_monthly_grant_at` never moves
+/// backwards.
+///
+/// # Errors
+/// Returns an error if the store or the transaction fails; nothing is granted then.
+pub async fn try_monthly_allowance(
+    store: &dyn Store,
+    balance_tx: &tokio::sync::broadcast::Sender<String>,
+    account: &z_billing_core::Account,
+) -> Result<Option<i64>, ApiError> {
+    let now = chrono::Utc::now();
+    if monthly_allowance_due(account, now).is_none() {
+        return Ok(None);
+    }
+
+    let user_id = account.user_id;
+    let mut ledger = Ledger::begin_unclaimed(store).await?;
+    let Some(grant) = grant_monthly_allowance(&mut ledger, &user_id, now).await? else {
+        return Ok(None);
+    };
+    ledger.commit().await?;
+
+    let MonthlyGrant {
+        plan,
+        amount,
+        balance,
+    } = grant;
 
     // Broadcast balance update
     #[allow(clippy::cast_precision_loss)]
@@ -1092,8 +1140,8 @@ mod tests {
     }
 
     #[cfg(feature = "rocksdb-backend")]
-    #[test]
-    fn try_monthly_allowance_skips_when_open_period_already_granted() {
+    #[tokio::test]
+    async fn try_monthly_allowance_skips_when_open_period_already_granted() {
         let dir = tempfile::TempDir::new().unwrap();
         let store = z_billing_store::RocksStore::open(dir.path()).unwrap();
         let (tx, _rx) = tokio::sync::broadcast::channel::<String>(16);
@@ -1113,7 +1161,7 @@ mod tests {
 
         let account = store.get_account(&user_id).unwrap().unwrap();
         let before = account.balance_cents;
-        let result = try_monthly_allowance(&store, &tx, &account).unwrap();
+        let result = try_monthly_allowance(&store, &tx, &account).await.unwrap();
 
         assert_eq!(
             result, None,
@@ -1127,8 +1175,8 @@ mod tests {
     }
 
     #[cfg(feature = "rocksdb-backend")]
-    #[test]
-    fn try_monthly_allowance_grants_backstop_when_period_ended() {
+    #[tokio::test]
+    async fn try_monthly_allowance_grants_backstop_when_period_ended() {
         let dir = tempfile::TempDir::new().unwrap();
         let store = z_billing_store::RocksStore::open(dir.path()).unwrap();
         let (tx, _rx) = tokio::sync::broadcast::channel::<String>(16);
@@ -1149,7 +1197,7 @@ mod tests {
 
         let account = store.get_account(&user_id).unwrap().unwrap();
         let before = account.balance_cents;
-        let result = try_monthly_allowance(&store, &tx, &account).unwrap();
+        let result = try_monthly_allowance(&store, &tx, &account).await.unwrap();
 
         assert_eq!(
             result,

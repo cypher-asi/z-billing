@@ -453,7 +453,8 @@ pub async fn check_balance(
 
     // Lazy monthly allowance: if not granted in the last 30 days, issue monthly credits
     if let Some(new_balance) =
-        super::credits::try_monthly_allowance(state.store.as_ref(), &state.balance_tx, &account)?
+        super::credits::try_monthly_allowance(state.store.as_ref(), &state.balance_tx, &account)
+            .await?
     {
         account.balance_cents = new_balance;
         if let Some(refreshed) = state.store.get_account(&user_id)? {

@@ -444,12 +444,19 @@ fn plan_from_invoice_lines_with_resolver<F>(data: &serde_json::Value, resolver: 
 where
     F: Fn(&str) -> Plan,
 {
+    let (_, price_id) = plan_line(data)?;
+    Some(resolver(price_id))
+}
+
+/// The invoice line that pays for the plan, with its price ID: the line with
+/// the largest positive `amount` (see [`plan_from_invoice_lines_with_resolver`]).
+fn plan_line(data: &serde_json::Value) -> Option<(&serde_json::Value, &str)> {
     let lines = data
         .get("lines")
         .and_then(|l| l.get("data"))
         .and_then(|d| d.as_array())?;
 
-    let (_, price_id) = lines
+    lines
         .iter()
         .filter_map(|line| {
             let amount = line.get("amount").and_then(serde_json::Value::as_i64)?;
@@ -457,12 +464,31 @@ where
                 .get("price")
                 .and_then(|p| p.get("id"))
                 .and_then(serde_json::Value::as_str)?;
-            Some((amount, price_id))
+            Some((amount, line, price_id))
         })
-        .filter(|(amount, _)| *amount > 0)
-        .max_by_key(|(amount, _)| *amount)?;
+        .filter(|(amount, _, _)| *amount > 0)
+        .max_by_key(|(amount, _, _)| *amount)
+        .map(|(_, line, price_id)| (line, price_id))
+}
 
-    Some(resolver(price_id))
+/// Start of the billing period a subscription invoice pays for.
+///
+/// Uses the plan line's `period.start`. Falls back to the invoice's
+/// `period_end`: for `subscription_cycle` invoices Stripe's invoice period is
+/// the previous period, which ends where the new one starts, and for
+/// `subscription_create` invoices it is the creation instant.
+fn invoice_period_start(data: &serde_json::Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    plan_line(data)
+        .and_then(|(line, _)| line.pointer("/period/start"))
+        .or_else(|| data.get("period_end"))
+        .and_then(serde_json::Value::as_i64)
+        .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+}
+
+/// Credits a full (create or renewal) invoice grants: the plan allowance less
+/// what its period has already received, never negative.
+fn renewal_credits(plan_credits: i64, already_granted: i64) -> i64 {
+    (plan_credits - already_granted).max(0)
 }
 
 /// Resolve the active plan for an invoice using env-configured Stripe price IDs.
@@ -834,7 +860,8 @@ async fn handle_invoice_paid(
     // - subscription_update (mid-cycle plan change): grant proportional to
     //   the fraction of the cycle remaining, mirroring Stripe's money proration.
     // - subscription_create / subscription_cycle: grant the full monthly
-    //   allowance for the new period.
+    //   allowance for the new period, less any allowance the period already
+    //   received from the lazy backstop.
     // - anything else (manual, threshold, etc.): skip.
     let (credits, grant_kind) = match billing_reason {
         "subscription_update" => {
@@ -869,7 +896,21 @@ async fn handle_invoice_paid(
             );
             (c, "prorated")
         }
-        "subscription_create" | "subscription_cycle" => (plan_credits, "full"),
+        "subscription_create" | "subscription_cycle" => {
+            // One allowance per period: a lazy backstop grant that already
+            // landed in this invoice's period is deducted, never repeated.
+            let already_granted = if let Some(start) = invoice_period_start(data) {
+                ledger.sum_monthly_allowance_since(&user_id, start).await?
+            } else {
+                tracing::warn!(
+                    user_id = %user_id,
+                    subscription_id = %subscription_id,
+                    "invoice.paid — no period on invoice, cannot deduct earlier grants",
+                );
+                0
+            };
+            (renewal_credits(plan_credits, already_granted), "full")
+        }
         other => {
             tracing::info!(
                 user_id = %user_id,
@@ -1252,6 +1293,50 @@ pub(super) fn sync_pro_status_to_zos(
 )]
 mod tests {
     use super::*;
+
+    // ----- renewal_credits / invoice_period_start -----
+
+    #[test]
+    fn renewal_credits_deducts_allowance_already_in_period() {
+        for (plan_credits, already, expected) in [
+            (5_000, 0, 5_000),      // nothing yet: full allowance
+            (5_000, 5_000, 0),      // lazy backstop got there first
+            (12_000, 5_000, 7_000), // upgraded at renewal: top up the difference
+            (5_000, 12_000, 0),     // downgraded at renewal: never negative
+        ] {
+            assert_eq!(
+                renewal_credits(plan_credits, already),
+                expected,
+                "plan {plan_credits}, already {already}",
+            );
+        }
+    }
+
+    #[test]
+    fn invoice_period_start_reads_plan_line_then_invoice_period_end() {
+        let line = |amount: i64, start: i64| serde_json::json!({"amount": amount, "price": {"id": "p"}, "period": {"start": start}});
+        let cases = [
+            // Plan line (largest positive amount) wins over a proration line.
+            (
+                serde_json::json!({"period_end": 10, "lines": {"data": [line(-50, 20), line(100, 30)]}}),
+                Some(30),
+            ),
+            // Line without a period falls back to the invoice's period_end.
+            (
+                serde_json::json!({"period_end": 10, "lines": {"data": [{"amount": 100, "price": {"id": "p"}}]}}),
+                Some(10),
+            ),
+            (serde_json::json!({"period_end": 10}), Some(10)),
+            (serde_json::json!({}), None),
+        ];
+        for (invoice, expected) in cases {
+            assert_eq!(
+                invoice_period_start(&invoice).map(|t| t.timestamp()),
+                expected,
+                "{invoice}",
+            );
+        }
+    }
 
     // ----- prorated_upgrade_credits -----
 
