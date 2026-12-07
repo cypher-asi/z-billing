@@ -24,6 +24,10 @@ pub enum ApiError {
     #[error("bad request: {0}")]
     BadRequest(String),
 
+    /// Stripe signature errors use the payments API string envelope.
+    #[error("{0}")]
+    StripeWebhookSignature(&'static str),
+
     /// Conflict - resource already exists or invalid state transition.
     #[error("conflict: {0}")]
     Conflict(String),
@@ -67,6 +71,9 @@ struct ErrorBody {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code, message, details) = match &self {
+            Self::StripeWebhookSignature(message) => {
+                return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": message}))).into_response();
+            }
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",

@@ -49,7 +49,8 @@ pub async fn stripe_webhook(
     // Get signature header (required even if we skip verification)
     let signature = headers
         .get("stripe-signature")
-        .and_then(|v| v.to_str().ok());
+        .and_then(|v| v.to_str().ok())
+        .ok_or(ApiError::StripeWebhookSignature("Missing signature"))?;
 
     // Verify signature -- reject if webhook secret or client is not configured
     let stripe = state.stripe.as_ref().ok_or_else(|| {
@@ -64,12 +65,9 @@ pub async fn stripe_webhook(
         ));
     }
 
-    let sig =
-        signature.ok_or_else(|| ApiError::BadRequest("Missing Stripe signature".into()))?;
-
-    stripe.verify_webhook_signature(&body, sig).map_err(|e| {
+    stripe.verify_webhook_signature(&body, signature).map_err(|e| {
         tracing::warn!(error = %e, "Invalid Stripe webhook signature");
-        ApiError::BadRequest("Invalid webhook signature".into())
+        ApiError::StripeWebhookSignature("Webhook Error: Invalid webhook signature")
     })?;
 
     // Parse webhook payload
@@ -252,7 +250,7 @@ async fn handle_checkout_completed(
         .and_then(|v| v.as_str())
         .ok_or_else(|| ApiError::BadRequest("Missing client_reference_id".into()))?;
 
-    let session_id = data.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
+    let session_id = data.get("id").and_then(|v| v.as_str());
 
     let payment_status = data
         .get("payment_status")
@@ -262,7 +260,7 @@ async fn handle_checkout_completed(
     // Only process if payment is complete
     if payment_status != "paid" {
         tracing::info!(
-            session_id = %session_id,
+            session_id = ?session_id,
             payment_status = %payment_status,
             "Checkout session not paid yet, skipping"
         );
@@ -286,6 +284,15 @@ async fn handle_checkout_completed(
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(0);
 
+    let session_id = session_id
+        .filter(|s| s.strip_prefix("cs_").is_some_and(|id| {
+            !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        }))
+        .ok_or_else(|| ApiError::BadRequest("Missing or invalid checkout session ID".into()))?;
+    if credits_amount <= 0 || amount_total <= 0 {
+        return Err(ApiError::BadRequest("Checkout amounts must be positive".into()));
+    }
+
     let payment_intent = data
         .get("payment_intent")
         .and_then(|v| v.as_str())
@@ -301,31 +308,73 @@ async fn handle_checkout_completed(
     );
 
     // Parse user_id
-    let user_id = user_id_str
+    let user_id: z_billing_core::UserId = user_id_str
         .parse()
         .map_err(|_| ApiError::BadRequest(format!("Invalid user_id: {user_id_str}")))?;
 
-    // Get account
-    let account = state
-        .store
-        .get_account(&user_id)?
-        .ok_or_else(|| ApiError::NotFound(format!("Account not found for user {user_id_str}")))?;
-
-    // Create transaction
-    let new_balance = account.balance_cents + credits_amount;
-    let tx = CreditTransaction::purchase(
+    let purchase = |balance| CreditTransaction::purchase(
         user_id,
         credits_amount,
-        new_balance,
+        balance,
         format!(
             "Purchased ${:.2} credits via Stripe (session: {})",
             amount_total as f64 / 100.0,
             session_id
         ),
     );
-
-    // Add credits
-    let balance = state.store.add_credits(&user_id, credits_amount, &tx)?;
+    let (balance, tx) = if let Some(pool) = state.store.payments_pool() {
+        let db_error = |e: sqlx::Error| ApiError::Internal(e.to_string());
+        let mut grant = pool.begin().await.map_err(db_error)?;
+        // Claim the session, not the delivery. Rollback releases the claim if
+        // either the account update or the ledger insert fails.
+        let claim = sqlx::query(
+            "INSERT INTO processed_webhooks (event_id, source) VALUES ($1, 'stripe') \
+             ON CONFLICT (event_id) DO NOTHING",
+        )
+        .bind(format!("native:stripe:checkout:{session_id}"))
+        .execute(&mut *grant)
+        .await
+        .map_err(db_error)?;
+        if claim.rows_affected() == 0 {
+            return Ok(());
+        }
+        let balance: i64 = sqlx::query_scalar(
+            "UPDATE accounts SET balance_cents = balance_cents + $2, \
+             lifetime_purchased_cents = lifetime_purchased_cents + $2, updated_at = NOW() \
+             WHERE user_id = $1 RETURNING balance_cents",
+        )
+        .bind(user_id.as_uuid())
+        .bind(credits_amount)
+        .fetch_optional(&mut *grant)
+        .await
+        .map_err(db_error)?
+        .ok_or_else(|| ApiError::NotFound(format!("Account not found for user {user_id_str}")))?;
+        let tx = purchase(balance);
+        sqlx::query(
+            "INSERT INTO credit_transactions (id, user_id, amount_cents, transaction_type, \
+             balance_after_cents, description, metadata, created_at) \
+             VALUES ($1, $2, $3, 'purchase', $4, $5, $6, $7)",
+        )
+        .bind(tx.id.to_string())
+        .bind(user_id.as_uuid())
+        .bind(credits_amount)
+        .bind(balance)
+        .bind(&tx.description)
+        .bind(&tx.metadata)
+        .bind(tx.created_at)
+        .execute(&mut *grant)
+        .await
+        .map_err(db_error)?;
+        grant.commit().await.map_err(db_error)?;
+        (balance, tx)
+    } else {
+        let account = state.store.get_account(&user_id)?
+            .ok_or_else(|| ApiError::NotFound(format!("Account not found for user {user_id_str}")))?;
+        let balance = account.balance_cents.checked_add(credits_amount)
+            .ok_or_else(|| ApiError::BadRequest("Credit balance overflow".into()))?;
+        let tx = purchase(balance);
+        (state.store.add_credits(&user_id, credits_amount, &tx)?, tx)
+    };
 
     // Broadcast balance update to WebSocket clients
     #[allow(clippy::cast_precision_loss)]

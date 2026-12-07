@@ -63,6 +63,7 @@ impl TestHarness {
             auth_audience: "z-billing".into(),
             auth_cookie_secret: Some(TEST_SECRET.into()),
             service_api_key: Some(service_api_key.clone()),
+            payments_internal_token: None,
             admin_api_key: Some("test-admin-key".to_string()),
             lago_api_url: None,
             lago_api_key: None,
