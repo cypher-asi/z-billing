@@ -1,0 +1,43 @@
+{
+  "id": "01a2520341e30020",
+  "title": "Implement the plan in `.aura/plans/verify-the-adapter-on-the-landed-q21-sha_8bf6869f.plan.md`. Read it first. Your todo…",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/verify-the-adapter-on-the-landed-q21-sha_8bf6869f.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "land",
+      "content": "q21 landed: remote main = 0ef015e3019f456d19a7107fb129daef99aefe1a (parents 30176556 + 14ce1ac), contains the [build] table.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "verify",
+      "content": "On 0ef015e3: offline native vercel build passed; catch-all route to /api/billing, only .gitkeep static, filePathMap executable = target/release/billing (x86-64 ELF). Harness on that same file: health 200, missing 404, scheduler 503, signed 200, modified 400, replay 200, one receipt. Scratch removed.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "report",
+      "content": "Send the SHA and results to REV80 and COO9.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "queue",
+      "content": "Superseded by the q21 plan's 'land' todo: the fix is queued as q21 and landing is tracked there.",
+      "state": "cancelled"
+    }
+  ],
+  "summary": "No reviewer has signed off on the q21 results yet: REV80 was archived before finishing the review. I've asked COO9 to assign another reviewer, and I'll send them the full results.",
+  "updated_ms": 1796672715559,
+  "created_ms": 1796672274915
+}
