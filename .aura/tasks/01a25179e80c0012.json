@@ -1,0 +1,30 @@
+{
+  "id": "01a25179e80c0012",
+  "title": "Implement the plan in `.aura/plans/check-the-merged-billing-adapter-revision_1723aa23.plan.md`. Read it first. Your tod…",
+  "state": "completed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/check-the-merged-billing-adapter-revision_1723aa23.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "revision",
+      "content": "Identify the locally available merged adapter tree or record its absence.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "gate",
+      "content": "Recorded both checks as not run on da66585: the merged tree contains neither the billing function nor its Vercel routing.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "**Merged-revision verification is blocked for `cypher-asi/zbilling`.** Local `main`, cached `origin/main`, and the release-feed `main` all resolve to `da66585`. That commit contains neither `api/billing.rs` nor `vercel.json`, so neither the local Vercel build nor the signed raw-body route check ran against a merged adapter.",
+  "updated_ms": 1796663296728,
+  "created_ms": 1796663273484
+}
