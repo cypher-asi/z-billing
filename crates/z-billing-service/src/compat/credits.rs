@@ -1,14 +1,295 @@
-//! Checkout fulfillment shared by the credit API and the signed webhook.
+//! Credit catalog, hosted checkout, and the ledger backing purchase history.
 
-use axum::http::StatusCode;
-use serde_json::Value;
+use std::{sync::Arc, time::Duration};
+
+use axum::{
+    extract::{rejection::JsonRejection, State},
+    http::StatusCode,
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use super::{pool, CompatError};
+use super::{auth::User, customers, pool, CompatError};
 use crate::state::AppState;
+
+pub(crate) fn routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/api/credits/tiers", get(tiers))
+        .route("/api/credits/checkout-session", post(checkout))
+        .route("/api/credits/balance", get(history))
+        .route("/api/credits/debit", post(debit_request))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Tier {
+    id: &'static str,
+    credits: i64,
+    price_usd_cents: i64,
+    label: String,
+    #[serde(skip)]
+    price_id: Option<String>,
+}
+
+fn label(credits: i64) -> String {
+    let digits = credits.to_string();
+    let mut name = String::new();
+    for (i, c) in digits.char_indices() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            name.push(',');
+        }
+        name.push(c);
+    }
+    name.push_str(" Credits");
+    name
+}
+
+fn catalog(mut var: impl FnMut(&str) -> Option<String>) -> Vec<Tier> {
+    [
+        ("basic", 550_000, 499),
+        ("plus", 2_250_000, 1999),
+        ("pro", 4_000_000, 3499),
+    ]
+    .into_iter()
+    .filter_map(|(id, credits, price_usd_cents)| {
+        let key = format!("STRIPE_CREDIT_TIER_{}_PRICE_ID", id.to_uppercase());
+        let price_id = var(&key).filter(|s| !s.is_empty())?;
+        Some(Tier {
+            id,
+            credits,
+            price_usd_cents,
+            label: label(credits),
+            price_id: Some(price_id),
+        })
+    })
+    .collect()
+}
+
+async fn tiers() -> Json<Value> {
+    Json(json!({"tiers": catalog(|k| std::env::var(k).ok())}))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct Order {
+    tier_id: Option<String>,
+    credits: Option<i64>,
+    return_url: Option<String>,
+    cancel_url: Option<String>,
+}
+
+fn quote(order: &Order, tiers: &[Tier], rate: Option<&str>) -> Result<Tier, CompatError> {
+    if let Some(id) = order.tier_id.as_deref().filter(|s| !s.is_empty()) {
+        return tiers.iter().find(|t| t.id == id).cloned().ok_or_else(|| {
+            CompatError::new(
+                StatusCode::BAD_REQUEST,
+                "INVALID_TIER",
+                format!("Unknown credit tier: {id}"),
+            )
+        });
+    }
+    let credits = order.credits.filter(|n| *n != 0).ok_or_else(|| {
+        CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "Either tierId or credits must be provided",
+        )
+    })?;
+    if credits < 10_000 {
+        return Err(CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "INVALID_AMOUNT",
+            "Minimum purchase is 10,000 credits",
+        ));
+    }
+    if credits > 100_000_000 {
+        return Err(CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "INVALID_AMOUNT",
+            "Maximum purchase is 100,000,000 credits",
+        ));
+    }
+    let rate = match rate {
+        None | Some("") => 550_000.0 / 499.0,
+        Some(s) => s
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .ok_or_else(invalid_rate)?,
+    };
+    let cents = (credits as f64 / rate).ceil().max(100.0);
+    if cents >= i64::MAX as f64 {
+        return Err(invalid_rate());
+    }
+    Ok(Tier {
+        id: "custom",
+        credits,
+        price_usd_cents: cents as i64,
+        label: label(credits),
+        price_id: None,
+    })
+}
+
+fn invalid_rate() -> CompatError {
+    CompatError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "INTERNAL_ERROR",
+        "Invalid credit pricing configuration",
+    )
+}
+
+#[derive(Deserialize)]
+struct Session {
+    id: String,
+    url: Option<String>,
+}
+
+async fn create_session(
+    endpoint: &str,
+    key: &str,
+    customer: &str,
+    q: &Tier,
+    success_url: &str,
+    cancel_url: &str,
+) -> Result<Session, CompatError> {
+    let mut form = vec![
+        ("customer", customer.to_owned()),
+        ("mode", "payment".into()),
+        ("line_items[0][quantity]", "1".into()),
+        (
+            "payment_intent_data[setup_future_usage]",
+            "off_session".into(),
+        ),
+        ("metadata[type]", "credits".into()),
+        ("metadata[tierId]", q.id.into()),
+        ("metadata[credits]", q.credits.to_string()),
+        ("success_url", success_url.into()),
+        ("cancel_url", cancel_url.into()),
+    ];
+    if let Some(price) = &q.price_id {
+        form.push(("line_items[0][price]", price.clone()));
+    } else {
+        form.extend([
+            ("line_items[0][price_data][currency]", "usd".into()),
+            (
+                "line_items[0][price_data][product_data][name]",
+                q.label.clone(),
+            ),
+            (
+                "line_items[0][price_data][unit_amount]",
+                q.price_usd_cents.to_string(),
+            ),
+        ]);
+    }
+    let failed = || {
+        CompatError::new(
+            StatusCode::BAD_GATEWAY,
+            "STRIPE_ERROR",
+            "Checkout session creation failed",
+        )
+    };
+    let response = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| failed())?
+        .post(endpoint)
+        .bearer_auth(key)
+        .form(&form)
+        .send()
+        .await
+        .map_err(|_| failed())?;
+    if !response.status().is_success() {
+        return Err(failed());
+    }
+    let session: Session = response.json().await.map_err(|_| failed())?;
+    if session.id.is_empty() {
+        return Err(failed());
+    }
+    Ok(session)
+}
+
+async fn checkout(
+    State(state): State<Arc<AppState>>,
+    User(user): User,
+    body: Result<Json<Order>, JsonRejection>,
+) -> Result<Json<Value>, CompatError> {
+    let Json(order) = body.map_err(|_| {
+        CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "Invalid checkout request",
+        )
+    })?;
+    let q = quote(
+        &order,
+        &catalog(|k| std::env::var(k).ok()),
+        std::env::var("CREDITS_PER_USD_CENT").ok().as_deref(),
+    )?;
+    let key = state
+        .config
+        .stripe_api_key
+        .as_deref()
+        .filter(|k| !k.is_empty())
+        .ok_or_else(|| {
+            CompatError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "STRIPE_UNAVAILABLE",
+                "Stripe is not configured",
+            )
+        })?;
+    let customer = customers::ensure(&state, &user).await?;
+    let success = order
+        .return_url
+        .or_else(|| std::env::var("CREDITS_CHECKOUT_SUCCESS_URL").ok())
+        .unwrap_or_else(|| "https://zero.tech/credits/success".into());
+    let cancel = order
+        .cancel_url
+        .or_else(|| std::env::var("CREDITS_CHECKOUT_CANCEL_URL").ok())
+        .unwrap_or_else(|| "https://zero.tech/credits/cancel".into());
+    let session = create_session(
+        "https://api.stripe.com/v1/checkout/sessions",
+        key,
+        &customer,
+        &q,
+        &success,
+        &cancel,
+    )
+    .await?;
+    record_checkout(pool(&state)?, &session.id, &user, &customer, &q).await?;
+    Ok(Json(
+        json!({"checkoutUrl": session.url, "sessionId": session.id}),
+    ))
+}
+
+async fn history(
+    State(state): State<Arc<AppState>>,
+    User(user): User,
+) -> Result<Json<Value>, CompatError> {
+    let db = pool(&state)?;
+    let balance = balance(db, &user).await?;
+    let purchases: Vec<Value> = sqlx::query_scalar(
+        r#"SELECT jsonb_build_object(
+               'id', q.purchase_id, 'tierId', q.tier_id, 'credits', q.credit_units,
+               'amountCents', q.amount_minor,
+               'status', CASE WHEN l.session_id IS NULL THEN 'pending' ELSE 'fulfilled' END,
+               'createdAt', to_char(q.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+           )
+           FROM compat_credit_checkouts q LEFT JOIN compat_credit_ledger l USING (session_id)
+           WHERE q.owner_id = $1 ORDER BY q.created_at, q.purchase_id"#,
+    )
+    .bind(&user)
+    .fetch_all(db)
+    .await?;
+    Ok(Json(json!({"balance": balance, "purchases": purchases})))
+}
 
 #[derive(sqlx::FromRow)]
 struct Quote {
+    stripe_customer_id: Option<String>,
     owner_id: String,
     credit_units: i64,
     amount_minor: i64,
@@ -17,17 +298,15 @@ struct Quote {
 
 /// Record the quote from the server-side catalog, before returning the checkout URL.
 /// No quantity, owner, or price is taken from client input at fulfillment time.
-pub(crate) async fn record_checkout(
+async fn record_checkout(
     db: &PgPool,
     session_id: &str,
     owner: &str,
-    credit_units: i64,
-    amount_minor: i64,
-    currency: &str,
+    customer: &str,
+    q: &Tier,
 ) -> Result<(), CompatError> {
-    sqlx::query("INSERT INTO compat_credit_checkouts (session_id, owner_id, credit_units, amount_minor, currency) VALUES ($1,$2,$3,$4,$5)")
-        .bind(session_id).bind(owner).bind(credit_units).bind(amount_minor).bind(currency)
-        .execute(db).await?;
+    sqlx::query("INSERT INTO compat_credit_checkouts (session_id, owner_id, credit_units, amount_minor, currency, stripe_customer_id, tier_id) VALUES ($1,$2,$3,$4,'usd',$5,$6)")
+        .bind(session_id).bind(owner).bind(q.credits).bind(q.price_usd_cents).bind(customer).bind(q.id).execute(db).await?;
     Ok(())
 }
 
@@ -60,7 +339,10 @@ impl Quote {
             || session["payment_status"] != "paid"
             || session["currency"].as_str() != Some(self.currency.as_str())
             || session["amount_total"].as_i64() != Some(self.amount_minor)
-            || session["client_reference_id"].as_str() != Some(self.owner_id.as_str())
+            || match self.stripe_customer_id.as_deref() {
+                Some(expected) => session["customer"].as_str() != Some(expected),
+                None => session["client_reference_id"].as_str() != Some(self.owner_id.as_str()),
+            }
         {
             return Err(invalid_receipt());
         }
@@ -92,7 +374,7 @@ async fn fulfill(
         .filter(|s| !s.is_empty())
         .ok_or_else(invalid_receipt)?;
     let mut tx = db.begin().await?;
-    let quote: Quote = sqlx::query_as("SELECT owner_id, credit_units, amount_minor, currency FROM compat_credit_checkouts WHERE session_id=$1")
+    let quote: Quote = sqlx::query_as("SELECT owner_id, credit_units, amount_minor, currency, stripe_customer_id FROM compat_credit_checkouts WHERE session_id=$1")
         .bind(id).fetch_optional(&mut *tx).await?.ok_or_else(hidden_checkout)?;
     let payment = quote.verify(session, caller)?;
 
@@ -115,10 +397,309 @@ async fn fulfill(
     Ok(outcome)
 }
 
+// One statement gives both ledger sums the same PostgreSQL snapshot.
+const BALANCE: &str = "SELECT (
+    COALESCE((SELECT SUM(credit_units) FROM compat_credit_ledger WHERE owner_id=$1), 0)
+    - COALESCE((SELECT SUM(amount) FROM compat_debits WHERE owner_id=$1), 0)
+)::bigint";
+
+pub(crate) async fn balance(db: &PgPool, user: &str) -> Result<i64, CompatError> {
+    Ok(sqlx::query_scalar(BALANCE).bind(user).fetch_one(db).await?)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DebitRequest {
+    amount: i64,
+    reason: String,
+    zero_user_id: Option<String>,
+    reference_id: Option<String>,
+    metadata: Option<serde_json::Map<String, Value>>,
+}
+
+async fn debit_request(
+    auth: super::auth::UserOrInternal,
+    State(state): State<Arc<AppState>>,
+    input: Result<Json<DebitRequest>, JsonRejection>,
+) -> Result<Json<Value>, CompatError> {
+    let bad = || {
+        CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "Invalid debit request",
+        )
+    };
+    let Json(body) = input.map_err(|_| bad())?;
+    if !(1..=100_000_000).contains(&body.amount) || body.reason.is_empty() {
+        return Err(bad());
+    }
+    let user = match auth {
+        super::auth::UserOrInternal::User(id) => id,
+        super::auth::UserOrInternal::Internal => body
+            .zero_user_id
+            .filter(|id| !id.is_empty())
+            .ok_or_else(bad)?,
+    };
+    let db = pool(&state)?;
+    let known: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM compat_customers WHERE zero_user_id=$1) OR EXISTS(SELECT 1 FROM compat_credit_checkouts WHERE owner_id=$1)")
+        .bind(&user).fetch_one(db).await?;
+    if !known {
+        return Err(CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "USER_NOT_FOUND",
+            "User not found",
+        ));
+    }
+    let metadata = body.metadata.map(Value::Object);
+    let (transaction_id, balance) = debit(
+        db,
+        &user,
+        body.amount,
+        &body.reason,
+        body.reference_id.as_deref().filter(|s| !s.is_empty()),
+        metadata.as_ref(),
+    )
+    .await?;
+    Ok(Json(
+        json!({"success":true,"balance":balance,"transactionId":transaction_id}),
+    ))
+}
+
+async fn debit(
+    db: &PgPool,
+    user: &str,
+    amount: i64,
+    reason: &str,
+    reference: Option<&str>,
+    metadata: Option<&Value>,
+) -> Result<(uuid::Uuid, i64), CompatError> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    let current: i64 = sqlx::query_scalar(BALANCE)
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await?;
+    if let Some(reference) = reference {
+        let prior = sqlx::query_scalar(
+            "SELECT transaction_id FROM compat_debits WHERE owner_id=$1 AND reference_id=$2",
+        )
+        .bind(user)
+        .bind(reference)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(id) = prior {
+            tx.commit().await?;
+            return Ok((id, current));
+        }
+    }
+    if current < amount {
+        return Err(CompatError::new(
+            StatusCode::BAD_REQUEST,
+            "INSUFFICIENT_CREDITS",
+            format!("Insufficient credits: have {current}, need {amount}"),
+        ));
+    }
+    let id = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO compat_debits (transaction_id,owner_id,amount,reason,reference_id,metadata) VALUES ($1,$2,$3,$4,$5,$6)")
+        .bind(id).bind(user).bind(amount).bind(reason).bind(reference).bind(metadata)
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok((id, current - amount))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[sqlx::test(migrations = "../z-billing-store/migrations")]
+    #[ignore = "requires local PostgreSQL"]
+    async fn concurrent_spend_and_replay(db: PgPool) {
+        assert_eq!(balance(&db, "alice").await.unwrap(), 0);
+        sqlx::query("INSERT INTO compat_credit_ledger (owner_id,credit_units) VALUES ('alice',10),('bob',10)")
+            .execute(&db).await.unwrap();
+        let spend = |reference| debit(&db, "alice", 4, "usage", Some(reference), None);
+        let (first, replay) = tokio::join!(spend("first"), spend("first"));
+        let (id, remaining) = first.unwrap();
+        assert_eq!(remaining, 6);
+        assert_eq!(replay.unwrap(), (id, 6));
+        let (a, b) = tokio::join!(spend("second"), spend("third"));
+        match (a, b) {
+            (Ok((_, 2)), Err(error)) | (Err(error), Ok((_, 2))) => {
+                assert_eq!(error.1, "INSUFFICIENT_CREDITS");
+            }
+            other => panic!("unexpected spend results: {other:?}"),
+        }
+        assert_eq!(spend("first").await.unwrap(), (id, 2));
+        assert_eq!(balance(&db, "alice").await.unwrap(), 2);
+        let (bob_id, remaining) = debit(&db, "bob", 1, "usage", Some("first"), None)
+            .await
+            .unwrap();
+        assert_ne!(bob_id, id);
+        assert_eq!(remaining, 9);
+        for mutation in [
+            "UPDATE compat_debits SET amount=1",
+            "DELETE FROM compat_debits",
+            "TRUNCATE compat_debits",
+        ] {
+            assert!(sqlx::query(mutation).execute(&db).await.is_err());
+        }
+    }
+
+    fn custom(credits: i64, rate: Option<&str>) -> Result<Tier, CompatError> {
+        quote(
+            &Order {
+                credits: Some(credits),
+                ..Order::default()
+            },
+            &[],
+            rate,
+        )
+    }
+
+    #[test]
+    fn configured_catalog_is_ordered_and_hides_price_ids() {
+        let all = catalog(|k| Some(format!("price_{k}")));
+        assert_eq!(
+            json!(all),
+            json!([
+                {"id":"basic", "credits":550000, "priceUsdCents":499, "label":"550,000 Credits"},
+                {"id":"plus", "credits":2250000, "priceUsdCents":1999, "label":"2,250,000 Credits"},
+                {"id":"pro", "credits":4000000, "priceUsdCents":3499, "label":"4,000,000 Credits"}
+            ])
+        );
+        let subset =
+            catalog(|k| (k == "STRIPE_CREDIT_TIER_PLUS_PRICE_ID").then(|| "price_X".into()));
+        assert_eq!(subset.len(), 1);
+        assert_eq!(subset[0].id, "plus");
+        let order = Order {
+            tier_id: Some("pro".into()),
+            ..Order::default()
+        };
+        assert_eq!(quote(&order, &subset, None).unwrap_err().1, "INVALID_TIER");
+        assert_eq!(quote(&order, &all, None).unwrap().price_usd_cents, 3499);
+    }
+
+    #[test]
+    fn custom_bounds_ceiling_and_floor() {
+        assert_eq!(custom(9_999, None).unwrap_err().1, "INVALID_AMOUNT");
+        assert_eq!(custom(100_000_001, None).unwrap_err().1, "INVALID_AMOUNT");
+        assert_eq!(custom(10_000, None).unwrap().price_usd_cents, 100);
+        assert_eq!(custom(550_001, None).unwrap().price_usd_cents, 500);
+        assert_eq!(custom(100_001, Some("1000")).unwrap().price_usd_cents, 101);
+        assert!(custom(100_000_000, None).is_ok());
+    }
+
+    #[tokio::test]
+    async fn stripe_checkout_form_uses_only_quoted_item_and_customer() {
+        use wiremock::{
+            matchers::{header, method, path},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/checkout/sessions"))
+            .and(header("authorization", "Bearer fixture"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id":"cs_one", "url":"https://checkout.invalid"})),
+            )
+            .expect(2)
+            .mount(&mock)
+            .await;
+        let endpoint = format!("{}/v1/checkout/sessions", mock.uri());
+        for q in [
+            custom(10_000, None).unwrap(),
+            catalog(|_| Some("price_one".into())).remove(0),
+        ] {
+            let response = create_session(
+                &endpoint,
+                "fixture",
+                "cus_one",
+                &q,
+                "https://ok.invalid",
+                "https://cancel.invalid",
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.id, "cs_one");
+            let requests = mock.received_requests().await.unwrap();
+            let request = requests.last().unwrap();
+            let body = std::str::from_utf8(&request.body).unwrap();
+            let url = reqwest::Url::parse(&format!("https://fixture.invalid/?{body}")).unwrap();
+            let fields = url
+                .query_pairs()
+                .collect::<std::collections::BTreeMap<_, _>>();
+            assert_eq!(fields["customer"], "cus_one");
+            assert_eq!(fields["mode"], "payment");
+            assert_eq!(
+                fields["payment_intent_data[setup_future_usage]"],
+                "off_session"
+            );
+            assert_eq!(fields["line_items[0][quantity]"], "1");
+            assert_eq!(fields["metadata[type]"], "credits");
+            assert_eq!(fields["metadata[tierId]"], q.id);
+            assert_eq!(fields["metadata[credits]"], q.credits.to_string());
+            assert_eq!(fields["success_url"], "https://ok.invalid");
+            assert_eq!(fields["cancel_url"], "https://cancel.invalid");
+            assert!(!fields.contains_key("client_reference_id"));
+            if q.id == "custom" {
+                assert_eq!(fields["line_items[0][price_data][currency]"], "usd");
+                assert_eq!(fields["line_items[0][price_data][unit_amount]"], "100");
+                assert_eq!(
+                    fields["line_items[0][price_data][product_data][name]"],
+                    "10,000 Credits"
+                );
+                assert!(!fields.contains_key("line_items[0][price]"));
+            } else {
+                assert_eq!(fields["line_items[0][price]"], "price_one");
+                assert!(!fields.contains_key("line_items[0][price_data][currency]"));
+            }
+        }
+    }
+
+    #[sqlx::test(migrations = "../z-billing-store/migrations")]
+    #[ignore = "requires local PostgreSQL"]
+    async fn history_is_owner_scoped_and_only_fulfillment_changes_balance(db: PgPool) {
+        let state = Arc::new(AppState::new(
+            Arc::new(z_billing_store::PgStore::new(db.clone())),
+            crate::ServiceConfig::default(),
+        ));
+        let read = |owner: &str| history(State(state.clone()), User(owner.to_owned()));
+        assert_eq!(
+            read("alice").await.unwrap().0,
+            json!({"balance":0, "purchases":[]})
+        );
+        let q = custom(10_000, None).unwrap();
+        record_checkout(&db, "cs_a", "alice", "cus_a", &q)
+            .await
+            .unwrap();
+        record_checkout(&db, "cs_b", "bob", "cus_b", &q)
+            .await
+            .unwrap();
+        let pending = read("alice").await.unwrap().0;
+        let purchases = pending["purchases"].as_array().unwrap();
+        assert_eq!(purchases.len(), 1);
+        let p = &purchases[0];
+        uuid::Uuid::parse_str(p["id"].as_str().unwrap()).unwrap();
+        chrono::DateTime::parse_from_rfc3339(p["createdAt"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            p,
+            &json!({"id":p["id"], "createdAt":p["createdAt"], "status":"pending", "credits":10_000, "tierId":"custom", "amountCents":100})
+        );
+        assert_eq!(pending["balance"], 0);
+        sqlx::query("INSERT INTO compat_credit_ledger (session_id, payment_intent, owner_id, credit_units) VALUES ('cs_a','pi_a','alice',10000)")
+            .execute(&db).await.unwrap();
+        debit(&db, "alice", 100, "usage", None, None).await.unwrap();
+        let settled = read("alice").await.unwrap().0;
+        assert_eq!(settled["balance"], 9_900);
+        assert_eq!(settled["purchases"][0]["status"], "fulfilled");
+        assert_eq!(settled["purchases"][0]["id"], p["id"]);
+        assert_eq!(read("bob").await.unwrap().0["balance"], 0);
+    }
 
     fn receipt() -> Value {
         json!({"object":"checkout.session", "id":"cs_one", "mode":"payment", "status":"complete", "payment_status":"paid", "amount_total":500, "currency":"usd", "payment_intent":"pi_one", "client_reference_id":"alice"})
@@ -127,6 +708,7 @@ mod tests {
     #[test]
     fn verifies_payment_and_owner_even_for_replays() {
         let quote = Quote {
+            stripe_customer_id: None,
             owner_id: "alice".into(),
             credit_units: 8,
             amount_minor: 500,
@@ -160,12 +742,21 @@ mod tests {
     #[sqlx::test(migrations = "../z-billing-store/migrations")]
     #[ignore = "requires local PostgreSQL"]
     async fn concurrent_replay_and_cross_checkout_reuse(db: PgPool) {
+        let q = Tier {
+            id: "custom",
+            credits: 8,
+            price_usd_cents: 500,
+            label: label(8),
+            price_id: None,
+        };
         for id in ["cs_one", "cs_two"] {
-            assert!(record_checkout(&db, id, "alice", 8, 500, "usd")
+            record_checkout(&db, id, "alice", "cus_alice", &q)
                 .await
-                .is_ok());
+                .unwrap();
         }
-        let paid = receipt();
+        let mut paid = receipt();
+        paid["customer"] = json!("cus_alice");
+        paid.as_object_mut().unwrap().remove("client_reference_id");
         assert!(fulfill(&db, &paid, Some("bob")).await.is_err());
         let (a, b) = tokio::join!(
             fulfill(&db, &paid, Some("alice")),

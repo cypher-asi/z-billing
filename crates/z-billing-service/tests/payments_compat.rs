@@ -66,3 +66,184 @@ async fn report_rejects_usage_key_before_reading_any_events() {
         .await
         .assert_status_bad_request();
 }
+
+#[sqlx::test(migrations = "../z-billing-store/migrations")]
+#[ignore = "requires disposable PostgreSQL"]
+async fn new_user_has_no_cards_and_cannot_access_anothers_card(db: sqlx::PgPool) {
+    use jsonwebtoken::{encode, EncodingKey, Header};
+    sqlx::query("INSERT INTO compat_customers (zero_user_id,stripe_customer_id) VALUES ('other','cus_other')")
+        .execute(&db).await.unwrap();
+    let config = ServiceConfig {
+        auth_cookie_secret: Some("fixture-secret".into()),
+        ..Default::default()
+    };
+    let app = TestServer::new(create_router(AppState::new(
+        Arc::new(PgStore::new(db)),
+        config,
+    )))
+    .unwrap();
+    let header = Header {
+        kid: Some("jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP".into()),
+        ..Default::default()
+    };
+    let token = encode(
+        &header,
+        &json!({"id":"new"}),
+        &EncodingKey::from_secret(b"fixture-secret"),
+    )
+    .unwrap();
+    let bearer = format!("Bearer {token}");
+    app.get("/api/payment-methods")
+        .await
+        .assert_status_unauthorized();
+    let list = app
+        .get("/api/payment-methods")
+        .add_header("authorization", bearer.as_str())
+        .await;
+    list.assert_status_ok();
+    list.assert_json(&json!({"paymentMethods":[],"stripeCustomerId":null}));
+    for request in [
+        app.get("/api/payment-methods/pm_other"),
+        app.delete("/api/payment-methods/pm_other"),
+    ] {
+        let response = request.add_header("authorization", bearer.as_str()).await;
+        response.assert_status_not_found();
+        response.assert_json(
+            &json!({"error":"PAYMENT_METHOD_NOT_FOUND","message":"Payment method not found"}),
+        );
+    }
+}
+
+#[sqlx::test(migrations = "../z-billing-store/migrations")]
+#[ignore = "requires disposable PostgreSQL"]
+async fn signed_tagged_checkout_is_bound_to_customer_and_settled_once(db: sqlx::PgPool) {
+    sqlx::query("INSERT INTO compat_credit_checkouts(session_id,owner_id,credit_units,amount_minor,currency,stripe_customer_id) VALUES ('cs_01','alice',550000,499,'usd','cus_alice')").execute(&db).await.unwrap();
+    let state = AppState::new(
+        Arc::new(PgStore::new(db.clone())),
+        ServiceConfig {
+            stripe_api_key: Some("fixture".into()),
+            stripe_webhook_secret: Some("signed-fixture".into()),
+            ..Default::default()
+        },
+    );
+    let app = TestServer::new(create_router(state)).unwrap();
+    let deliver = |event_id, customer| {
+        let body = json!({"id":event_id,"type":"checkout.session.completed","data":{"object":{"object":"checkout.session","id":"cs_01","mode":"payment","status":"complete","payment_status":"paid","payment_intent":"pi_paid","currency":"usd","amount_total":499,"customer":customer,"metadata":{"type":"credits"}}}}).to_string();
+        let stamp = chrono::Utc::now().timestamp();
+        let tag = z_billing_service::crypto::hmac_sha256_hex(
+            "signed-fixture",
+            &format!("{stamp}.{body}"),
+        );
+        app.post("/webhooks/stripe")
+            .add_header("stripe-signature", format!("t={stamp},v1={tag}"))
+            .text(body)
+    };
+    deliver("evt_retry", "cus_other")
+        .await
+        .assert_status(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    let (a, b) = tokio::join!(async { deliver("evt_retry", "cus_alice").await }, async {
+        deliver("evt_other_delivery", "cus_alice").await
+    });
+    a.assert_status_ok();
+    b.assert_status_ok();
+    let total: i64 = sqlx::query_scalar(
+        "SELECT SUM(credit_units)::bigint FROM compat_credit_ledger WHERE owner_id='alice'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(total, 550000);
+    let native_count: i64 = sqlx::query_scalar("SELECT count(*) FROM credit_transactions")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(native_count, 0);
+}
+
+#[sqlx::test(migrations = "../z-billing-store/migrations")]
+#[ignore = "requires disposable PostgreSQL"]
+async fn top_og_filters_then_limits_and_requires_internal_token(db: sqlx::PgPool) {
+    sqlx::query("INSERT INTO compat_customers VALUES ('later','cus_later'),('older','cus_older'),('excluded','cus_no')").execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO compat_subscriptions (zero_user_id,type,status,first_subscribed_at,current_period_end) VALUES ('later','ZERO','active','2021-01-01',NULL),('older','ZERO','cancelled','2020-01-01',now()+interval '1 day'),('excluded','WILDER','active','2018-01-01',NULL)").execute(&db).await.unwrap();
+    let config = ServiceConfig {
+        payments_internal_token: Some("fixture-og".into()),
+        ..Default::default()
+    };
+    let app = TestServer::new(create_router(AppState::new(
+        Arc::new(PgStore::new(db)),
+        config,
+    )))
+    .unwrap();
+    let url = "/internal/billing/top-og-candidates?limit=1";
+    app.get(url).await.assert_status_unauthorized();
+    let page = app
+        .get(url)
+        .add_header("X-Internal-Token", "fixture-og")
+        .await;
+    page.assert_status_ok();
+    let data = page.json::<serde_json::Value>();
+    assert_eq!(data["candidates"].as_array().unwrap().len(), 1);
+    assert_eq!(data["candidates"][0]["zeroUserId"], "older");
+}
+
+#[sqlx::test(migrations = "../z-billing-store/migrations")]
+#[ignore = "requires disposable PostgreSQL"]
+async fn debit_binds_owner_and_replay_returns_current_balance(db: sqlx::PgPool) {
+    use jsonwebtoken::{encode, EncodingKey, Header};
+    sqlx::query("INSERT INTO compat_customers VALUES ('alice','cus_alice'),('bob','cus_bob')")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO compat_credit_ledger(owner_id,credit_units) VALUES ('alice',20),('bob',10)",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    let config = ServiceConfig {
+        auth_cookie_secret: Some("fixture-secret".into()),
+        payments_internal_token: Some("debit-internal".into()),
+        ..Default::default()
+    };
+    let app = TestServer::new(create_router(AppState::new(
+        Arc::new(PgStore::new(db)),
+        config,
+    )))
+    .unwrap();
+    let header = Header {
+        kid: Some("jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP".into()),
+        ..Default::default()
+    };
+    let jwt = encode(
+        &header,
+        &json!({"id":"alice"}),
+        &EncodingKey::from_secret(b"fixture-secret"),
+    )
+    .unwrap();
+    let bearer = format!("Bearer {jwt}");
+    let request = |reference| {
+        app.post("/api/credits/debit")
+            .add_header("authorization", bearer.as_str())
+            .json(&json!({"amount":4,"reason":"usage","zeroUserId":"bob","referenceId":reference}))
+    };
+    let first = request("a").await;
+    first.assert_status_ok();
+    let first = first.json::<serde_json::Value>();
+    assert_eq!(first["balance"], 16);
+    request("b").await.assert_status_ok();
+    request("a")
+        .await
+        .assert_json(&json!({"success":true,"balance":12,"transactionId":first["transactionId"]}));
+    let internal = |body: serde_json::Value| {
+        app.post("/api/credits/debit")
+            .add_header("X-Internal-Token", "debit-internal")
+            .json(&body)
+    };
+    internal(json!({"amount":1,"reason":"usage"}))
+        .await
+        .assert_status_bad_request();
+    let bob =
+        internal(json!({"amount":1,"reason":"usage","zeroUserId":"bob","referenceId":"a"})).await;
+    bob.assert_status_ok();
+    assert_eq!(bob.json::<serde_json::Value>()["balance"], 9);
+}

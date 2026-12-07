@@ -9,9 +9,13 @@ use axum::{
 
 mod auth;
 mod autobuy_clock;
-mod credits;
+pub(crate) mod credits;
+mod customers;
 mod order_policy;
+pub(crate) mod payment_methods;
 pub(crate) mod subscription_payments;
+pub(crate) mod subscriptions;
+pub(crate) mod top_og_candidates;
 
 #[derive(Debug)]
 pub(crate) struct CompatError(StatusCode, &'static str, String);

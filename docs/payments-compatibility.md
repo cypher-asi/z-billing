@@ -12,7 +12,7 @@ Use `cargo test --locked --offline -p z-billing-service --lib` for deterministic
 
 ## Internal report configuration
 
-`GET /internal/billing/subscription-payments` requires `X-Internal-Token` matching `PAYMENTS_INTERNAL_TOKEN`. It does not accept a native usage or admin key. It uses `STRIPE_API_KEY` for a read-only event listing. This phase maps only unambiguous `accounts.stripe_customer_id` values in the Rust database; it does not import historical users or infer identity from email. Local tests use Wiremock instead of the Stripe API. Exact validation error parity and the historical data mapping remain open.
+`GET /internal/billing/subscription-payments` requires `X-Internal-Token` matching `PAYMENTS_INTERNAL_TOKEN`. It does not accept a native usage or admin key. It uses `STRIPE_API_KEY` for a read-only event listing. This phase uses unique `compat_customers.stripe_customer_id` mappings in the Rust database; it does not import historical users or infer identity from email. Local tests use Wiremock instead of the Stripe API. Exact validation error parity and the historical data mapping remain open.
 
 ## Acceptance criteria for the remaining surface
 
@@ -25,3 +25,11 @@ A feature should be listed as compatible only once its mounted path, identity, r
 - A subscription report page can have no matching payments and still have a continuation cursor. Test with an unfiltered Stripe page whose final event is excluded.
 
 Neither production cutover nor import of historical payments data is part of these checks.
+
+## Working coverage: cards, credits and reports
+
+The four `/api/payment-methods` routes use the payments customer mapping. A missing or foreign card is a 404; a foreign card must never reach Stripe's detach operation. Wiremock covers list, attach, retrieve and detach. A router test uses a signed fixture JWT and a disposable PostgreSQL database to check the empty-user and hidden-card responses.
+
+`/api/credits/tiers`, `/api/credits/checkout-session`, `/api/credits/balance`, and `/api/credits/debit` are separate from `/v1/credits/*`: the former count credit units, not native balance cents. Credit settlement uses the saved quote's amount, currency, customer, and credit units rather than trusting webhook metadata for an award. Unknown quotes and payment mismatches fail without acknowledgment so a premature delivery can be retried. This differs intentionally from the reference's acknowledgment of an unknown checkout. Distinct signed event IDs for the same session grant only once. Debit tests verify user-token ownership despite a conflicting body identity, internal-token requirements, atomic affordability, and current balance on reference replay.
+
+`/internal/billing/top-og-candidates` is mounted with a strict future-period test for cancelled subscriptions. The underlying selection and sorting were verified against `subscription-data.ts`; the HTTP timestamp representation is provisional pending the internal route adapter. No historical records are imported by these migrations. Payments user authentication still does not establish parity for the reference platform cookies. Validation and upstream error envelopes are not uniformly identical to Fastify's.

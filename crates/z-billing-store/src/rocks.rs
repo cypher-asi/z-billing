@@ -3,7 +3,7 @@
 //! This module provides the `RocksStore` implementation of the `Store` trait.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use rocksdb::{
     BoundColumnFamily, ColumnFamilyDescriptor, DBWithThreadMode, IteratorMode, MultiThreaded,
@@ -20,6 +20,8 @@ use crate::Store;
 /// RocksDB-backed storage implementation.
 pub struct RocksStore {
     db: Arc<DBWithThreadMode<MultiThreaded>>,
+    // WriteBatch is atomic, but does not isolate the reads preceding it.
+    balance_writes: Mutex<()>,
 }
 
 impl RocksStore {
@@ -41,7 +43,22 @@ impl RocksStore {
         let db = DBWithThreadMode::open_cf_descriptors(&opts, path, cf_descriptors)
             .map_err(|e| StoreError::Database(e.to_string()))?;
 
-        Ok(Self { db: Arc::new(db) })
+        Ok(Self { db: Arc::new(db), balance_writes: Mutex::new(()) })
+    }
+
+    fn lock_balance(&self) -> Result<MutexGuard<'_, ()>> {
+        self.balance_writes.lock().map_err(|_| StoreError::Database("balance write lock poisoned".into()))
+    }
+
+    fn checked_credit(current: i64, amount: i64) -> Result<i64> {
+        current.checked_add(amount).ok_or_else(|| StoreError::Database("credit total overflow".into()))
+    }
+
+    fn stage_account_transaction(&self, batch: &mut WriteBatch, account: &Account, tx: &CreditTransaction) -> Result<()> {
+        batch.put_cf(&self.cf(cf::ACCOUNTS)?, keys::account_key(&account.user_id), Self::serialize(account)?);
+        batch.put_cf(&self.cf(cf::TRANSACTIONS)?, keys::transaction_key(&tx.id), Self::serialize(tx)?);
+        batch.put_cf(&self.cf(cf::TRANSACTIONS_BY_USER)?, keys::user_transaction_key(&account.user_id, &tx.id), []);
+        Ok(())
     }
 
     /// Get a column family handle.
@@ -71,6 +88,7 @@ impl Store for RocksStore {
     // =========================================================================
 
     fn put_account(&self, account: &Account) -> Result<()> {
+        let _guard = self.lock_balance()?;
         let cf = self.cf(cf::ACCOUNTS)?;
         let key = keys::account_key(&account.user_id);
         let value = Self::serialize(account)?;
@@ -100,6 +118,7 @@ impl Store for RocksStore {
     }
 
     fn delete_account(&self, user_id: &UserId) -> Result<()> {
+        let _guard = self.lock_balance()?;
         let cf = self.cf(cf::ACCOUNTS)?;
         let key = keys::account_key(user_id);
 
@@ -118,26 +137,10 @@ impl Store for RocksStore {
         Ok(())
     }
 
-    /// Update account balance by delta.
-    ///
-    /// # Warning
-    ///
-    /// This operation is NOT atomic under concurrent access. For production use,
-    /// prefer the compound operations [`process_usage`] and [`add_credits`] which
-    /// use `WriteBatch` to ensure atomicity within a single operation.
-    ///
-    /// For true atomic read-modify-write semantics under concurrent access,
-    /// the store should be migrated to use `OptimisticTransactionDB` or implement
-    /// application-level optimistic locking.
-    ///
-    /// # Deprecation Notice
-    ///
-    /// This method is deprecated in favor of `add_credits` and `process_usage`,
-    /// which provide atomic operations with proper transaction recording. Direct
-    /// balance updates bypass the transaction audit trail and are not safe under
-    /// concurrent access. This method may be removed in a future version.
+    /// Update the balance without a ledger entry (deprecated).
     #[allow(deprecated)] // Implementing deprecated trait method
     fn update_balance(&self, user_id: &UserId, delta_cents: i64) -> Result<i64> {
+        let _guard = self.lock_balance()?;
         let cf = self.cf(cf::ACCOUNTS)?;
         let key = keys::account_key(user_id);
 
@@ -148,14 +151,12 @@ impl Store for RocksStore {
         })?;
 
         // Update balance
-        account.balance_cents += delta_cents;
+        account.balance_cents = Self::checked_credit(account.balance_cents, delta_cents)?;
         account.updated_at = chrono::Utc::now();
 
-        // Track lifetime stats
-        if delta_cents > 0 {
-            // This is a simplified approach; the actual type tracking happens in the service
-        } else {
-            account.lifetime_used_cents += delta_cents.abs();
+        if delta_cents < 0 {
+            account.lifetime_used_cents = account.lifetime_used_cents.checked_sub(delta_cents)
+                .ok_or_else(|| StoreError::Database("usage total overflow".into()))?;
         }
 
         let value = Self::serialize(&account)?;
@@ -383,7 +384,39 @@ impl Store for RocksStore {
     // Compound Operations
     // =========================================================================
 
+    fn settle_native_checkout(
+        &self,
+        session_id: &str,
+        user_id: &UserId,
+        amount_cents: i64,
+        description: String,
+    ) -> Result<Option<CreditTransaction>> {
+        if session_id.is_empty() || amount_cents <= 0 {
+            return Err(StoreError::Database("invalid checkout session or credit amount".into()));
+        }
+        let _guard = self.lock_balance()?;
+        // Use the default column family, separate from usage and webhook event IDs.
+        let claim = format!("native:stripe:checkout:{session_id}");
+        if self.db.get(claim.as_bytes()).map_err(|e| StoreError::Database(e.to_string()))?.is_some() {
+            return Ok(None);
+        }
+        let mut account = self.get_account(user_id)?.ok_or_else(|| StoreError::NotFound {
+            entity: "Account",
+            id: user_id.to_string(),
+        })?;
+        account.balance_cents = Self::checked_credit(account.balance_cents, amount_cents)?;
+        account.lifetime_purchased_cents = Self::checked_credit(account.lifetime_purchased_cents, amount_cents)?;
+        account.updated_at = chrono::Utc::now();
+        let tx = CreditTransaction::purchase(*user_id, amount_cents, account.balance_cents, description);
+        let mut batch = WriteBatch::default();
+        batch.put(claim.as_bytes(), keys::transaction_key(&tx.id));
+        self.stage_account_transaction(&mut batch, &account, &tx)?;
+        self.db.write(batch).map_err(|e| StoreError::Database(e.to_string()))?;
+        Ok(Some(tx))
+    }
+
     fn process_usage(&self, event: &UsageEvent, transaction: &CreditTransaction) -> Result<i64> {
+        let _guard = self.lock_balance()?;
         // Check for duplicate event
         if self.has_usage_event(&event.event_id)? {
             return Err(StoreError::DuplicateEvent {
@@ -407,32 +440,16 @@ impl Store for RocksStore {
             });
         }
 
-        // Prepare updates
-        let cf_accounts = self.cf(cf::ACCOUNTS)?;
-        let cf_tx = self.cf(cf::TRANSACTIONS)?;
-        let cf_tx_by_user = self.cf(cf::TRANSACTIONS_BY_USER)?;
-        let cf_usage = self.cf(cf::USAGE_EVENTS)?;
-
-        // Update account
-        account.balance_cents -= event.cost_cents;
-        account.lifetime_used_cents += event.cost_cents;
+        account.balance_cents = account.balance_cents.checked_sub(event.cost_cents)
+            .ok_or_else(|| StoreError::Database("credit balance overflow".into()))?;
+        account.lifetime_used_cents = Self::checked_credit(account.lifetime_used_cents, event.cost_cents)?;
         account.updated_at = chrono::Utc::now();
 
-        let account_key = keys::account_key(&event.user_id);
-        let tx_key = keys::transaction_key(&transaction.id);
-        let user_tx_key = keys::user_transaction_key(&event.user_id, &transaction.id);
-        let event_key = keys::usage_event_key(&event.event_id);
-
-        let account_value = Self::serialize(&account)?;
-        let tx_value = Self::serialize(transaction)?;
-        let event_value = Self::serialize(event)?;
-
-        // Write atomically
+        let mut tx = transaction.clone();
+        tx.balance_after_cents = account.balance_cents;
         let mut batch = WriteBatch::default();
-        batch.put_cf(&cf_accounts, &account_key, &account_value);
-        batch.put_cf(&cf_tx, &tx_key, &tx_value);
-        batch.put_cf(&cf_tx_by_user, &user_tx_key, []);
-        batch.put_cf(&cf_usage, &event_key, &event_value);
+        self.stage_account_transaction(&mut batch, &account, &tx)?;
+        batch.put_cf(&self.cf(cf::USAGE_EVENTS)?, keys::usage_event_key(&event.event_id), Self::serialize(event)?);
 
         self.db
             .write(batch)
@@ -447,46 +464,32 @@ impl Store for RocksStore {
         amount_cents: i64,
         transaction: &CreditTransaction,
     ) -> Result<i64> {
-        // Get current account
+        let _guard = self.lock_balance()?;
         let mut account = self.get_account(user_id)?.ok_or(StoreError::NotFound {
             entity: "Account",
             id: user_id.to_string(),
         })?;
 
-        // Prepare updates
-        let cf_accounts = self.cf(cf::ACCOUNTS)?;
-        let cf_tx = self.cf(cf::TRANSACTIONS)?;
-        let cf_tx_by_user = self.cf(cf::TRANSACTIONS_BY_USER)?;
-
-        // Update account
-        account.balance_cents += amount_cents;
+        account.balance_cents = Self::checked_credit(account.balance_cents, amount_cents)?;
         account.updated_at = chrono::Utc::now();
 
         // Track lifetime stats based on transaction type
         match transaction.transaction_type {
             z_billing_core::TransactionType::Purchase
             | z_billing_core::TransactionType::AutoRefill => {
-                account.lifetime_purchased_cents += amount_cents;
+                account.lifetime_purchased_cents = Self::checked_credit(account.lifetime_purchased_cents, amount_cents)?;
             }
             z_billing_core::TransactionType::SubscriptionGrant
             | z_billing_core::TransactionType::Bonus => {
-                account.lifetime_granted_cents += amount_cents;
+                account.lifetime_granted_cents = Self::checked_credit(account.lifetime_granted_cents, amount_cents)?;
             }
             _ => {}
         }
 
-        let account_key = keys::account_key(user_id);
-        let tx_key = keys::transaction_key(&transaction.id);
-        let user_tx_key = keys::user_transaction_key(user_id, &transaction.id);
-
-        let account_value = Self::serialize(&account)?;
-        let tx_value = Self::serialize(transaction)?;
-
-        // Write atomically
+        let mut tx = transaction.clone();
+        tx.balance_after_cents = account.balance_cents;
         let mut batch = WriteBatch::default();
-        batch.put_cf(&cf_accounts, &account_key, &account_value);
-        batch.put_cf(&cf_tx, &tx_key, &tx_value);
-        batch.put_cf(&cf_tx_by_user, &user_tx_key, []);
+        self.stage_account_transaction(&mut batch, &account, &tx)?;
 
         self.db
             .write(batch)
@@ -506,6 +509,76 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let store = RocksStore::open(dir.path()).unwrap();
         (store, dir)
+    }
+
+    #[test]
+    fn racing_checkout_sessions_and_credits() {
+        let (store, _dir) = create_test_store();
+        let user = UserId::generate();
+        store.put_account(&Account::new(user)).unwrap();
+        let start = std::sync::Barrier::new(12);
+        std::thread::scope(|scope| {
+            for i in 0..12 {
+                let (store, start) = (&store, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    if i < 8 {
+                        // Two deliveries for each of four distinct sessions.
+                        store.settle_native_checkout(&format!("cs_{}", i % 4), &user, 1, "checkout".into()).unwrap();
+                    } else {
+                        let tx = CreditTransaction::purchase(user, 1, 0, "other purchase".into());
+                        store.add_credits(&user, 1, &tx).unwrap();
+                    }
+                });
+            }
+        });
+        let account = store.get_account(&user).unwrap().unwrap();
+        assert_eq!((account.balance_cents, account.lifetime_purchased_cents), (8, 8));
+        let mut balances: Vec<_> = store.list_transactions_by_user(&user, 16, 0).unwrap().into_iter().map(|tx| tx.balance_after_cents).collect();
+        balances.sort_unstable();
+        assert_eq!(balances, (1..=8).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn checkout_claim_survives_reopen_and_is_global() {
+        let (store, dir) = create_test_store();
+        let user = UserId::generate();
+        let other = UserId::generate();
+        for id in [user, other] {
+            store.put_account(&Account::new(id)).unwrap();
+        }
+        let tx = store.settle_native_checkout("cs_paid", &user, 25, "checkout".into()).unwrap().unwrap();
+        drop(store);
+        let store = RocksStore::open(dir.path()).unwrap();
+        for id in [user, other] {
+            assert!(store.settle_native_checkout("cs_paid", &id, 50, "replay".into()).unwrap().is_none());
+        }
+        assert_eq!(store.get_account(&user).unwrap().unwrap().balance_cents, 25);
+        assert_eq!(store.get_account(&other).unwrap().unwrap().balance_cents, 0);
+        let ledger = store.list_transactions_by_user(&user, 10, 0).unwrap();
+        assert_eq!(ledger.len(), 1);
+        assert_eq!(ledger[0].id, tx.id);
+        assert!(store.list_transactions_by_user(&other, 10, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_checkout_leaves_session_available() {
+        let (store, _dir) = create_test_store();
+        let user = UserId::generate();
+        let settle = || store.settle_native_checkout("cs_retry", &user, 1, "retry".into());
+        assert!(matches!(settle(), Err(StoreError::NotFound { .. })));
+        for (balance, purchased) in [(i64::MAX, 0), (0, i64::MAX)] {
+            let mut account = Account::new(user);
+            account.balance_cents = balance;
+            account.lifetime_purchased_cents = purchased;
+            store.put_account(&account).unwrap();
+            assert!(settle().is_err());
+            let account = store.get_account(&user).unwrap().unwrap();
+            assert_eq!((account.balance_cents, account.lifetime_purchased_cents), (balance, purchased));
+            assert!(store.list_transactions_by_user(&user, 10, 0).unwrap().is_empty());
+        }
+        store.put_account(&Account::new(user)).unwrap();
+        assert_eq!(settle().unwrap().unwrap().balance_after_cents, 1);
     }
 
     #[test]
