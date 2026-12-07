@@ -1,0 +1,14 @@
+{
+  "id": "01a2513027440073",
+  "title": "Read .aura/zero-payments-server-main.zip in shared current workspace. Using send_to_agent to RUS649 only, send exact sr…",
+  "state": "completed",
+  "agent_id": "eb81971ac993f800ef463f4084173130047390353970d0eeccdc74fdb5c9e7dd",
+  "agent_name": "engineer #61",
+  "assignee": "engineer",
+  "parent": "01a251232b98006d",
+  "items": [],
+  "summary": "`send_to_agent` returned **unknown agent `RUS649`**. No payload was sent to another agent. Both files are returned below. I checked that each chunk is under 4,000 characters and that decoding it reproduces the corresponding ZIP member byte for byte. No files were edited or published, and the source was not executed.",
+  "updated_ms": 1796658650323,
+  "created_ms": 1796658440004,
+  "tool_use_id": "call_bff612e5d30d4695a62a677d38cdbc04"
+}
