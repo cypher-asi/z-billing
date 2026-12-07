@@ -1,0 +1,32 @@
+{
+  "id": "01a2517b6f5a0016",
+  "title": "Implement the plan in `.aura/plans/land-the-tested-adapter-through-review_2e2fe7a3.plan.md`. Read it first. Your todo l…",
+  "state": "closed",
+  "agent_id": "146770b6ad01519526db9366f95441e4624c45e8409fe92b03c3302a3fc3c291",
+  "agent_name": "engineer #67",
+  "plan": ".aura/plans/land-the-tested-adapter-through-review_2e2fe7a3.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "recover",
+      "content": "Recover the adapter diff onto current main and check deployment safeguards.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "submit",
+      "content": "Submission withheld: current main has a completed Vercel deployment status; owner confirmation that branch and queue pushes cannot deploy is required.",
+      "state": "cancelled"
+    },
+    {
+      "id": "verify",
+      "content": "No merged adapter SHA exists to verify; candidate-only results are reported separately.",
+      "state": "cancelled"
+    }
+  ],
+  "summary": "**Blocked before submission.** GitHub reports a completed Vercel deployment for `cypher-asi/zpay` main commit `da66585`. I need the deployment owner to confirm that neither pushing the review branch nor merging through the queue will trigger Vercel, Render, or another deployment. I did not push or queue the adapter.",
+  "updated_ms": 1796663592586,
+  "created_ms": 1796663373658
+}
