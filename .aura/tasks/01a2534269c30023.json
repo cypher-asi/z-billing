@@ -1,0 +1,54 @@
+{
+  "id": "01a2534269c30023",
+  "title": "Implement the plan in `.aura/plans/lock-production-environment-to-main-and-set-verc_8022e42f.plan.md`. Read it first. Y…",
+  "state": "running",
+  "agent_id": "7e492cb8760b4e543a27cb6def01f847d5ce96606b6efdbb1cea6e6cea387d38",
+  "agent_name": "engineer #112",
+  "plan": ".aura/plans/lock-production-environment-to-main-and-set-verc_8022e42f.plan.md",
+  "builds": true,
+  "items": [
+    {
+      "id": "restrict-branches",
+      "content": "PUT the environment with custom branch policies on, keeping can_admins_bypass true and adding no reviewers",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "allow-main",
+      "content": "POST the deployment branch policy for branch main",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "set-variable",
+      "content": "POST environment variable VERCEL_PRODUCTION_URL=https://zpay.zero.tech",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "read-back",
+      "content": "Read back environment, branch policies, variable, secrets names and repo variables; compare with the before state",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "report",
+      "content": "Report before, after, undo commands and the /health 500 finding to the channel and COO9",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "The environment `zpay-vercel-production-env` now allows deployments only from `main`, and `VERCEL_PRODUCTION_URL` is set on it to `https://zpay.zero.tech`. Both read back from GitHub as set; no reviewers were added and the three secrets are untouched.",
+  "updated_ms": 1796693227460,
+  "created_ms": 1796693191107
+}
