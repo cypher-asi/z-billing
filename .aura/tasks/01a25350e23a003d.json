@@ -1,7 +1,7 @@
 {
   "id": "01a25350e23a003d",
   "title": "Implement the plan in `.aura/plans/production-inspection-then-automatic-deploys-on_89006734.plan.md`. Read it first. Yo…",
-  "state": "running",
+  "state": "completed",
   "agent_id": "f7055cd1064b15c50eca28ac822da315e7eca52c9d5c6e9b45b4ac0c7ded3800",
   "agent_name": "engineer #114",
   "plan": ".aura/plans/production-inspection-then-automatic-deploys-on_89006734.plan.md",
@@ -10,69 +10,109 @@
     {
       "id": "inspect-script",
       "content": "Write scripts/inspect-vercel-production.py (GET-only, scrubbed output)",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "inspect-test",
       "content": "Write scripts/test-inspect-vercel-production.py with a stub API and throwaway PostgreSQL; run it locally",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "inspect-workflow",
       "content": "Add .github/workflows/vercel-inspect.yml (self-test and inspect jobs)",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "inspect-docs",
       "content": "Document the inspection workflow in docs/vercel-rust-preview.md",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "inspect-ship",
       "content": "Ship phase 1 through the merge queue and confirm it is on main",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "inspect-run",
       "content": "Dispatch the inspection once from main, wait, and check the log for leaked values",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "inspect-report",
       "content": "Send COO9 the findings for the three questions, the 500 and the Preview database",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "auto-ci",
       "content": "Change ci.yml: deploy on push to main, release-gate job, promotion check",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "auto-postgres",
       "content": "Make postgres-tests.yml reusable and call it from ci.yml as a deploy prerequisite",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "auto-docs",
       "content": "Rewrite the release sections of docs/vercel-rust-preview.md and fix stale 'manual' comments",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "auto-gate",
       "content": "Apply the gate: hold phase 2 if migrations are missing or a secret fails, else ship it",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "auto-verify",
       "content": "Watch the first automatic deploy, read its state and commit, call /health, and report",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     },
     {
       "id": "inspect-fix",
       "content": "Fix the inspection script (restricted-token wording, old binary's startup stages, deployment env check), land it and dispatch once more",
-      "state": "completed"
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
     }
   ],
-  "updated_ms": 1796697296218,
+  "summary": "Automatic deploys are live: every commit that lands on `main` and passes CI is now released to Vercel production by GitHub Actions, and `GET https://zpay.zero.tech/health` returns 200 `{\"status\":\"ok\"}`. Two paths have not run live: a commit overtaken by a newer merge, and a red commit. Both hold by construction only.",
+  "updated_ms": 1796697673306,
   "created_ms": 1796694139450
 }
