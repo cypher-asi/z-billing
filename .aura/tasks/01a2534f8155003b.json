@@ -1,0 +1,12 @@
+{
+  "id": "01a2534f8155003b",
+  "title": "COO9: Unblock the user's local checkout",
+  "state": "closed",
+  "agent_id": "dec4e437b058c3642aa6ea15f6e31d9478227ed4fc4b1505f2b9eb473baa9a2b",
+  "agent_name": "engineer #116",
+  "plan": ".aura/plans/unblock-the-user-s-zpay-checkout_b1c3cb54.plan.md",
+  "items": [],
+  "summary": "Nothing in the user's checkout has been changed yet: this turn was planning only, and the plan is now written. The lock is a stale file from a `git commit -a` that died at 18:02:39; no live process holds it, and I have not removed it yet.",
+  "updated_ms": 1796694300412,
+  "created_ms": 1796694049109
+}
