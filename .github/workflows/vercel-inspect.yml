@@ -1,0 +1,99 @@
+name: Vercel production inspection
+
+# Read-only look at production, started by hand:
+#   gh workflow run vercel-inspect.yml --repo cypher-asi/zpay --ref main
+# It reports the Vercel project's deployments and settings, which deployment
+# serves the production domain, and which migrations the production database
+# has applied. It deploys nothing and changes nothing: the script sends only
+# GET requests to the Vercel API and reads the database in one read-only
+# transaction. See docs/vercel-rust-preview.md ("Inspecting production").
+#
+# This repository is public, so this workflow's logs and summaries are too.
+# scripts/inspect-vercel-production.py prints an allowlist of fields and never
+# a response body, log line, secret or any part of the database URL; `self-test`
+# proves that against a stub before `inspect` gets the secrets.
+#
+# Pull requests that touch these files run `self-test` only. `inspect` is
+# skipped for them, so PR jobs never load the environment.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/vercel-inspect.yml
+      - scripts/inspect-vercel-production.py
+      - scripts/test-inspect-vercel-production.py
+      - crates/z-billing-store/migrations/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vercel-inspect-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # No secrets. Runs the inspection script against a loopback stub of the
+  # Vercel API and a throwaway PostgreSQL cluster on a private Unix socket.
+  self-test:
+    name: Test the inspection script
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install PostgreSQL server binaries
+        run: |
+          if ! ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql
+          fi
+
+      - name: Test against a stub API and a throwaway database
+        run: scripts/test-inspect-vercel-production.py
+
+  # The environment's branch policy (main only) is what keeps an edited copy
+  # of this workflow on another branch from reaching the secrets; the `if`
+  # below only keeps honest runs tidy. `deployment: false` uses the
+  # environment's secrets without recording a GitHub deployment, because this
+  # job deploys nothing.
+  inspect:
+    name: Inspect production (read-only)
+    needs: self-test
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'cypher-asi/zpay' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: zpay-vercel-production-env
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      # History is only used to line up recent main commits with deployments.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 60
+          persist-credentials: false
+
+      - name: Make sure psql is available
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client
+          fi
+          psql --version
+
+      # The report goes to the log and the run summary. The exit status is 1
+      # when a credential fails, a section cannot be read or a migration is
+      # missing, so a red run means "do not release yet".
+      - name: Inspect Vercel project and production database
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_PRODUCTION_URL: ${{ vars.VERCEL_PRODUCTION_URL }}
+        run: scripts/inspect-vercel-production.py
