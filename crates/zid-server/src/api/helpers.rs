@@ -64,6 +64,8 @@ pub fn parse_capabilities(caps: &[String]) -> Result<MachineKeyCapabilities, Api
             "SVK_UNWRAP" => result |= MachineKeyCapabilities::SVK_UNWRAP,
             "MLS_MESSAGING" => result |= MachineKeyCapabilities::MLS_MESSAGING,
             "VAULT_OPERATIONS" => result |= MachineKeyCapabilities::VAULT_OPERATIONS,
+            "STORE" => result |= MachineKeyCapabilities::STORE,
+            "FETCH" => result |= MachineKeyCapabilities::FETCH,
             "SERVICE_MACHINE" => result |= MachineKeyCapabilities::SERVICE_MACHINE,
             _ => {
                 return Err(ApiError::InvalidRequest(format!(

@@ -103,13 +103,10 @@ pub trait IdentityCore: Send + Sync {
     /// Rotate Neural Key (requires multi-machine approval)
     async fn rotate_neural_key(&self, request: RotationRequest) -> Result<()>;
 
-    /// Initiate Neural Key recovery
-    async fn initiate_recovery(
-        &self,
-        identity_id: Uuid,
-        recovery_machine_key: MachineKey,
-        approvals: Vec<Approval>,
-    ) -> Result<Uuid>;
+    /// Recover an identity onto a new machine, authorized by an identity
+    /// signature instead of a session. Keeps the identity ID, enrolls the new
+    /// machine and revokes every other machine; returns the new machine ID.
+    async fn recover_identity(&self, request: RecoveryRequest) -> Result<Uuid>;
 
     /// Create a namespace
     async fn create_namespace(

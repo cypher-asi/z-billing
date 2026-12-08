@@ -25,6 +25,18 @@ pub enum IdentityCoreError {
     #[error("Invalid machine public key")]
     InvalidMachinePublicKey,
 
+    /// The operation needs a self-sovereign identity
+    #[error("Identity {0} is not self-sovereign")]
+    SelfSovereignRequired(Uuid),
+
+    /// Recovery request timestamp is outside the accepted window
+    #[error("Recovery request expired or not yet valid")]
+    RecoveryRequestExpired,
+
+    /// Recovery request nonce was already used
+    #[error("Recovery request replayed")]
+    RecoveryRequestReplayed,
+
     /// Machine already exists
     #[error("Machine already exists: {0}")]
     MachineAlreadyExists(Uuid),

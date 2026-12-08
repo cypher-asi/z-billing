@@ -25,10 +25,10 @@ pub enum SignaturePurpose {
     IdentityUpgrade,
     /// Identity key authorizes its replacement in a Neural Key rotation.
     IdentityRotation,
+    /// Identity key authorizes recovery onto a new machine, without a session.
+    IdentityRecovery,
     /// Machine key answers a login challenge.
     MachineChallenge,
-    /// Machine key approves a recovery machine.
-    RecoveryApproval,
     /// Machine key approves a Neural Key rotation.
     RotationApproval,
     /// Machine key approves freezing its identity.
@@ -44,9 +44,9 @@ impl SignaturePurpose {
             Self::IdentityCreation
             | Self::MachineEnrollment
             | Self::IdentityUpgrade
-            | Self::IdentityRotation => SigningRole::Identity,
+            | Self::IdentityRotation
+            | Self::IdentityRecovery => SigningRole::Identity,
             Self::MachineChallenge
-            | Self::RecoveryApproval
             | Self::RotationApproval
             | Self::FreezeApproval
             | Self::UnfreezeApproval => SigningRole::Machine,
@@ -60,8 +60,8 @@ impl SignaturePurpose {
             Self::MachineEnrollment => "zauth-machine-enrollment",
             Self::IdentityUpgrade => "zauth-identity-upgrade",
             Self::IdentityRotation => "zauth-identity-rotation",
+            Self::IdentityRecovery => "zauth-identity-recovery",
             Self::MachineChallenge => "zauth-machine-challenge",
-            Self::RecoveryApproval => "zauth-recovery-approval",
             Self::RotationApproval => "zauth-rotation-approval",
             Self::FreezeApproval => "zauth-freeze-approval",
             Self::UnfreezeApproval => "zauth-unfreeze-approval",
@@ -200,7 +200,7 @@ mod tests {
         .is_ok());
         assert!(verify_machine_signature(
             &pk,
-            SignaturePurpose::RecoveryApproval,
+            SignaturePurpose::RotationApproval,
             b"challenge",
             &sig
         )

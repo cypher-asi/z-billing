@@ -242,7 +242,19 @@ pub fn create_router(state: Arc<AppState>) -> Router {
 /// Persists a service master key in `data_dir` so auth tokens survive app restarts.
 /// Does NOT initialize tracing — the caller is expected to have done that already.
 pub async fn start_embedded(bind_address: SocketAddr, data_dir: PathBuf) -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind(bind_address).await?;
+    serve_embedded(listener, data_dir).await
+}
+
+/// Serve the embedded identity server on a listener the caller has bound.
+///
+/// Lets tests bind port 0 and learn the address before serving.
+pub async fn serve_embedded(
+    listener: tokio::net::TcpListener,
+    data_dir: PathBuf,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir)?;
+    let bind_address = listener.local_addr()?;
 
     let service_master_key = load_or_generate_key(&data_dir.join("server_master.key"))?;
 
@@ -264,7 +276,6 @@ pub async fn start_embedded(bind_address: SocketAddr, data_dir: PathBuf) -> anyh
     let state = Arc::new(AppState::new(config).await?);
     let app = create_router(state);
 
-    let listener = tokio::net::TcpListener::bind(bind_address).await?;
     tracing::info!("Embedded identity server listening on {}", bind_address);
 
     axum::serve(

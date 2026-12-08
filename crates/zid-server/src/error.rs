@@ -172,6 +172,12 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
         }
     }
 
+    if let Some(core_err) = error.downcast_ref::<zid_identity_core::IdentityCoreError>() {
+        if let Some(api_err) = map_identity_core_error(core_err) {
+            return api_err;
+        }
+    }
+
     let error_str = error.to_string();
 
     if error_str.contains("not found") || error_str.contains("not linked") {
@@ -206,5 +212,21 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
         )
     } else {
         ApiError::Internal(error)
+    }
+}
+
+/// Identity core errors that the string matching below would misclassify.
+fn map_identity_core_error(error: &zid_identity_core::IdentityCoreError) -> Option<ApiError> {
+    use zid_identity_core::IdentityCoreError as E;
+    match error {
+        E::InvalidAuthorizationSignature => Some(ApiError::InvalidSignature),
+        E::RecoveryRequestExpired => Some(ApiError::InvalidRequest(
+            "Recovery request timestamp is outside the accepted window".to_string(),
+        )),
+        E::RecoveryRequestReplayed => Some(ApiError::Conflict(
+            "Recovery request was already used".to_string(),
+        )),
+        E::SelfSovereignRequired(_) => Some(ApiError::InvalidRequest(error.to_string())),
+        _ => None,
     }
 }
