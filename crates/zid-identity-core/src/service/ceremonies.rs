@@ -1,4 +1,5 @@
-//! Identity ceremonies: freeze, unfreeze, rotate, recovery operations.
+//! Identity ceremonies: freeze, unfreeze, rotate and machine revocation.
+//! Recovery lives in `recovery.rs`.
 
 use crate::{errors::*, traits::IdentityCore, types::*};
 use std::collections::HashSet;
@@ -162,65 +163,6 @@ where
             active_machines,
         )
         .await
-    }
-
-    /// Initiate recovery (internal implementation)
-    pub(super) async fn initiate_recovery_internal(
-        &self,
-        identity_id: Uuid,
-        recovery_machine_key: MachineKey,
-        approvals: Vec<Approval>,
-    ) -> Result<Uuid> {
-        let _identity = self.get_identity(identity_id).await?;
-        let active_machines = self.list_active_machines(identity_id).await?;
-
-        let approval_required = !active_machines.is_empty();
-
-        if approval_required && approvals.is_empty() {
-            return Err(IdentityCoreError::InsufficientApprovals {
-                required: 1,
-                provided: 0,
-            });
-        }
-
-        // Verify approvals if required
-        if approval_required {
-            let mut message = Vec::with_capacity(8 + 16 + 16 + 8);
-            message.extend_from_slice(b"recovery");
-            message.extend_from_slice(identity_id.as_bytes());
-            message.extend_from_slice(recovery_machine_key.machine_id.as_bytes());
-
-            if let Some(first_approval) = approvals.first() {
-                message.extend_from_slice(&first_approval.timestamp.to_be_bytes());
-            }
-
-            self.verify_approval_signatures(
-                SignaturePurpose::RecoveryApproval,
-                &message,
-                &approvals,
-                &active_machines,
-            )?;
-        }
-
-        // Enroll recovery machine
-        let mut batch = self.storage.batch();
-
-        batch.put(
-            CF_MACHINE_KEYS,
-            &recovery_machine_key.machine_id,
-            &recovery_machine_key,
-        )?;
-
-        let index_key = (identity_id, recovery_machine_key.machine_id);
-        batch.put(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
-
-        batch.commit().await?;
-
-        info!(
-            "Recovery machine enrolled: {}",
-            recovery_machine_key.machine_id
-        );
-        Ok(recovery_machine_key.machine_id)
     }
 
     fn build_freeze_message(

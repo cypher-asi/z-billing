@@ -85,8 +85,12 @@ enum Commands {
     ShowCredentials,
     /// Test protected endpoint (simulates your app's protected API)
     TestProtected,
-    /// Enroll a new machine (device)
-    EnrollMachine {
+    /// On a NEW machine: create its own key and write an enrollment request
+    RequestEnrollment {
+        /// Identity to join
+        #[arg(short, long)]
+        identity_id: Uuid,
+
         /// Device name
         #[arg(short, long, default_value = "New Device")]
         device_name: String,
@@ -94,6 +98,16 @@ enum Commands {
         /// Device platform
         #[arg(short, long, default_value = "rust-app")]
         platform: String,
+
+        /// File the request token is written to
+        #[arg(short, long, default_value = "enrollment-request.txt")]
+        out: std::path::PathBuf,
+    },
+    /// On a signed-in machine: approve a new machine's enrollment request
+    EnrollMachine {
+        /// Request file written by `request-enrollment`, or the token itself
+        #[arg(short, long)]
+        request: String,
     },
     /// List all enrolled machines
     ListMachines,
@@ -106,10 +120,14 @@ enum Commands {
         #[arg(short, long, default_value = "Manual revocation")]
         reason: String,
     },
-    /// Recover identity from Neural Shards
+    /// Recover an identity onto this device from Neural Shards (no login needed)
     Recover {
-        /// Neural Shards (hex encoded, need at least 3)
-        #[arg(short = 'S', long, required = true, num_args = 3..=5)]
+        /// Identity to recover (it keeps this ID)
+        #[arg(short, long)]
+        identity_id: Uuid,
+
+        /// Neural Shards (hex), 3 to 5: `-S a -S b -S c` or `-S a b c`
+        #[arg(short = 'S', long, required = true, num_args = 1..=5)]
         shard: Vec<String>,
 
         /// Device name for the recovery machine
@@ -160,10 +178,23 @@ async fn main() -> Result<()> {
 
         Commands::TestProtected => commands::tokens::test_protected(&cli.server).await?,
 
-        Commands::EnrollMachine {
+        Commands::RequestEnrollment {
+            identity_id,
             device_name,
             platform,
-        } => commands::machines::enroll_machine(&cli.server, &device_name, &platform).await?,
+            out,
+        } => {
+            let machine = commands::enrollment::NewMachine {
+                identity_id,
+                device_name: &device_name,
+                platform: &platform,
+            };
+            commands::enrollment::request_enrollment(&machine, &out)?
+        }
+
+        Commands::EnrollMachine { request } => {
+            commands::enrollment::enroll_machine(&cli.server, &request).await?
+        }
 
         Commands::ListMachines => commands::machines::list_machines(&cli.server).await?,
 
@@ -172,10 +203,14 @@ async fn main() -> Result<()> {
         }
 
         Commands::Recover {
+            identity_id,
             shard,
             device_name,
             platform,
-        } => commands::recovery::recover(&cli.server, &shard, &device_name, &platform).await?,
+        } => {
+            commands::recovery::recover(&cli.server, identity_id, &shard, &device_name, &platform)
+                .await?
+        }
     }
 
     Ok(())

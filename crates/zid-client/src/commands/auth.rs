@@ -5,39 +5,53 @@
 use anyhow::{Context, Result};
 use base64::Engine;
 use colored::*;
+use std::path::Path;
 use uuid::Uuid;
 use zid_crypto::{sign_as_machine, MachineKeyPair, SignaturePurpose, ZeroAuthOpaque};
 
 use super::create_http_client;
 
-use crate::storage::{load_credentials, load_machine_keypair, prompt_passphrase, save_session};
+use crate::storage::{
+    default_session_dir, load_credentials, load_machine_keypair, prompt_passphrase, save_session,
+};
 use crate::types::{ChallengeResponse, LoginResponse, SessionData};
 
 pub async fn login(server: &str) -> Result<()> {
     println!("{}", "=== Machine Key Authentication ===".bold().cyan());
 
-    let credentials = load_credentials()?;
+    let dir = default_session_dir();
+    let credentials = load_credentials(&dir)?;
     print_credentials_info(&credentials.identity_id, &credentials.machine_id);
+    drop(credentials);
 
-    let challenge_data = request_challenge(server, &credentials.machine_id).await?;
-
-    println!("\n{}", "Step 3: Rebuilding machine key...".yellow());
     let passphrase = prompt_passphrase("Enter passphrase: ")?;
-    let (machine_keypair, _) = load_machine_keypair(&passphrase)?;
+    let login_result = login_with_passphrase(server, &dir, &passphrase).await?;
+
+    print_login_success(&login_result);
+    save_session_data(&dir, &login_result)?;
+    Ok(())
+}
+
+/// Log this device in with its passphrase alone: rebuild the machine key from
+/// the stored device root and answer a challenge.
+pub async fn login_with_passphrase(
+    server: &str,
+    dir: &Path,
+    passphrase: &str,
+) -> Result<LoginResponse> {
+    println!("\n{}", "Rebuilding machine key...".yellow());
+    let (machine_keypair, credentials) = load_machine_keypair(dir, passphrase)?;
     println!("{}", "✓ Machine key rebuilt".green());
 
+    let challenge_data = request_challenge(server, &credentials.machine_id).await?;
     let signature = sign_challenge(&challenge_data, &machine_keypair)?;
-    let login_result = submit_login(
+    submit_login(
         server,
         &challenge_data.challenge_id,
         &credentials.machine_id,
         &signature,
     )
-    .await?;
-
-    print_login_success(&login_result);
-    save_session_data(&login_result)?;
-    Ok(())
+    .await
 }
 
 /// OPAQUE-based email login (2 round-trips, password never leaves client).
@@ -52,7 +66,7 @@ pub async fn login_email(
 
     let login_result = attempt_opaque_email_login(server, email, password, machine_id).await?;
     print_email_login_success(&login_result);
-    save_session_data(&login_result)?;
+    save_session_data(&default_session_dir(), &login_result)?;
     Ok(())
 }
 
@@ -278,7 +292,7 @@ fn print_email_login_success(login_result: &LoginResponse) {
     }
 }
 
-fn save_session_data(login_result: &LoginResponse) -> Result<()> {
+fn save_session_data(dir: &Path, login_result: &LoginResponse) -> Result<()> {
     let session = SessionData {
         access_token: login_result.access_token.clone(),
         refresh_token: login_result.refresh_token.clone(),
@@ -286,8 +300,8 @@ fn save_session_data(login_result: &LoginResponse) -> Result<()> {
         expires_at: login_result.expires_at.clone(),
     };
 
-    save_session(&session)?;
-    println!("\n{}", "✓ Session saved to ./.session/session.json".green());
+    save_session(dir, &session)?;
+    println!("\n{}", "✓ Session saved".green());
     println!(
         "\n{}",
         "You can now use the access token to make authenticated requests!".green()

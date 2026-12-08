@@ -77,9 +77,66 @@ pub fn canonicalize_upgrade_message(
     message
 }
 
+/// Identity recovery: the identity key authorizes a new machine for itself.
+///
+/// Recovery needs no session, so the identity signature is the only proof.
+/// The timestamp bounds how long the request is accepted and the random nonce
+/// lets the server refuse a second use of the same signed request.
+///
+/// `version || identity_id || machine_id || len || machine_public_key ||
+/// capabilities || timestamp || nonce`
+pub fn canonicalize_recovery_message(
+    identity_id: &Uuid,
+    machine_id: &Uuid,
+    machine_public_key: &[u8],
+    capabilities: u32,
+    timestamp: u64,
+    nonce: &[u8; 32],
+) -> Vec<u8> {
+    let mut message = Vec::with_capacity(1 + 16 + 16 + 4 + machine_public_key.len() + 4 + 8 + 32);
+    message.push(MESSAGE_VERSION);
+    message.extend_from_slice(identity_id.as_bytes());
+    message.extend_from_slice(machine_id.as_bytes());
+    push_blob(&mut message, machine_public_key);
+    message.extend_from_slice(&capabilities.to_be_bytes());
+    message.extend_from_slice(&timestamp.to_be_bytes());
+    message.extend_from_slice(nonce);
+    message
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_message_has_expected_layout() {
+        let (identity_id, machine_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let message = canonicalize_recovery_message(
+            &identity_id,
+            &machine_id,
+            &[5u8; 12],
+            0x07,
+            11,
+            &[6; 32],
+        );
+        assert_eq!(message.len(), 1 + 16 + 16 + 4 + 12 + 4 + 8 + 32);
+        assert_eq!(&message[1..17], identity_id.as_bytes());
+        assert_eq!(&message[message.len() - 32..], &[6u8; 32]);
+        assert_eq!(
+            &message[message.len() - 40..message.len() - 32],
+            &11u64.to_be_bytes()
+        );
+    }
+
+    #[test]
+    fn recovery_message_depends_on_the_nonce() {
+        let (identity_id, machine_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let a =
+            canonicalize_recovery_message(&identity_id, &machine_id, &[5u8; 12], 1, 2, &[0; 32]);
+        let b =
+            canonicalize_recovery_message(&identity_id, &machine_id, &[5u8; 12], 1, 2, &[1; 32]);
+        assert_ne!(a, b);
+    }
 
     #[test]
     fn identity_creation_message_has_expected_layout() {

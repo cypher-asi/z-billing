@@ -1,14 +1,16 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use zid_crypto::NeuralKey;
+use zid_crypto::{IdentitySigningKey, MachineEnrollmentRequest};
 
 use crate::error::AppError;
-use crate::infra::{crypto_adapter, http_client::HttpClient};
+use crate::infra::http_client::HttpClient;
 use crate::state::MachineViewModel;
 
+/// Body of POST /v1/machines/enroll (server: EnrollMachineRequest).
 #[derive(Serialize)]
 struct EnrollBody {
     machine_id: Uuid,
+    namespace_id: Option<Uuid>,
     public_key: String,
     capabilities: Vec<String>,
     authorization_signature: String,
@@ -40,34 +42,29 @@ pub struct MachineInfo {
 
 /// Enroll another machine for this identity.
 ///
-/// Its key is derived from the identity's Neural Key, so a device holding the
-/// shards can rebuild it.
+/// The new machine made its own key from its own device root and sent its
+/// public part as `request`; this identity's key signs exactly that key and
+/// those capability bits. Needs a session on a machine of the identity.
 pub async fn enroll(
     client: &HttpClient,
-    neural_key: &NeuralKey,
-    identity_id: &Uuid,
-    device_name: &str,
-    device_platform: &str,
+    request: &MachineEnrollmentRequest,
+    identity_key: &IdentitySigningKey,
 ) -> Result<EnrollResponse, AppError> {
-    let machine_id = Uuid::new_v4();
-    let (_, identity_key) = crypto_adapter::derive_isk(neural_key, identity_id)?;
-    let machine = crypto_adapter::derive_machine(neural_key, identity_id, &machine_id)?;
-    let machine_public_key = crypto_adapter::machine_public_key(&machine);
-
-    let (sig, created_at) = crypto_adapter::sign_enrollment_message(
-        &identity_key,
-        identity_id,
-        &machine_id,
-        &machine_public_key,
-    )?;
+    let capabilities = request
+        .machine_capabilities()
+        .map_err(|e| AppError::InvalidInput(format!("Enrollment request: {e}")))?;
+    let (signature, created_at) = request
+        .authorize(identity_key)
+        .map_err(|e| AppError::CryptoError(format!("Enrollment signing failed: {e}")))?;
 
     let body = EnrollBody {
-        machine_id,
-        public_key: hex::encode(&machine_public_key),
-        capabilities: vec!["FULL_DEVICE".to_string()],
-        authorization_signature: hex::encode(sig),
-        device_name: device_name.to_string(),
-        device_platform: device_platform.to_string(),
+        machine_id: request.machine_id,
+        namespace_id: Some(request.identity_id),
+        public_key: hex::encode(&request.machine_public_key),
+        capabilities: capabilities.to_string_vec(),
+        authorization_signature: hex::encode(signature),
+        device_name: request.device_name.clone(),
+        device_platform: request.device_platform.clone(),
         created_at,
     };
 
@@ -117,6 +114,7 @@ mod tests {
     fn enroll_body_matches_server_contract() {
         let body = EnrollBody {
             machine_id: Uuid::nil(),
+            namespace_id: Some(Uuid::nil()),
             public_key: "ab".repeat(32),
             capabilities: vec!["FULL_DEVICE".into()],
             authorization_signature: "ef".repeat(64),
@@ -132,6 +130,7 @@ mod tests {
 
         let required_fields = [
             "machine_id",
+            "namespace_id",
             "public_key",
             "capabilities",
             "device_name",
@@ -154,6 +153,7 @@ mod tests {
     fn enroll_body_has_no_extraneous_fields() {
         let body = EnrollBody {
             machine_id: Uuid::nil(),
+            namespace_id: None,
             public_key: String::new(),
             capabilities: vec![],
             authorization_signature: String::new(),
@@ -167,6 +167,7 @@ mod tests {
 
         let known_fields: std::collections::HashSet<&str> = [
             "machine_id",
+            "namespace_id",
             "public_key",
             "capabilities",
             "device_name",

@@ -127,17 +127,82 @@ pub fn unlock_machine_keypair(
     creds: &crate::state::StoredCredentials,
     passphrase: &str,
 ) -> Result<zid_crypto::MachineKeyPair, AppError> {
+    let device_root = unlock_device_root(creds, passphrase)?;
+    crypto_adapter::derive_machine(&device_root, &creds.identity_id, &creds.machine_id)
+}
+
+fn unlock_device_root(
+    creds: &crate::state::StoredCredentials,
+    passphrase: &str,
+) -> Result<NeuralKey, AppError> {
     let kek = crypto_adapter::derive_kek(passphrase, &creds.kek_salt)?;
     let nonce: [u8; 24] = creds
         .device_root_nonce
         .as_slice()
         .try_into()
         .map_err(|_| AppError::StorageError("Invalid nonce length".into()))?;
-    let device_root = crypto_adapter::decrypt_device_root(
+    crypto_adapter::decrypt_device_root(
         &kek,
         &creds.encrypted_device_root,
         &nonce,
         &creds.identity_id,
+    )
+}
+
+/// Parse user-entered shard hex strings (blank entries are skipped).
+pub fn parse_shares(shard_hexes: &[String]) -> Result<Vec<ShamirShare>, AppError> {
+    shard_hexes
+        .iter()
+        .map(|h| h.trim())
+        .filter(|h| !h.is_empty())
+        .map(|h| {
+            ShamirShare::from_hex(h)
+                .map_err(|e| AppError::InvalidInput(format!("Invalid shard: {e:?}")))
+        })
+        .collect()
+}
+
+/// Rebuild the identity key from three (or more) user shards.
+pub fn identity_key_from_shards(
+    identity_id: &Uuid,
+    shard_hexes: &[String],
+) -> Result<zid_crypto::IdentitySigningKey, AppError> {
+    let neural_key = crypto_adapter::combine_shards(&parse_shares(shard_hexes)?)?;
+    Ok(crypto_adapter::derive_isk(&neural_key, identity_id)?.1)
+}
+
+/// Rebuild the identity key on a device holding shards: its two shards
+/// (unlocked with the passphrase) plus one user shard, checked against the
+/// stored Neural Key commitment.
+pub fn identity_key_from_device(
+    creds: &crate::state::StoredCredentials,
+    passphrase: &str,
+    user_shard_hex: &str,
+) -> Result<zid_crypto::IdentitySigningKey, AppError> {
+    let shards = creds.shards.as_ref().ok_or_else(|| {
+        AppError::InvalidInput("This device holds no Neural Shards; enter 3 shards".into())
+    })?;
+    let user_share = parse_shares(&[user_shard_hex.to_string()])?
+        .pop()
+        .ok_or_else(|| AppError::InvalidInput("Enter one recovery shard".into()))?;
+    let nonce: [u8; 24] = shards
+        .shards_nonce
+        .as_slice()
+        .try_into()
+        .map_err(|_| AppError::StorageError("Invalid shard nonce".into()))?;
+    let commitment: [u8; 32] = shards
+        .neural_key_commitment
+        .as_slice()
+        .try_into()
+        .map_err(|_| AppError::StorageError("Invalid commitment".into()))?;
+    let (share_0, share_1) = decrypt_device_shards(
+        &shards.encrypted_shard_1,
+        &shards.encrypted_shard_2,
+        &nonce,
+        &creds.kek_salt,
+        &creds.identity_id,
+        passphrase,
     )?;
-    crypto_adapter::derive_machine(&device_root, &creds.identity_id, &creds.machine_id)
+    let neural_key = combine(&[share_0, share_1, user_share], &commitment)?;
+    Ok(crypto_adapter::derive_isk(&neural_key, &creds.identity_id)?.1)
 }

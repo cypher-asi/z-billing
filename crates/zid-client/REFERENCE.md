@@ -194,33 +194,37 @@ cargo run -p client -- list-machines
 
 ---
 
-#### `enroll-machine`
+#### `request-enrollment`
 
-Enroll a new machine/device to your identity.
+Run on the NEW machine. Creates the machine's own device root and key, stores
+them under a new passphrase (no Neural Shards), and writes a request token.
 
 ```bash
-cargo run -p client -- enroll-machine [OPTIONS]
+cargo run -p client -- request-enrollment --identity-id <ID> [-d NAME] [-p PLATFORM] [-o FILE]
 ```
 
-**Options:**
-- `-d, --device-name <NAME>` - Device name (default: "New Device")
-- `-p, --platform <PLATFORM>` - Device platform (default: "rust-app")
+The token (default file `enrollment-request.txt`) holds only public data; the
+command prints the key fingerprint.
 
-**Examples:**
+---
+
+#### `enroll-machine`
+
+Run on a machine signed in to the identity. Approves a request from
+`request-enrollment`.
+
 ```bash
-cargo run -p client -- enroll-machine -d "My Phone" -p "android"
+cargo run -p client -- enroll-machine --request <FILE_OR_TOKEN>
 ```
 
 **What happens:**
-1. Generates new machine ID
-2. Derives machine keys from Neural Key
-3. Creates authorization signature
-4. Registers with server
-5. New device can authenticate
+1. Shows the new machine's name and key fingerprint; confirm it matches
+2. Rebuilds the identity key (passphrase + 1 shard, or 3 shards on a machine
+   without stored shards)
+3. Signs the new machine's public key and registers it
+4. The new machine can now `login` with its passphrase only
 
-**Prerequisites:**
-- Must be authenticated
-- Must have Neural Key (credentials file)
+**Prerequisites:** Must be authenticated
 
 ---
 
@@ -505,7 +509,7 @@ async fn enroll_new_machine(
 }
 ```
 
-**Run:** `cargo run -p client -- enroll-machine -d "Phone" -p "android"`
+**Run:** `request-enrollment` on the new machine, then `enroll-machine --request <file>` on a signed-in one
 
 ---
 
@@ -896,7 +900,8 @@ cargo run -p client -- add-email -e "alice@example.com" -p "Password123!"
 # On Device A
 cargo run -p client -- create-identity -d "Laptop"
 cargo run -p client -- login
-cargo run -p client -- enroll-machine -d "Phone" -p "android"
+cargo run -p client -- request-enrollment --identity-id <ID> -d "Phone"   # on the phone
+cargo run -p client -- enroll-machine --request enrollment-request.txt
 
 # Copy credentials file to Device B, then:
 cargo run -p client -- login

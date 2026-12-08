@@ -58,5 +58,10 @@ opaque-ke = { workspace = true }
 # Cryptographically secure random number generation (WASM-compatible)
 getrandom = "0.2"
 
+[dev-dependencies]
+# In-process server for the recovery and enrollment flow tests
+zid-server = { path = "../zid-server" }
+tempfile = { workspace = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["js"] }

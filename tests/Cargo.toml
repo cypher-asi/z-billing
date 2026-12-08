@@ -10,6 +10,7 @@ zid-crypto = { path = "../crates/zid-crypto" }
 zid-identity-core = { path = "../crates/zid-identity-core" }
 zid-policy = { path = "../crates/zid-policy" }
 zid-storage = { path = "../crates/zid-storage" }
+zid-server = { path = "../crates/zid-server" }
 
 # HTTP client
 reqwest = { version = "0.12", features = ["json"] }
@@ -26,6 +27,8 @@ uuid = { version = "1.6", features = ["v4", "serde"] }
 hex = "0.4"
 base64 = "0.21"
 chrono = "0.4"
+tempfile = "3.8"
+argon2 = "0.5"
 
 [[test]]
 name = "identity_creation"
@@ -40,4 +43,9 @@ harness = true
 [[test]]
 name = "policy_engine"
 path = "integration/policy_engine.rs"
+harness = true
+
+[[test]]
+name = "recovery_enrollment"
+path = "integration/recovery_enrollment.rs"
 harness = true

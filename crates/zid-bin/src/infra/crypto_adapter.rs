@@ -1,10 +1,10 @@
 use uuid::Uuid;
 use zeroize::Zeroizing;
 use zid_crypto::{
-    canonicalize_enrollment_message, canonicalize_identity_creation_message,
-    derive_identity_signing_keypair, derive_machine_keypair, generate_neural_key, sign_as_identity,
-    sign_as_machine, IdentitySigningKey, MachineKeyCapabilities, MachineKeyPair, NeuralKey,
-    ShamirShare, SignaturePurpose,
+    canonicalize_identity_creation_message, derive_identity_signing_keypair,
+    derive_machine_keypair, generate_neural_key, sign_as_identity, sign_as_machine,
+    IdentitySigningKey, MachineKeyCapabilities, MachineKeyPair, NeuralKey, ShamirShare,
+    SignaturePurpose,
 };
 
 use crate::error::AppError;
@@ -52,9 +52,20 @@ pub fn derive_machine(
     identity_id: &Uuid,
     machine_id: &Uuid,
 ) -> Result<MachineKeyPair, AppError> {
-    let caps = MachineKeyCapabilities::all();
-    derive_machine_keypair(device_root, identity_id, machine_id, 0, caps)
-        .map_err(|e| crypto_error("Machine key derivation failed", e))
+    derive_machine_keypair(
+        device_root,
+        identity_id,
+        machine_id,
+        0,
+        machine_capabilities(),
+    )
+    .map_err(|e| crypto_error("Machine key derivation failed", e))
+}
+
+/// Capabilities every desktop machine key is derived with; enrollment and
+/// recovery signatures must cover exactly these bits.
+pub fn machine_capabilities() -> MachineKeyCapabilities {
+    MachineKeyCapabilities::all()
 }
 
 /// The encoded machine public key sent to the server.
@@ -78,27 +89,6 @@ pub fn sign_creation_message(
         created_at,
     );
     let sig = sign_as_identity(keypair, SignaturePurpose::IdentityCreation, &message)
-        .map_err(|e| crypto_error("Signing failed", e))?;
-    Ok((sig, created_at))
-}
-
-/// Sign a machine enrollment; returns the signature and the timestamp it covers.
-pub fn sign_enrollment_message(
-    keypair: &IdentitySigningKey,
-    identity_id: &Uuid,
-    machine_id: &Uuid,
-    machine_public_key: &[u8],
-) -> Result<(Vec<u8>, u64), AppError> {
-    let created_at = chrono::Utc::now().timestamp() as u64;
-    let caps = MachineKeyCapabilities::all().bits();
-    let message = canonicalize_enrollment_message(
-        machine_id,
-        identity_id,
-        machine_public_key,
-        caps,
-        created_at,
-    );
-    let sig = sign_as_identity(keypair, SignaturePurpose::MachineEnrollment, &message)
         .map_err(|e| crypto_error("Signing failed", e))?;
     Ok((sig, created_at))
 }

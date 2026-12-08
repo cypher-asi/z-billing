@@ -3,8 +3,8 @@
 use uuid::Uuid;
 use zid_crypto::{
     canonicalize_identity_creation_message, derive_identity_signing_keypair,
-    derive_machine_keypair, generate_neural_key, sign_as_identity, MachineKeyCapabilities,
-    SignaturePurpose,
+    derive_machine_keypair, generate_neural_key, sign_as_identity, IdentitySigningKey,
+    MachineKeyCapabilities, SignaturePurpose,
 };
 
 use crate::types::{current_timestamp, CreateIdentityRequest, MachineKey};
@@ -34,6 +34,11 @@ pub(crate) fn machine_key(identity_id: Uuid, machine_id: Uuid) -> MachineKey {
 
 /// A correctly signed request creating a new identity with one machine.
 pub(crate) fn create_identity_request() -> CreateIdentityRequest {
+    create_identity_request_with_key().0
+}
+
+/// Like [`create_identity_request`], also returning the identity signing key.
+pub(crate) fn create_identity_request_with_key() -> (CreateIdentityRequest, IdentitySigningKey) {
     let neural_key = generate_neural_key().unwrap();
     let identity_id = Uuid::new_v4();
     let (identity_signing_public_key, identity_signing_key) =
@@ -56,12 +61,13 @@ pub(crate) fn create_identity_request() -> CreateIdentityRequest {
     )
     .unwrap();
 
-    CreateIdentityRequest {
+    let request = CreateIdentityRequest {
         identity_id,
         identity_signing_public_key,
         machine_key,
         authorization_signature,
         namespace_name: Some("test-namespace".to_string()),
         created_at,
-    }
+    };
+    (request, identity_signing_key)
 }

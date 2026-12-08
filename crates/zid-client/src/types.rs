@@ -6,35 +6,23 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-/// Client credentials stored locally with 2 encrypted Neural Shards.
+/// Client credentials stored locally.
 ///
-/// # Security Model (2+1 Neural Shard Split)
+/// # Security Model
 ///
-/// The Neural Key is split into 5 Neural Shards (3-of-5 threshold):
-/// - 2 shards are stored here, encrypted with a user passphrase
-/// - 3 shards are given to the user at identity creation
+/// Every device keeps its own random device root, encrypted under the user's
+/// passphrase; its machine key is derived from that root at every login, so
+/// login needs only the passphrase.
 ///
-/// To reconstruct the Neural Key for login:
-/// - User provides passphrase (decrypts stored 2 shards)
-/// - User provides 1 of their 3 shards
-/// - 2 + 1 = 3 shards = threshold met
-///
-/// **Key security property:** Even if the device is stolen AND the passphrase
-/// is cracked, the attacker only gets 2 shards which reveal nothing about
-/// the Neural Key (Shamir's information-theoretic security).
+/// A device that created or recovered the identity also keeps 2 of the 5
+/// Neural Shards (3-of-5 threshold), encrypted under the same passphrase; the
+/// user holds the other 3. Passphrase + 1 user shard rebuild the Neural Key.
+/// A device added by enrollment keeps no shards: rebuilding the Neural Key
+/// there needs 3 user shards.
 ///
 /// The Neural Key is NEVER stored whole, not even encrypted.
 #[derive(Serialize, Deserialize, Debug, Zeroize, ZeroizeOnDrop)]
 pub struct ClientCredentials {
-    /// Encrypted Neural Shard 1 (XChaCha20-Poly1305 ciphertext + 16-byte tag)
-    #[serde(with = "hex_serde")]
-    pub encrypted_shard_1: Vec<u8>,
-    /// Encrypted Neural Shard 2 (XChaCha20-Poly1305 ciphertext + 16-byte tag)
-    #[serde(with = "hex_serde")]
-    pub encrypted_shard_2: Vec<u8>,
-    /// Nonce used for shard encryption (24 bytes for XChaCha20)
-    #[serde(with = "hex_serde")]
-    pub shards_nonce: Vec<u8>,
     /// Salt used for Argon2id key derivation (32 bytes)
     #[serde(with = "hex_serde")]
     pub kek_salt: Vec<u8>,
@@ -45,22 +33,36 @@ pub struct ClientCredentials {
     /// Nonce for device root encryption (24 bytes for XChaCha20)
     #[serde(with = "hex_serde")]
     pub device_root_nonce: Vec<u8>,
-    /// Neural Key commitment (BLAKE3 hash of the original Neural Key)
-    ///
-    /// Used to verify that reconstructed Neural Keys from shards are correct.
-    /// Without this, any 3 valid-format shards would reconstruct *some* secret,
-    /// but not necessarily the correct one.
-    #[serde(with = "hex_serde")]
-    pub neural_key_commitment: Vec<u8>,
+    /// The 2 device-held Neural Shards; `None` on an enrolled device.
+    pub neural_shards: Option<EncryptedNeuralShards>,
     /// Identity ID (not sensitive, skipped from zeroization)
     #[zeroize(skip)]
     pub identity_id: Uuid,
     /// Machine ID (not sensitive, skipped from zeroization)
     #[zeroize(skip)]
     pub machine_id: Uuid,
-    pub identity_signing_public_key: String,
+    /// Identity signing public key (hex); unknown on an enrolled device.
+    pub identity_signing_public_key: Option<String>,
     pub device_name: String,
     pub device_platform: String,
+}
+
+/// The 2 Neural Shards a creating or recovering device keeps, encrypted.
+#[derive(Serialize, Deserialize, Debug, Zeroize, ZeroizeOnDrop)]
+pub struct EncryptedNeuralShards {
+    /// Encrypted Neural Shard 1 (XChaCha20-Poly1305 ciphertext + 16-byte tag)
+    #[serde(with = "hex_serde")]
+    pub encrypted_shard_1: Vec<u8>,
+    /// Encrypted Neural Shard 2 (XChaCha20-Poly1305 ciphertext + 16-byte tag)
+    #[serde(with = "hex_serde")]
+    pub encrypted_shard_2: Vec<u8>,
+    /// Nonce used for shard encryption (24 bytes for XChaCha20)
+    #[serde(with = "hex_serde")]
+    pub shards_nonce: Vec<u8>,
+    /// Neural Key commitment (BLAKE3 hash of the Neural Key), checked after
+    /// reconstruction so wrong shards are caught before any key is used.
+    #[serde(with = "hex_serde")]
+    pub neural_key_commitment: Vec<u8>,
 }
 
 /// Session data stored after login

@@ -133,6 +133,25 @@ pub struct Approval {
     pub timestamp: u64,
 }
 
+/// Session-less recovery of an identity onto a new machine.
+///
+/// Authorized only by `signature`, made by the identity key over
+/// [`zid_crypto::canonicalize_recovery_message`] with
+/// [`zid_crypto::SignaturePurpose::IdentityRecovery`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryRequest {
+    /// The identity being recovered; it keeps this ID.
+    pub identity_id: Uuid,
+    /// The new machine, keyed from a fresh device root.
+    pub machine_key: MachineKey,
+    /// Unix time the client signed at.
+    pub timestamp: u64,
+    /// Random nonce; each is accepted once.
+    pub nonce: [u8; 32],
+    /// Identity signature over the recovery message.
+    pub signature: Vec<u8>,
+}
+
 /// Rotation request
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RotationRequest {

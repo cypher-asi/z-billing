@@ -1,20 +1,22 @@
 /*!
  * Local storage helpers for credentials and sessions
  *
- * # Security Model (2+1 Neural Shard Split)
+ * # Security Model
  *
- * The Neural Key is split into 5 Neural Shards (3-of-5 threshold):
- * - 2 shards are stored encrypted on device (below threshold = cryptographically useless alone)
- * - 3 shards are given to the user
+ * Each device has its own random device root, encrypted under the user's
+ * passphrase; the machine key is derived from it at every login.
  *
- * To reconstruct the Neural Key:
- * - User provides passphrase (decrypts 2 stored shards)
- * - User provides 1 of their 3 shards
- * - 2 + 1 = 3 shards = threshold met
+ * A device that created or recovered the identity also stores 2 of the 5
+ * Neural Shards (3-of-5 threshold), encrypted under the passphrase; the user
+ * holds the other 3. Passphrase + 1 user shard = 3 shards = Neural Key.
+ * Devices added by enrollment store no shards.
  *
  * Encryption uses:
  * - Argon2id (m=64MiB, t=3, p=4) to derive a 32-byte KEK from the user's passphrase
- * - XChaCha20-Poly1305 for authenticated encryption of each shard
+ * - XChaCha20-Poly1305 for authenticated encryption of the shards and device root
+ *
+ * All files live in a session directory (`./.session` for the CLI); every
+ * function takes it explicitly.
  */
 
 mod credentials;
@@ -23,13 +25,13 @@ mod session;
 
 pub use credentials::{
     load_and_reconstruct_neural_key, load_credentials, load_machine_keypair,
-    save_credentials_with_shards,
+    neural_key_from_user_shards, save_credentials_with_shards, save_device_credentials, DeviceInfo,
 };
 pub use session::{
     load_session, prompt_neural_shard, prompt_new_passphrase, prompt_passphrase, save_session,
 };
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 use zid_crypto::{derive_machine_keypair, MachineKeyCapabilities, MachineKeyPair, NeuralKey};
 
@@ -66,10 +68,15 @@ pub fn derive_device_machine_keypair(
     Ok(keypair)
 }
 
-pub fn get_credentials_path() -> PathBuf {
-    PathBuf::from("./.session/credentials.json")
+/// The CLI's session directory.
+pub fn default_session_dir() -> PathBuf {
+    PathBuf::from("./.session")
 }
 
-pub fn get_session_path() -> PathBuf {
-    PathBuf::from("./.session/session.json")
+pub fn credentials_path(dir: &Path) -> PathBuf {
+    dir.join("credentials.json")
+}
+
+pub fn session_path(dir: &Path) -> PathBuf {
+    dir.join("session.json")
 }

@@ -5,6 +5,7 @@
 use anyhow::{Context, Result};
 use colored::*;
 use std::io::{self, Write};
+use std::path::Path;
 use uuid::Uuid;
 use zid_crypto::{
     canonicalize_identity_creation_message, derive_identity_signing_keypair, sign_as_identity,
@@ -13,7 +14,8 @@ use zid_crypto::{
 
 use super::create_http_client;
 use crate::storage::{
-    derive_device_machine_keypair, prompt_new_passphrase, save_credentials_with_shards,
+    default_session_dir, derive_device_machine_keypair, prompt_new_passphrase,
+    save_credentials_with_shards, DeviceInfo,
 };
 use crate::types::CreateIdentityResponse;
 
@@ -27,7 +29,57 @@ struct FirstMachine<'a> {
 
 pub async fn create_identity(server: &str, device_name: &str, platform: &str) -> Result<()> {
     println!("{}", "=== Creating New Identity ===".bold().cyan());
+    println!();
+    let passphrase = prompt_new_passphrase()?;
 
+    let device = NewDevice {
+        device_name,
+        platform,
+    };
+    let (response, user_shards) =
+        register_identity(server, &default_session_dir(), &device, &passphrase).await?;
+    print_success(&response);
+
+    display_user_shards(&user_shards)?;
+    println!(
+        "\n{}",
+        "✓ Credentials saved (2 Neural Shards encrypted on device)".green()
+    );
+    println!(
+        "{}",
+        "✓ Your Neural Key was NEVER written to disk".green().bold()
+    );
+
+    Ok(())
+}
+
+/// The device an identity is created on.
+pub struct NewDevice<'a> {
+    pub device_name: &'a str,
+    pub platform: &'a str,
+}
+
+impl NewDevice<'_> {
+    fn info(&self, identity_id: Uuid, machine_id: Uuid, identity_public_key: &[u8]) -> DeviceInfo {
+        DeviceInfo {
+            identity_id,
+            machine_id,
+            identity_signing_public_key: Some(hex::encode(identity_public_key)),
+            device_name: self.device_name.to_string(),
+            device_platform: self.platform.to_string(),
+        }
+    }
+}
+
+/// Create a self-sovereign identity with this device as its first machine and
+/// store the device's credentials in `dir`. Returns the server response and
+/// the 3 user shards.
+pub async fn register_identity(
+    server: &str,
+    dir: &Path,
+    device: &NewDevice<'_>,
+    passphrase: &str,
+) -> Result<(CreateIdentityResponse, Vec<ShamirShare>)> {
     // Identity key from the Neural Key; machine key from this device's own root
     let neural_key = generate_neural_key()?;
     let (identity_id, machine_id) = generate_ids();
@@ -39,8 +91,8 @@ pub async fn create_identity(server: &str, device_name: &str, platform: &str) ->
     let machine = FirstMachine {
         machine_id,
         keypair: &machine_keypair,
-        device_name,
-        platform,
+        device_name: device.device_name,
+        platform: device.platform,
     };
     let created_at = chrono::Utc::now().timestamp() as u64;
     let signature = create_authorization_signature(
@@ -61,52 +113,33 @@ pub async fn create_identity(server: &str, device_name: &str, platform: &str) ->
     )
     .await?;
 
-    print_success(&response);
+    println!("\n{}", "Securing your Neural Key...".yellow());
+    let info = device.info(identity_id, machine_id, &identity_signing_public_key);
+    let user_shards = split_and_store(dir, &neural_key, &device_root, &info, passphrase)?;
+    Ok((response, user_shards))
+}
 
-    println!(
-        "\n{}",
-        "Step 6: Securing your Neural Key with Neural Shards..."
-            .yellow()
-            .bold()
-    );
-
-    // Compute commitment before splitting (for verification during reconstruction)
+/// Split the Neural Key 3-of-5, store 2 shards and the device root under the
+/// passphrase, and return the 3 shards for the user.
+pub(crate) fn split_and_store(
+    dir: &Path,
+    neural_key: &NeuralKey,
+    device_root: &NeuralKey,
+    device: &DeviceInfo,
+    passphrase: &str,
+) -> Result<Vec<ShamirShare>> {
+    // The commitment lets a later reconstruction detect wrong shards.
     let neural_key_commitment = zid_crypto::blake3_hash(neural_key.as_bytes());
-
-    // Split neural key into 5 shards (threshold=3, total=5)
     let shards: Vec<ShamirShare> = zid_crypto::shamir_split(neural_key.as_bytes(), 5, 3)
         .map_err(|e| anyhow::anyhow!("Failed to split Neural Key: {:?}", e))?;
-
-    println!();
-    let passphrase = prompt_new_passphrase()?;
-
-    // Save 2 shards + device root encrypted, get back 3 user shards
-    let user_shards = save_credentials_with_shards(
+    save_credentials_with_shards(
+        dir,
         shards,
         &neural_key_commitment,
-        &device_root,
-        identity_id,
-        machine_id,
-        &hex::encode(&identity_signing_public_key),
-        device_name,
-        platform,
-        &passphrase,
-    )?;
-
-    // Display user shards with warnings
-    display_user_shards(&user_shards)?;
-
-    // Final confirmation
-    println!(
-        "\n{}",
-        "✓ Credentials saved (2 Neural Shards encrypted on device)".green()
-    );
-    println!(
-        "{}",
-        "✓ Your Neural Key was NEVER written to disk".green().bold()
-    );
-
-    Ok(())
+        device_root,
+        device,
+        passphrase,
+    )
 }
 
 fn generate_neural_key() -> Result<NeuralKey> {

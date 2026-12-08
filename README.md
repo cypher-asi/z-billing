@@ -594,8 +594,13 @@ cargo run -p zid-client -- login
 # View your credentials (identity, machine info)
 cargo run -p zid-client -- show-credentials
 
-# Enroll another device (requires passphrase + 1 Neural Shard)
-cargo run -p zid-client -- enroll-machine --device-name "My Phone"
+# Add another device: on the NEW device, create its own key and a request
+cargo run -p zid-client -- request-enrollment --identity-id <identity-id> --device-name "My Phone"
+# ...then on a signed-in device, approve it (passphrase + 1 Neural Shard,
+# or 3 shards on a device without stored shards); compare the fingerprints
+cargo run -p zid-client -- enroll-machine --request enrollment-request.txt
+# ...then log in on the new device with its passphrase
+cargo run -p zid-client -- login
 
 # List all enrolled machines
 cargo run -p zid-client -- list-machines
@@ -610,8 +615,7 @@ cargo run -p zid-client -- refresh-token
 # Remove a compromised or lost device
 cargo run -p zid-client -- revoke-machine <machine-id> --reason "Device lost"
 
-# Rotate a machine key (enroll replacement, then revoke old)
-cargo run -p zid-client -- enroll-machine --device-name "My Laptop (rotated)"
+# Rotate a machine key (enroll a replacement as above, then revoke the old one)
 cargo run -p zid-client -- revoke-machine <old-machine-id> --reason "Key rotation"
 ```
 
@@ -620,16 +624,18 @@ cargo run -p zid-client -- revoke-machine <old-machine-id> --reason "Key rotatio
 If you lose access to your device or need to recover your identity, use your Neural Shards:
 
 ```bash
-# Recover identity using 3 Neural Shards
-# (You need any 3 of the 5 total: 2 encrypted on device + 3 given to you)
+# Recover identity using 3 Neural Shards and its identity ID (no login needed)
 cargo run -p zid-client -- recover \
+  --identity-id <identity-id> \
   --shard <shard1-hex> \
   --shard <shard2-hex> \
   --shard <shard3-hex> \
   --device-name "Recovery Device"
 ```
 
-This reconstructs the Neural Key, derives fresh Machine Keys, and enrolls the recovery device.
+This rebuilds the identity key from the shards and signs a recovery request for a
+fresh machine key made on this device. The identity keeps its ID, the recovery
+device is enrolled, and every other machine of the identity is revoked.
 
 **Shard storage recommendations:**
 - Store your 3 user shards in separate secure locations
@@ -718,7 +724,7 @@ cargo llvm-cov --workspace --html
 | `/v1/identity/upgrade` | POST | Upgrade managed to self-sovereign |
 | `/v1/identity/freeze` | POST | Freeze identity |
 | `/v1/identity/unfreeze` | POST | Unfreeze identity |
-| `/v1/identity/recovery` | POST | Recovery ceremony |
+| `/v1/identity/recovery` | POST | Recovery onto a new machine (no session; signed by the identity key) |
 | `/v1/identity/rotation` | POST | Key rotation ceremony |
 
 ### Machine Management

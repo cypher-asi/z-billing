@@ -7,7 +7,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 use zid_identity_core::{
     CreateIdentityRequest as CoreCreateIdentityRequest, FreezeReason, IdentityCore, IdentityStatus,
-    MachineKey, RotationRequest,
+    MachineKey, RecoveryRequest, RotationRequest,
 };
 
 use crate::{
@@ -17,8 +17,9 @@ use crate::{
 };
 
 use super::helpers::{
-    format_timestamp_rfc3339, parse_approvals, parse_capabilities, parse_hex_machine_public_key,
-    parse_hex_signature, parse_hex_verifying_key, require_self_sovereign,
+    format_timestamp_rfc3339, parse_approvals, parse_capabilities, parse_hex_bytes,
+    parse_hex_machine_public_key, parse_hex_signature, parse_hex_verifying_key,
+    require_self_sovereign,
 };
 
 // ============================================================================
@@ -99,15 +100,27 @@ pub struct UnfreezeCeremonyRequest {
     pub approval_signatures: Vec<String>, // hex
 }
 
+/// Body of POST /v1/identity/recovery. Needs no session: `signature` is the
+/// identity key's signature over the recovery message (see
+/// `zid_identity_core` recovery docs), which is the only authorization.
 #[derive(Debug, Deserialize)]
 pub struct RecoveryCeremonyRequest {
-    pub new_identity_signing_public_key: String, // hex
-    /// The machine being recovered onto
+    /// The identity to recover; it keeps this ID.
+    pub identity_id: Uuid,
+    /// The new machine, keyed from a fresh device root.
     pub machine_key: MachineKeyRequest,
-    #[serde(default)]
-    pub approver_machine_ids: Vec<Uuid>,
-    #[serde(default)]
-    pub approval_signatures: Vec<String>, // hex
+    /// Unix timestamp covered by the signature.
+    pub timestamp: u64,
+    /// Random 32-byte nonce covered by the signature (hex).
+    pub nonce: String,
+    /// Identity signature (hex).
+    pub signature: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RecoveryResponse {
+    pub identity_id: Uuid,
+    pub machine_id: Uuid,
 }
 
 #[derive(Debug, Deserialize)]
@@ -302,47 +315,33 @@ pub async fn unfreeze_identity(
     }))
 }
 
-/// POST /v1/identity/recovery
+/// POST /v1/identity/recovery (no session; authorized by the identity key)
 pub async fn recovery_ceremony(
     State(state): State<Arc<AppState>>,
-    auth: AuthenticatedUser,
-    Json(req): Json<RecoveryCeremonyRequest>,
-) -> Result<Json<CeremonyResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
+    JsonWithErrors(req): JsonWithErrors<RecoveryCeremonyRequest>,
+) -> Result<Json<RecoveryResponse>, ApiError> {
+    let nonce: [u8; 32] = parse_hex_bytes(&req.nonce, 32, "nonce")?
+        .try_into()
+        .map_err(|_| ApiError::InvalidRequest("Invalid nonce size".to_string()))?;
+    let request = RecoveryRequest {
+        identity_id: req.identity_id,
+        machine_key: req
+            .machine_key
+            .to_machine_key(req.identity_id, req.timestamp)?,
+        timestamp: req.timestamp,
+        nonce,
+        signature: parse_hex_signature(&req.signature)?,
+    };
 
-    // Check tier - recovery ceremony requires self-sovereign
-    let identity = state
+    let machine_id = state
         .identity_service
-        .get_identity(identity_id)
+        .recover_identity(request)
         .await
         .map_svc_err()?;
 
-    if identity.tier.is_managed() {
-        return Err(ApiError::InvalidRequest(
-            "Recovery ceremony requires self-sovereign identity. Managed identities use multi-method recovery via /v1/identity/recover endpoint.".to_string()
-        ));
-    }
-
-    let _new_identity_signing_public_key =
-        parse_hex_verifying_key(&req.new_identity_signing_public_key)?;
-
-    // Parse approvals
-    let approvals = parse_approvals(&req.approver_machine_ids, &req.approval_signatures)?;
-
-    let recovery_machine_key = req
-        .machine_key
-        .to_machine_key(identity_id, chrono::Utc::now().timestamp() as u64)?;
-
-    // Execute recovery ceremony
-    state
-        .identity_service
-        .initiate_recovery(identity_id, recovery_machine_key, approvals)
-        .await
-        .map_svc_err()?;
-
-    Ok(Json(CeremonyResponse {
-        success: true,
-        message: "Identity recovered successfully".to_string(),
+    Ok(Json(RecoveryResponse {
+        identity_id: req.identity_id,
+        machine_id,
     }))
 }
 

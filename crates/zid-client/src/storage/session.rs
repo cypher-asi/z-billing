@@ -2,23 +2,21 @@
 
 use anyhow::{Context, Result};
 use std::fs;
+use std::path::Path;
 use zid_crypto::ShamirShare;
 
-use super::get_session_path;
+use super::session_path;
 use crate::types::SessionData;
 
-pub fn save_session(session: &SessionData) -> Result<()> {
-    let path = get_session_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+pub fn save_session(dir: &Path, session: &SessionData) -> Result<()> {
+    fs::create_dir_all(dir)?;
     let json = serde_json::to_string_pretty(session)?;
-    fs::write(path, json)?;
+    fs::write(session_path(dir), json)?;
     Ok(())
 }
 
-pub fn load_session() -> Result<SessionData> {
-    let json = fs::read_to_string(get_session_path())
+pub fn load_session(dir: &Path) -> Result<SessionData> {
+    let json = fs::read_to_string(session_path(dir))
         .context("Failed to load session. Run 'login' first.")?;
     let session = serde_json::from_str(&json)?;
     Ok(session)

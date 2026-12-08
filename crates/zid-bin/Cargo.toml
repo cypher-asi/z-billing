@@ -69,3 +69,6 @@ zxcvbn = { workspace = true }
 # Random
 rand = { workspace = true }
 image = "0.25.9"
+
+[dev-dependencies]
+tempfile = { workspace = true }

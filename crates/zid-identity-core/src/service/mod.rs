@@ -5,6 +5,7 @@ mod identity;
 mod machine;
 mod managed;
 mod namespace;
+mod recovery;
 mod upgrade;
 
 #[cfg(test)]
@@ -35,6 +36,9 @@ where
     pub(super) policy: Arc<P>,
     pub(super) event_publisher: Arc<E>,
     pub(super) storage: Arc<S>,
+    /// Serializes recoveries so one signed request can't pass the nonce
+    /// check twice before its batch commits.
+    pub(super) recovery_lock: tokio::sync::Mutex<()>,
 }
 
 impl<P, E, S> IdentityCoreService<P, E, S>
@@ -49,6 +53,7 @@ where
             policy,
             event_publisher,
             storage,
+            recovery_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -232,14 +237,8 @@ where
         self.rotate_neural_key_internal(request).await
     }
 
-    async fn initiate_recovery(
-        &self,
-        identity_id: Uuid,
-        recovery_machine_key: MachineKey,
-        approvals: Vec<Approval>,
-    ) -> Result<Uuid> {
-        self.initiate_recovery_internal(identity_id, recovery_machine_key, approvals)
-            .await
+    async fn recover_identity(&self, request: RecoveryRequest) -> Result<Uuid> {
+        self.recover_identity_internal(request).await
     }
 
     async fn create_namespace(

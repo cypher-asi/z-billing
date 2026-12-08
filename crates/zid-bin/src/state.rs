@@ -6,6 +6,7 @@ use crate::error::AppError;
 use crate::infra::http_client::HttpClient;
 use crate::infra::local_storage::LocalStorage;
 use crate::service::session::SessionTokens;
+pub use crate::stored::{StoredCredentials, StoredShards};
 
 // ---------------------------------------------------------------------------
 // Types
@@ -35,7 +36,16 @@ pub enum OnboardingStep {
     Welcome,
     CreateIdentity(CreateStep),
     RecoverIdentity(RecoverStep),
+    JoinIdentity(JoinStep),
     Login(LoginStep),
+}
+
+/// Adding this device to an existing identity (see `crate::join_ui`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum JoinStep {
+    Details,
+    Preparing,
+    ShowRequest,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -154,32 +164,6 @@ impl FreezeReason {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct StoredCredentials {
-    #[serde(with = "hex_serde")]
-    pub encrypted_shard_1: Vec<u8>,
-    #[serde(with = "hex_serde")]
-    pub encrypted_shard_2: Vec<u8>,
-    #[serde(with = "hex_serde")]
-    pub shards_nonce: Vec<u8>,
-    #[serde(with = "hex_serde")]
-    pub kek_salt: Vec<u8>,
-    /// This device's root, encrypted; the machine key is derived from it.
-    #[serde(with = "hex_serde")]
-    pub encrypted_device_root: Vec<u8>,
-    #[serde(with = "hex_serde")]
-    pub device_root_nonce: Vec<u8>,
-    #[serde(with = "hex_serde")]
-    pub neural_key_commitment: Vec<u8>,
-    pub identity_id: Uuid,
-    pub machine_id: Uuid,
-    pub identity_signing_public_key: String,
-    /// Encoded machine public key (hex)
-    pub machine_public_key: String,
-    pub device_name: String,
-    pub device_platform: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct StoredSession {
     pub access_token: String,
     pub refresh_token: String,
@@ -203,25 +187,6 @@ impl Default for AppSettings {
 
 fn default_server_url() -> String {
     "http://127.0.0.1:9999".to_string()
-}
-
-mod hex_serde {
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S>(bytes: &Vec<u8>, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(&hex::encode(bytes))
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let s = String::deserialize(deserializer)?;
-        hex::decode(&s).map_err(serde::de::Error::custom)
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +235,13 @@ pub enum AppMessage {
     CredentialPrimarySet {
         method_type: String,
         method_id: String,
+    },
+
+    // Join an identity: this device's credentials and its enrollment request
+    JoinPrepared {
+        stored_credentials: StoredCredentials,
+        request_token: String,
+        fingerprint: String,
     },
 
     // Recovery
@@ -401,17 +373,21 @@ pub struct AppState {
     pub login_passphrase: String,
 
     // Recovery transient state
+    pub recovery_identity_id: String,
     pub recovery_shard_inputs: Vec<String>,
     pub recovery_passphrase: String,
     pub recovery_passphrase_confirm: String,
     pub recovery_new_shards: Vec<String>,
     pub recovery_shards_acknowledged: bool,
 
+    // Join-identity transient state
+    pub join: crate::join_ui::JoinForm,
+
     // Machine enroll dialog
     pub show_enroll_dialog: bool,
-    pub enroll_machine_name: String,
+    pub enroll_request_token: String,
     pub enroll_passphrase: String,
-    pub enroll_user_shard_hex: String,
+    pub enroll_shard_inputs: Vec<String>,
 
     // Revoke confirm dialog
     pub revoke_confirm_machine: Option<uuid::Uuid>,
@@ -506,15 +482,17 @@ impl AppState {
             create_user_shards: vec![],
             create_shards_acknowledged: false,
             login_passphrase: String::new(),
+            recovery_identity_id: String::new(),
             recovery_shard_inputs: vec![String::new(); 3],
             recovery_passphrase: String::new(),
             recovery_passphrase_confirm: String::new(),
             recovery_new_shards: vec![],
             recovery_shards_acknowledged: false,
+            join: crate::join_ui::JoinForm::default(),
             show_enroll_dialog: false,
-            enroll_machine_name: String::new(),
+            enroll_request_token: String::new(),
             enroll_passphrase: String::new(),
-            enroll_user_shard_hex: String::new(),
+            enroll_shard_inputs: vec![],
             revoke_confirm_machine: None,
             show_add_credential_dialog: false,
             add_cred_tab: 0,
@@ -666,10 +644,7 @@ impl AppState {
 
             AppMessage::MachineEnrolled(machine) => {
                 self.machines.push(machine);
-                self.show_enroll_dialog = false;
-                self.enroll_machine_name.clear();
-                self.enroll_passphrase.clear();
-                self.enroll_user_shard_hex.clear();
+                crate::enroll_dialog::close(self);
                 self.add_toast(ToastLevel::Success, "Machine enrolled successfully".into());
             }
 
@@ -724,6 +699,12 @@ impl AppState {
                 self.show_freeze_dialog = false;
                 self.add_toast(ToastLevel::Warning, "Identity frozen".into());
             }
+
+            AppMessage::JoinPrepared {
+                stored_credentials,
+                request_token,
+                fingerprint,
+            } => crate::join_ui::on_prepared(self, stored_credentials, request_token, fingerprint),
 
             AppMessage::RecoveryComplete {
                 identity,
