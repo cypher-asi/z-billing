@@ -4,7 +4,7 @@ Use **separate billing service instances** for the two tiers, with isolated data
 
 ## Test tier: hosted subscription
 
-`/operator/billing-check` tests the hosted **subscription** flow, not a one-off credit purchase. It is an opt-in page on the billing service, not a public signup flow. Installing it does not enable it. No schema or global `FRONTEND_URL` change is needed.
+`/operator/billing-check` tests the hosted **subscription** flow, not a one-off credit purchase. It is always Stripe test mode. On a live deployment it runs only on the optional separate Stripe test account (`STRIPE_TEST_API_KEY`), and its records stay out of live billing; see [operator-stripe-modes.md](operator-stripe-modes.md). Otherwise it needs a sandbox deployment whose own key is `sk_test_`, as described below. It is an opt-in page on the billing service, not a public signup flow. Installing it does not enable it. No schema or global `FRONTEND_URL` change is needed.
 
 ## Before enabling in staging
 

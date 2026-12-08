@@ -106,6 +106,7 @@ pub fn create_router(state: AppState) -> Router {
 
     Router::new()
         .merge(crate::handlers::operator::routes(&state))
+        .merge(crate::handlers::stripe_test::routes(&state))
         .merge(crate::compat::orders::routes())
         .merge(crate::compat::scheduler::routes())
         .merge(crate::compat::payment_methods::routes())
