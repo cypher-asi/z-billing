@@ -67,10 +67,13 @@ pub struct ServiceConfig {
     /// (`STRIPE_TEST_WEBHOOK_SECRET`), separate from the live one.
     pub stripe_test_webhook_secret: Option<String>,
 
-    /// Frontend URL for checkout redirects.
-    pub frontend_url: String,
+    /// Base URL Stripe Checkout and the Customer Portal return to, from
+    /// `FRONTEND_URL`. `None` when unset or invalid: every checkout and portal
+    /// route then answers 503 instead of returning to a guessed address.
+    pub frontend_url: Option<String>,
 
-    /// CORS allowed origins.
+    /// Exact origins allowed cross-origin access, from `CORS_ORIGINS`. Empty
+    /// (the default) allows no cross-origin access.
     pub cors_origins: Vec<String>,
 
     /// Maximum request body size in bytes.
@@ -127,6 +130,7 @@ impl ServiceConfig {
 
         // Try to load Stripe secrets from file first, then fall back to env vars
         let (stripe_api_key, stripe_webhook_secret) = load_stripe_secrets();
+        let live_stripe = stripe_api_key.as_deref().is_some_and(is_live_stripe_key);
 
         Self {
             listen_addr: std::env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
@@ -160,13 +164,11 @@ impl ServiceConfig {
             stripe_test_webhook_secret: std::env::var("STRIPE_TEST_WEBHOOK_SECRET")
                 .ok()
                 .filter(|s| !s.trim().is_empty()),
-            frontend_url: std::env::var("FRONTEND_URL")
-                .unwrap_or_else(|_| "http://localhost:3000".into()),
-            cors_origins: std::env::var("CORS_ORIGINS")
-                .unwrap_or_else(|_| "*".into())
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .collect(),
+            frontend_url: frontend_url_from_env(
+                std::env::var("FRONTEND_URL").ok().as_deref(),
+                live_stripe,
+            ),
+            cors_origins: cors_origins_from_env(std::env::var("CORS_ORIGINS").ok().as_deref()),
             max_body_bytes: std::env::var("MAX_BODY_BYTES")
                 .ok()
                 .and_then(|s| s.parse().ok())
@@ -189,6 +191,100 @@ impl ServiceConfig {
                 .filter(|s| !s.is_empty()),
         }
     }
+}
+
+impl ServiceConfig {
+    /// The checkout and portal return base, or `None` after logging that
+    /// `FRONTEND_URL` is missing. Callers answer 503 on `None`.
+    #[must_use]
+    pub fn return_base(&self) -> Option<&str> {
+        let base = self.frontend_url.as_deref();
+        if base.is_none() {
+            tracing::error!("FRONTEND_URL is not set or invalid; refusing to create a Stripe Checkout or Portal session");
+        }
+        base
+    }
+}
+
+/// Whether a Stripe secret or restricted key is a live-mode key.
+#[must_use]
+pub fn is_live_stripe_key(key: &str) -> bool {
+    key.starts_with("sk_live_") || key.starts_with("rk_live_")
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+}
+
+/// Validate `FRONTEND_URL`. It must be an absolute `https` URL (plain `http`
+/// only for a loopback host), with no user info, query or fragment. A
+/// loopback URL is refused when the Stripe key is live, so production never
+/// returns customers to localhost. Problems are logged by variable name;
+/// there is no fallback address.
+#[must_use]
+pub fn frontend_url_from_env(raw: Option<&str>, live_stripe: bool) -> Option<String> {
+    let Some(raw) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        tracing::warn!("FRONTEND_URL is not set; checkout and portal routes answer 503 until it is");
+        return None;
+    };
+    let refuse = |reason: &str| {
+        tracing::error!("FRONTEND_URL is invalid ({reason}); checkout and portal routes answer 503");
+        None
+    };
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return refuse("not an absolute URL");
+    };
+    let Some(host) = url.host_str() else {
+        return refuse("no host");
+    };
+    let loopback = is_loopback_host(host);
+    match url.scheme() {
+        "https" => {}
+        "http" if loopback => {}
+        _ => return refuse("must be https"),
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return refuse("must not contain user info");
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return refuse("must not contain a query or fragment");
+    }
+    if loopback && live_stripe {
+        return refuse("points at localhost while STRIPE_API_KEY is a live key");
+    }
+    Some(url.as_str().trim_end_matches('/').to_owned())
+}
+
+/// Parse `CORS_ORIGINS`: a comma-separated list of exact origins
+/// (`https://host[:port]`). Unset or empty allows no cross-origin access.
+/// `*` and anything that is not an exact origin are dropped and logged.
+#[must_use]
+pub fn cors_origins_from_env(raw: Option<&str>) -> Vec<String> {
+    let Some(raw) = raw.filter(|v| !v.trim().is_empty()) else {
+        tracing::warn!("CORS_ORIGINS is not set; no cross-origin access is allowed");
+        return Vec::new();
+    };
+    raw.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .filter_map(|entry| {
+            if is_exact_origin(entry) {
+                Some(entry.to_owned())
+            } else {
+                tracing::error!(entry, "CORS_ORIGINS entry ignored: only exact origins such as https://app.example.com are allowed");
+                None
+            }
+        })
+        .collect()
+}
+
+/// Whether `value` is exactly one serialized `http(s)` origin.
+#[must_use]
+pub fn is_exact_origin(value: &str) -> bool {
+    reqwest::Url::parse(value).is_ok_and(|url| {
+        matches!(url.scheme(), "https" | "http")
+            && url.origin().ascii_serialization() == value
+    })
 }
 
 /// Return the preferred value, or the fallback when the preferred one is
@@ -306,8 +402,8 @@ impl Default for ServiceConfig {
             stripe_webhook_secret: None,
             stripe_test_api_key: None,
             stripe_test_webhook_secret: None,
-            frontend_url: "http://localhost:3000".into(),
-            cors_origins: vec!["*".into()],
+            frontend_url: None,
+            cors_origins: Vec::new(),
             max_body_bytes: 1024 * 1024,
             request_timeout_seconds: 30,
             pricing: PricingConfig::default(),
@@ -321,7 +417,48 @@ impl Default for ServiceConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::first_non_empty;
+    use super::{cors_origins_from_env, first_non_empty, frontend_url_from_env};
+
+    #[test]
+    fn frontend_url_has_no_fallback_and_never_localhost_with_a_live_key() {
+        assert_eq!(frontend_url_from_env(None, false), None);
+        assert_eq!(frontend_url_from_env(Some("  "), true), None);
+        assert_eq!(
+            frontend_url_from_env(Some("https://app.zero.tech/"), true).as_deref(),
+            Some("https://app.zero.tech")
+        );
+        assert_eq!(
+            frontend_url_from_env(Some("https://zero.tech/billing"), true).as_deref(),
+            Some("https://zero.tech/billing")
+        );
+        assert_eq!(
+            frontend_url_from_env(Some("http://localhost:3000"), false).as_deref(),
+            Some("http://localhost:3000")
+        );
+        for (raw, live) in [
+            ("http://localhost:3000", true),
+            ("https://127.0.0.1", true),
+            ("http://app.zero.tech", false),
+            ("app.zero.tech", false),
+            ("https://user:pw@app.zero.tech", false),
+            ("https://app.zero.tech/?a=1", false),
+            ("https://app.zero.tech/#x", false),
+            ("javascript:alert(1)", false),
+        ] {
+            assert_eq!(frontend_url_from_env(Some(raw), live), None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn cors_origins_are_exact_and_closed_by_default() {
+        assert!(cors_origins_from_env(None).is_empty());
+        assert!(cors_origins_from_env(Some("")).is_empty());
+        assert!(cors_origins_from_env(Some("*")).is_empty());
+        assert_eq!(
+            cors_origins_from_env(Some(" https://a.zero.tech, *, https://b.zero.tech/, http://localhost:3000 ,bad")),
+            vec!["https://a.zero.tech".to_owned(), "http://localhost:3000".to_owned()]
+        );
+    }
 
     #[test]
     fn first_non_empty_prefers_the_first_value_and_treats_empty_as_unset() {

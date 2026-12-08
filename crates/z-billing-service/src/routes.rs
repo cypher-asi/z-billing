@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::routing::{delete, get, post};
 use axum::Router;
 use tower::limit::ConcurrencyLimitLayer;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
@@ -57,6 +57,10 @@ const API_MAX_CONCURRENT_REQUESTS: usize = 50;
 ///
 /// ## Operator console (zero sign in + `OPERATOR_IDENTITY_IDS`)
 /// - `GET /operator/api/session` - Is the caller an authorized operator?
+/// - `POST /operator/api/session` - Exchange a bearer token for the console cookie
+/// - `DELETE /operator/api/session` - Clear the console cookie
+/// - `GET /operator/api/workflows` - Live workflow catalog
+/// - `POST /operator/api/actions/:id` - Run one live workflow
 pub fn create_router(state: AppState) -> Router {
     // Extract config values before moving state
     let cors_origins = state.config.cors_origins.clone();
@@ -110,6 +114,7 @@ pub fn create_router(state: AppState) -> Router {
     Router::new()
         .merge(crate::handlers::operator::routes(&state))
         .merge(crate::handlers::operator_session::routes())
+        .merge(crate::handlers::operator_console::routes())
         .merge(crate::handlers::stripe_test::routes(&state))
         .merge(crate::compat::orders::routes())
         .merge(crate::compat::scheduler::routes())
@@ -175,20 +180,18 @@ fn build_cors_layer(origins: &[String]) -> CorsLayer {
         axum::http::Method::OPTIONS,
     ];
 
-    if origins.iter().any(|o| o == "*") {
-        CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods(allowed_methods)
-            .allow_headers(allowed_headers)
-    } else {
-        let origins: Vec<_> = origins.iter().filter_map(|o| o.parse().ok()).collect();
-
-        CorsLayer::new()
-            .allow_origin(origins)
-            .allow_methods(allowed_methods)
-            .allow_headers(allowed_headers)
-            .allow_credentials(true)
-    }
+    // Exact configured origins only. No wildcard: an empty list (CORS_ORIGINS
+    // unset) sends no Access-Control-Allow-Origin, so browsers allow same-origin only.
+    let origins: Vec<_> = origins
+        .iter()
+        .filter(|o| crate::config::is_exact_origin(o))
+        .filter_map(|o| o.parse().ok())
+        .collect();
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods(allowed_methods)
+        .allow_headers(allowed_headers)
+        .allow_credentials(true)
 }
 
 /// CORS hides responses; it does not prevent simple cross-site form posts.

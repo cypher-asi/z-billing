@@ -1,7 +1,7 @@
 //! Stripe API client implementation.
 
-#[cfg(test)]
 mod live;
+pub(crate) use live::LiveCheckout;
 
 use reqwest::Client;
 use std::collections::HashMap;
@@ -49,11 +49,27 @@ pub struct StripeClient {
     client: Client,
     api_key: String,
     webhook_secret: Option<String>,
+    base_url: String,
 }
 
 impl StripeClient {
     /// Stripe API base URL.
     const BASE_URL: &'static str = "https://api.stripe.com/v1";
+
+    /// Point this client at a stand-in Stripe API (tests only). Production
+    /// code never calls this; no setting or request can change the base URL.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_base_url_for_tests(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = base_url.into();
+        self
+    }
+
+    /// Whether this client holds a live-mode key (`sk_live_`/`rk_live_`).
+    #[must_use]
+    pub fn is_live(&self) -> bool {
+        crate::config::is_live_stripe_key(&self.api_key)
+    }
 
     /// Create a new Stripe client.
     ///
@@ -78,6 +94,7 @@ impl StripeClient {
             client,
             api_key: api_key.into(),
             webhook_secret,
+            base_url: Self::BASE_URL.to_owned(),
         })
     }
 
@@ -112,7 +129,7 @@ impl StripeClient {
 
         let response = self
             .client
-            .post(format!("{}/customers", Self::BASE_URL))
+            .post(format!("{}/customers", self.base_url))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .form(&params)
             .send()
@@ -128,7 +145,7 @@ impl StripeClient {
         }
         let response = self
             .client
-            .get(format!("{}/prices/{}", Self::BASE_URL, price_id))
+            .get(format!("{}/prices/{}", self.base_url, price_id))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .send()
             .await?;
@@ -139,7 +156,7 @@ impl StripeClient {
     pub async fn get_customer(&self, customer_id: &str) -> Result<Option<Customer>, StripeError> {
         let response = self
             .client
-            .get(format!("{}/customers/{}", Self::BASE_URL, customer_id))
+            .get(format!("{}/customers/{}", self.base_url, customer_id))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .send()
             .await?;
@@ -222,7 +239,7 @@ impl StripeClient {
 
         let response = self
             .client
-            .post(format!("{}/checkout/sessions", Self::BASE_URL))
+            .post(format!("{}/checkout/sessions", self.base_url))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .form(&params)
             .send()
@@ -240,7 +257,7 @@ impl StripeClient {
             .client
             .get(format!(
                 "{}/checkout/sessions/{}",
-                Self::BASE_URL,
+                self.base_url,
                 session_id
             ))
             .basic_auth(&self.api_key, Option::<&str>::None)
@@ -265,7 +282,7 @@ impl StripeClient {
 
         let response = self
             .client
-            .get(format!("{}/payment_intents", Self::BASE_URL))
+            .get(format!("{}/payment_intents", self.base_url))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .query(&[("customer", customer_id), ("limit", &limit.to_string())])
             .send()
@@ -283,7 +300,7 @@ impl StripeClient {
             .client
             .get(format!(
                 "{}/payment_intents/{}",
-                Self::BASE_URL,
+                self.base_url,
                 payment_intent_id
             ))
             .basic_auth(&self.api_key, Option::<&str>::None)
@@ -328,7 +345,7 @@ impl StripeClient {
 
         let response = self
             .client
-            .post(format!("{}/payment_intents", Self::BASE_URL))
+            .post(format!("{}/payment_intents", self.base_url))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .form(&params)
             .send()
@@ -380,7 +397,7 @@ impl StripeClient {
 
         let response = self
             .client
-            .post(format!("{}/checkout/sessions", Self::BASE_URL))
+            .post(format!("{}/checkout/sessions", self.base_url))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .form(&params)
             .send()
@@ -407,7 +424,7 @@ impl StripeClient {
 
         let response = self
             .client
-            .post(format!("{}/billing_portal/sessions", Self::BASE_URL))
+            .post(format!("{}/billing_portal/sessions", self.base_url))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .form(&params)
             .send()
@@ -425,7 +442,7 @@ impl StripeClient {
         // Attach payment method to customer
         let params = [("customer", customer_id.to_string())];
         let attach_resp = self.client
-            .post(format!("{}/payment_methods/{}/attach", Self::BASE_URL, payment_method_id))
+            .post(format!("{}/payment_methods/{}/attach", self.base_url, payment_method_id))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .form(&params)
             .send()
@@ -439,7 +456,7 @@ impl StripeClient {
         )];
         let response = self
             .client
-            .post(format!("{}/customers/{}", Self::BASE_URL, customer_id))
+            .post(format!("{}/customers/{}", self.base_url, customer_id))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .form(&params)
             .send()
@@ -478,7 +495,7 @@ impl StripeClient {
 
         let response = self
             .client
-            .post(format!("{}/subscriptions", Self::BASE_URL))
+            .post(format!("{}/subscriptions", self.base_url))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .form(&params)
             .send()
@@ -496,7 +513,7 @@ impl StripeClient {
 
         let response = self
             .client
-            .post(format!("{}/subscriptions/{}", Self::BASE_URL, subscription_id))
+            .post(format!("{}/subscriptions/{}", self.base_url, subscription_id))
             .basic_auth(&self.api_key, Option::<&str>::None)
             .form(&params)
             .send()
