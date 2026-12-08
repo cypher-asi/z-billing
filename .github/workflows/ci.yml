@@ -302,7 +302,8 @@ jobs:
       # Uploads only .vercel/output. Vercel creates the deployment from it
       # without a build step, then assigns the production domains. This
       # repository's logs are public, so deployment and dashboard URLs are
-      # masked in the CLI's messages; the messages themselves stay, because a
+      # masked in the CLI's messages, with or without the scheme (its "next
+      # steps" print the bare host); the messages themselves stay, because a
       # refused token or project is diagnosed from them. The deployment URL
       # goes to the next step through a file, not a step output, which the
       # log would print.
@@ -317,7 +318,7 @@ jobs:
           url="$("$VERCEL_CLI" deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN" \
             --meta "githubCommitSha=$GITHUB_SHA" --meta "githubCommitRef=main" \
             2> "$RUNNER_TEMP/vercel-deploy.log")" || status=$?
-          sed -E -e 's#https://[A-Za-z0-9.-]+\.vercel\.app[A-Za-z0-9./_-]*#[deployment URL hidden]#g' \
+          sed -E -e 's#(https://)?[A-Za-z0-9.-]+\.vercel\.app[A-Za-z0-9./_-]*#[deployment URL hidden]#g' \
             -e 's#https://vercel\.com/[A-Za-z0-9./_-]+#[dashboard URL hidden]#g' \
             "$RUNNER_TEMP/vercel-deploy.log" >&2
           rm -f "$RUNNER_TEMP/vercel-deploy.log"

@@ -258,8 +258,7 @@ def check_credentials(api, org_id, project_id):
         out('- `VERCEL_TOKEN`: accepted.')
     elif readable:
         out(f'- `VERCEL_TOKEN`: accepted for this project, and restricted: {failed(user)}, so it cannot '
-            'read its own user. Whether it may create a deployment cannot be tested without deploying.')
-        _notes.append('`VERCEL_TOKEN` is a restricted token; only a deploy shows whether it may deploy')
+            'read its own user. Whether it may create a deployment is shown by the release job, not here.')
     else:
         out(f'- `VERCEL_TOKEN`: **not accepted**: {failed(user)}.')
         if user.status in (0, 401) or 'invalidToken' in user.code:
@@ -719,8 +718,13 @@ def report_health_and_logs(api, project_id, serving, production_url, seconds):
     if not serving:
         out('- Runtime log not read: no deployment was identified for the domain.')
         return
+    if status is None:
+        # The stream sends its response only with the first entry: a function that logs nothing stays silent.
+        out(f'- Runtime log of the serving deployment: the stream stayed silent for {seconds} seconds, '
+            'so the function logged nothing for these requests.')
+        return
     if status != 200:
-        shown = status if isinstance(status, int) and 100 <= status <= 599 else 'nothing'
+        shown = status if isinstance(status, int) and 100 <= status <= 599 else 'something else'
         out(f'- Runtime log not readable with this token: the log stream answered {shown}.')
         _unread.append('runtime log')
         return
