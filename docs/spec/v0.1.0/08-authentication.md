@@ -25,7 +25,7 @@ Z-Billing supports two authentication methods:
   │  (App)   │       │          │       │          │       │              │
   └────┬─────┘       └────┬─────┘       └────┬─────┘       └──────┬───────┘
        │                  │                  │                    │
-       │ 1. Login         │                  │                    │
+       │ 1. zero sign in  │                  │                    │
        │─────────────────▶│                  │                    │
        │                  │                  │                    │
        │ 2. JWT Token     │                  │                    │

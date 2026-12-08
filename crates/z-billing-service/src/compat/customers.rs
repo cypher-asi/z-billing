@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use super::{pool, CompatError};
 use crate::AppState;
 
-pub(super) async fn lookup(state: &AppState, user: &str) -> Result<Option<String>, CompatError> {
+pub(crate) async fn lookup(state: &AppState, user: &str) -> Result<Option<String>, CompatError> {
     Ok(sqlx::query_scalar(
         "SELECT stripe_customer_id FROM compat_customers WHERE zero_user_id = $1 AND stripe_customer_id IS NOT NULL",
     )
