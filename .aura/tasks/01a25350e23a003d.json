@@ -25,12 +25,12 @@
     {
       "id": "inspect-docs",
       "content": "Document the inspection workflow in docs/vercel-rust-preview.md",
-      "state": "in_progress"
+      "state": "completed"
     },
     {
       "id": "inspect-ship",
       "content": "Ship phase 1 through the merge queue and confirm it is on main",
-      "state": "pending"
+      "state": "in_progress"
     },
     {
       "id": "inspect-run",
@@ -68,6 +68,6 @@
       "state": "pending"
     }
   ],
-  "updated_ms": 1796694713654,
+  "updated_ms": 1796695470252,
   "created_ms": 1796694139450
 }
