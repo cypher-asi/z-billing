@@ -1,4 +1,5 @@
 pub mod config;
+pub mod deployment;
 pub mod state;
 
 mod api;
@@ -293,6 +294,7 @@ pub async fn serve_embedded(
         oauth_epic: None,
         cors_allowed_origins: vec![],
         trusted_proxies: vec![],
+        deployment: deployment::DeploymentConfig::self_hosted(),
     };
 
     let state = Arc::new(AppState::new(config).await?);

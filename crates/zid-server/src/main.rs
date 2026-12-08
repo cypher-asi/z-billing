@@ -38,6 +38,9 @@ ENVIRONMENT VARIABLES:
     BIND_ADDRESS                  Listen address (default: 127.0.0.1:9999)
     DATABASE_PATH                 RocksDB path (default: ./data/zid.db)
     CRON_SECRET                   When set, cleanup runs only on GET /cron/cleanup
+    INTEGRATIONS_ENABLED          true/false (default: false when VERCEL is set)
+    CLIENT_IP_HEADER              Header with the client IP, or none
+                                  (default: x-vercel-forwarded-for when VERCEL is set)
     RUST_LOG                      Log level (default: zid_server=debug)
 
 EXAMPLES:

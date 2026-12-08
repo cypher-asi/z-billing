@@ -1,11 +1,12 @@
 use axum::{
     async_trait,
     extract::{ConnectInfo, FromRequestParts},
-    http::{request::Parts, HeaderMap},
+    http::{request::Parts, HeaderMap, HeaderName},
 };
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
+use crate::config::Config;
 use crate::error::ApiError;
 use crate::state::AppState;
 
@@ -67,6 +68,44 @@ pub fn extract_client_ip(
     "unknown".to_string()
 }
 
+/// Where to find the client IP, borrowed from the server configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct ClientIpSource<'a> {
+    /// Proxies whose `X-Forwarded-For` is trusted (`TRUSTED_PROXIES`).
+    pub trusted_proxies: &'a [IpAddr],
+    /// Header a platform overwrites with the client IP (`CLIENT_IP_HEADER`).
+    pub header: Option<&'a HeaderName>,
+}
+
+impl<'a> ClientIpSource<'a> {
+    /// Take both settings from the server configuration.
+    pub fn from_config(config: &'a Config) -> Self {
+        Self {
+            trusted_proxies: &config.trusted_proxies,
+            header: config.deployment.client_ip_header.as_ref(),
+        }
+    }
+
+    /// Client IP for rate limiting and logs.
+    ///
+    /// With a configured header (by default on Vercel), its first valid IP
+    /// wins: the platform overwrites the header, so its leftmost entry is the
+    /// client it saw. Otherwise, or when the header is missing or invalid,
+    /// this falls back to [`extract_client_ip`] and the trusted proxies.
+    pub fn resolve(&self, headers: &HeaderMap, direct_ip: Option<IpAddr>) -> String {
+        let from_platform = self
+            .header
+            .and_then(|name| headers.get(name))
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(',').next())
+            .and_then(|first| first.trim().parse::<IpAddr>().ok());
+        match from_platform {
+            Some(ip) => ip.to_string(),
+            None => extract_client_ip(headers, direct_ip, self.trusted_proxies),
+        }
+    }
+}
+
 fn direct_ip_from_parts(parts: &Parts) -> Option<IpAddr> {
     parts
         .extensions
@@ -88,9 +127,9 @@ pub struct RequestContext {
 
 impl RequestContext {
     /// Create a new request context from request parts
-    pub fn from_parts(parts: &Parts, trusted_proxies: &[IpAddr]) -> Self {
+    pub fn from_parts(parts: &Parts, ip_source: ClientIpSource<'_>) -> Self {
         let direct_ip = direct_ip_from_parts(parts);
-        let ip_address = extract_client_ip(&parts.headers, direct_ip, trusted_proxies);
+        let ip_address = ip_source.resolve(&parts.headers, direct_ip);
 
         // Extract User-Agent
         let user_agent = parts
@@ -120,7 +159,7 @@ impl FromRequestParts<Arc<AppState>> for RequestContext {
     ) -> Result<Self, Self::Rejection> {
         Ok(RequestContext::from_parts(
             parts,
-            &state.config.trusted_proxies,
+            ClientIpSource::from_config(&state.config),
         ))
     }
 }
@@ -129,6 +168,22 @@ impl FromRequestParts<Arc<AppState>> for RequestContext {
 mod tests {
     use super::*;
     use axum::http::{HeaderMap, Request};
+
+    /// (configured header, header value, X-Forwarded-For, trusted proxies, expected)
+    type IpCase<'a> = (
+        Option<&'a HeaderName>,
+        Option<&'a str>,
+        Option<&'a str>,
+        &'a [IpAddr],
+        &'a str,
+    );
+
+    fn proxies_only(trusted_proxies: &[IpAddr]) -> ClientIpSource<'_> {
+        ClientIpSource {
+            trusted_proxies,
+            header: None,
+        }
+    }
 
     #[test]
     fn test_request_context_extraction() {
@@ -155,7 +210,7 @@ mod tests {
             .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 443))));
 
         let trusted_proxies = vec!["10.0.0.1".parse().unwrap()];
-        let context = RequestContext::from_parts(&parts, &trusted_proxies);
+        let context = RequestContext::from_parts(&parts, proxies_only(&trusted_proxies));
 
         // Should extract rightmost IP (closest to server)
         assert_eq!(context.ip_address, "10.0.0.1");
@@ -170,7 +225,7 @@ mod tests {
             .unwrap();
 
         let (parts, _) = req.into_parts();
-        let context = RequestContext::from_parts(&parts, &[]);
+        let context = RequestContext::from_parts(&parts, proxies_only(&[]));
 
         assert_eq!(context.ip_address, "unknown");
         assert_eq!(context.user_agent, "unknown");
@@ -193,8 +248,55 @@ mod tests {
             .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 10], 443))));
 
         let trusted_proxies = vec!["10.0.0.10".parse().unwrap()];
-        let context = RequestContext::from_parts(&parts, &trusted_proxies);
+        let context = RequestContext::from_parts(&parts, proxies_only(&trusted_proxies));
 
         assert_eq!(context.ip_address, "203.0.113.9");
+    }
+
+    #[test]
+    fn client_ip_header_cases() {
+        let vercel = HeaderName::from_static("x-vercel-forwarded-for");
+        let proxy: IpAddr = "10.9.9.9".parse().unwrap();
+        let direct = Some("10.9.9.9".parse().unwrap());
+        let cases: [IpCase; 6] = [
+            (Some(&vercel), Some("203.0.113.7"), None, &[], "203.0.113.7"),
+            (
+                Some(&vercel),
+                Some("203.0.113.7, 10.1.1.1"),
+                None,
+                &[],
+                "203.0.113.7",
+            ),
+            (Some(&vercel), Some("not-an-ip"), None, &[], "10.9.9.9"),
+            (Some(&vercel), None, Some("198.51.100.1"), &[], "10.9.9.9"),
+            // Without a configured header the platform header is ignored.
+            (None, Some("203.0.113.7"), None, &[], "10.9.9.9"),
+            // A missing header falls back to X-Forwarded-For from a trusted proxy.
+            (
+                Some(&vercel),
+                None,
+                Some("198.51.100.1"),
+                &[proxy],
+                "198.51.100.1",
+            ),
+        ];
+        for (header, value, forwarded, trusted_proxies, expected) in cases {
+            let mut headers = HeaderMap::new();
+            if let Some(value) = value {
+                headers.insert("x-vercel-forwarded-for", value.parse().unwrap());
+            }
+            if let Some(forwarded) = forwarded {
+                headers.insert("X-Forwarded-For", forwarded.parse().unwrap());
+            }
+            let source = ClientIpSource {
+                trusted_proxies,
+                header,
+            };
+            assert_eq!(
+                source.resolve(&headers, direct),
+                expected,
+                "header={header:?} value={value:?} forwarded={forwarded:?}"
+            );
+        }
     }
 }

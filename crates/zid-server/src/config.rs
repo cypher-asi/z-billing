@@ -56,6 +56,9 @@ pub struct Config {
     /// Trusted proxy IP addresses (for X-Forwarded-For validation)
     /// Only requests from these IPs will have their X-Forwarded-For header trusted
     pub trusted_proxies: Vec<IpAddr>,
+
+    /// Hosting-specific switches (integrations, client IP header)
+    pub deployment: crate::deployment::DeploymentConfig,
 }
 
 /// Runtime mode selection for safety-sensitive defaults
@@ -105,6 +108,7 @@ impl Config {
             oauth_epic,
             cors_allowed_origins,
             trusted_proxies,
+            deployment: crate::deployment::DeploymentConfig::from_env()?,
         })
     }
 
