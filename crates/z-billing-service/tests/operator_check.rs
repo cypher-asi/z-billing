@@ -1,6 +1,7 @@
 //! Router contracts for the staging-only billing check. This integration binary
 //! uses one test so its router-construction environment cannot race another test.
-#![cfg(feature = "test-auth")]
+//! Operators are checked like everywhere else: zero sign in plus
+//! `OPERATOR_IDENTITY_IDS` (a wiremock zauth stands in for zero sign in).
 
 use std::sync::Arc;
 
@@ -8,6 +9,7 @@ use axum::http::StatusCode;
 use axum_test::{TestRequest, TestServer};
 use chrono::{DateTime, Utc};
 use z_billing_core::{Account, AccountPatch, CreditTransaction, TransactionId, UsageEvent, UserId};
+use z_billing_service::operator_access::OperatorGrants;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::{Result, Store};
 
@@ -74,20 +76,26 @@ const READBACK: &str = "/operator/billing-check/readback";
 const PORTAL: &str = "/operator/billing-check/portal";
 const ORIGIN: &str = "https://staging.example.test";
 const OTHER_ORIGIN: &str = "https://other.example.test";
-const ACCOUNT: &str = "00000000-0000-4000-8000-000000000001";
-const OTHER: &str = "00000000-0000-4000-8000-000000000002";
+#[path = "support/zauth.rs"]
+mod zauth;
+
+/// The operator's own account (its zero sign in identity), present in the store.
+const ACCOUNT: &str = zauth::OPERATOR;
+/// Another identity, absent from the store.
+const OTHER: &str = zauth::MEMBER;
 const TEST_KEY: &str = "sk_test_fixture";
 
-fn server(enabled: bool, account: &str, stripe_key: &str) -> TestServer {
+fn server(enabled: bool, operators: &str, stripe_key: &str, zauth: &str) -> TestServer {
     std::env::set_var("BILLING_CHECK_ENABLED", enabled.to_string());
-    std::env::set_var("BILLING_CHECK_ACCOUNT_ID", account);
     std::env::set_var("BILLING_CHECK_ORIGIN", ORIGIN);
     std::env::remove_var("STRIPE_PRICE_PRO"); // Never resolve an inherited price at Stripe.
     let config = ServiceConfig {
         // Both pass global CORS; only ORIGIN may pass the operator POST guard.
         cors_origins: vec![ORIGIN.into(), OTHER_ORIGIN.into()],
         stripe_api_key: Some(stripe_key.into()),
-        auth_base_url: "http://127.0.0.1:1".into(),
+        auth_base_url: zauth.into(),
+        auth_audience: zauth::AUDIENCE.into(),
+        operator_grants: OperatorGrants::from_env_value(Some(operators)),
         ..Default::default()
     };
     TestServer::new(create_router(AppState::new(Arc::new(FixtureStore), config))).unwrap()
@@ -101,16 +109,14 @@ fn request(app: &TestServer, path: &str) -> TestRequest {
     }
 }
 
-fn cookie(account: &str) -> String {
-    format!("access_token=test-token:{account}")
-}
-
 #[tokio::test]
 async fn operator_check_route_contracts() {
+    let zauth = zauth::zauth().await;
+    let z = zauth.uri();
+    let cookie = |identity: &str| format!("access_token={}", zauth::token(&z, identity));
     for app in [
-        server(false, ACCOUNT, TEST_KEY),
-        server(true, "not-a-uuid", TEST_KEY),
-        server(true, ACCOUNT, "sk_live_fixture"),
+        server(false, ACCOUNT, TEST_KEY, &z),
+        server(true, ACCOUNT, "sk_live_fixture", &z),
     ] {
         for path in [PAGE, CHECKOUT, PORTAL, READBACK] {
             request(&app, path)
@@ -121,9 +127,9 @@ async fn operator_check_route_contracts() {
         }
     }
 
-    // OTHER is in scope for this router but absent from the store. A call to
+    // OTHER is an operator here but has no native account. A call to
     // create_account (e.g. falling through to native /me) panics in FixtureStore.
-    let missing = server(true, OTHER, TEST_KEY);
+    let missing = server(true, &format!("{ACCOUNT},{OTHER}"), TEST_KEY, &z);
     for path in [PAGE, CHECKOUT, PORTAL, READBACK] {
         request(&missing, path)
             .add_header("cookie", cookie(OTHER))
@@ -132,15 +138,14 @@ async fn operator_check_route_contracts() {
             .assert_status_not_found();
     }
 
-    let app = server(true, ACCOUNT, TEST_KEY);
+    let app = server(true, ACCOUNT, TEST_KEY, &z);
     for path in [PAGE, CHECKOUT, PORTAL, READBACK] {
-        for (credential, expected) in [
-            (None, StatusCode::UNAUTHORIZED),
-            (
-                Some("access_token=invalid".into()),
-                StatusCode::UNAUTHORIZED,
-            ),
-            (Some(cookie(OTHER)), StatusCode::FORBIDDEN),
+        for (credential, expected, code) in [
+            (None, StatusCode::UNAUTHORIZED, "not_signed_in"),
+            (Some("access_token=invalid".to_owned()), StatusCode::UNAUTHORIZED, "not_signed_in"),
+            (Some(cookie(zauth::REVOKED)), StatusCode::UNAUTHORIZED, "not_signed_in"),
+            // Signed in, but not in OPERATOR_IDENTITY_IDS.
+            (Some(cookie(OTHER)), StatusCode::FORBIDDEN, "not_an_operator"),
         ] {
             let mut req = request(&app, path).add_header("origin", ORIGIN);
             if let Some(value) = credential {
@@ -148,11 +153,17 @@ async fn operator_check_route_contracts() {
             }
             let response = req.await;
             response.assert_status(expected);
-            if expected == StatusCode::UNAUTHORIZED {
-                assert!(response.text().contains("zero sign in"));
-            }
+            assert_eq!(response.json::<serde_json::Value>()["error"], code);
+            assert_eq!(response.header("x-zpay-stripe-mode"), "test");
         }
     }
+    // zero sign in unreachable: 503.
+    let down = server(true, ACCOUNT, TEST_KEY, zauth::UNREACHABLE);
+    let unreachable = format!("access_token={}", zauth::token(zauth::UNREACHABLE, ACCOUNT));
+    down.get(PAGE)
+        .add_header("cookie", unreachable)
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 
     // Exact-origin guard: missing, opaque (`null`, as Chromium sends under
     // no-referrer) and foreign origins are all rejected for every POST.
@@ -173,7 +184,7 @@ async fn operator_check_route_contracts() {
             .assert_status_forbidden();
     }
 
-    // No Authorization header: the page must authenticate this cookie via AuthUser.
+    // The zero sign in cookie alone opens the page (no Authorization header).
     let page = app.get(PAGE).add_header("cookie", cookie(ACCOUNT)).await;
     page.assert_status_ok();
     assert!(page.text().contains(ACCOUNT));

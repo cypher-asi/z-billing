@@ -1,32 +1,47 @@
 // Operator console API client.
 //
 // Contract: same-origin fixed paths only, `redirect: 'error'`,
-// `credentials: 'same-origin'`, no tokens or Authorization headers, and no
-// automatic retries of any request. Importable in Node: nothing here touches
-// the DOM or `window` at import time; the caller injects `fetch`.
+// `credentials: 'same-origin'`, and no automatic retries of any request.
+// The only request that ever carries an Authorization header is signIn(): one
+// POST of the session with the zero sign in access token the operator pasted.
+// The token is never stored (no localStorage, sessionStorage or cookies from
+// JS); the server answers a good token with an HttpOnly cookie. Every other
+// request is authenticated by that cookie alone. Importable in Node: nothing
+// here touches the DOM or `window` at import time; the caller injects `fetch`.
 
 export const SESSION_PATH = '/operator/api/session';
 export const WORKFLOWS_PATH = '/operator/api/workflows';
 export const ACTIONS_PATH = '/operator/api/actions/';
 
+export const SESSION_MODES = Object.freeze(['live', 'fixture']);
 export const WORKFLOW_KINDS = Object.freeze(['read', 'write', 'protocol', 'blocked']);
 export const WORKFLOW_ID_PATTERN = /^[a-z0-9-]+$/;
 const MAX_ID_LENGTH = 80;
 
+/** The only hosts an action result may link to: Stripe-hosted Checkout and Customer Portal. */
+export const STRIPE_HOSTS = Object.freeze(['checkout.stripe.com', 'billing.stripe.com']);
+const MAX_URL_LENGTH = 4096;
+
+export const ACCESS_TOKEN_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+export const MAX_ACCESS_TOKEN_LENGTH = 8192;
+const MAX_SERVER_MESSAGE_LENGTH = 300;
+
 // Every failure is an OperatorApiError carrying the HTTP status (or null when
-// no HTTP response was received or nothing was sent).
+// no HTTP response was received or nothing was sent). `serverMessage` is the
+// server's plain-text `message` for a 4xx (other than 401/403) or 5xx, or null.
 export class OperatorApiError extends Error {
-  constructor(message, { status = null, cause } = {}) {
+  constructor(message, { status = null, cause, serverMessage = null } = {}) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = new.target.name;
     this.status = status;
+    this.serverMessage = typeof serverMessage === 'string' ? serverMessage : null;
   }
 }
 
 /** HTTP 401 from any endpoint. The console must lock. */
 export class UnauthorizedError extends OperatorApiError {}
 
-/** The session gate failed (non-200, malformed, not fixture/verified/authorized). The console must lock. */
+/** The session gate failed (non-200, malformed, unknown mode, not verified/authorized). The console must lock. */
 export class SessionRejectedError extends OperatorApiError {}
 
 /** HTTP 403 from an action. `sessionRechecked` is true once the session was re-verified as still valid. */
@@ -40,7 +55,7 @@ export class ForbiddenError extends OperatorApiError {
 /** The workflow catalog was not a valid array of safe workflows. Nothing from it may be shown. */
 export class InvalidCatalogError extends OperatorApiError {}
 
-/** The client refused to send the request (unsafe id, no action for this kind, unconfirmed write). */
+/** The client refused to send the request (unsafe id, no action for this kind, unconfirmed write, malformed token). */
 export class RequestRefusedError extends OperatorApiError {}
 
 /** A definite 4xx rejection (other than 401/403). */
@@ -68,6 +83,49 @@ function isNonEmptyString(value) {
 
 export function isSafeWorkflowId(id) {
   return typeof id === 'string' && id.length <= MAX_ID_LENGTH && WORKFLOW_ID_PATTERN.test(id);
+}
+
+/** The trimmed token when it looks like a JWT (three base64url parts), else null. */
+export function normalizeAccessToken(token) {
+  if (typeof token !== 'string') {
+    return null;
+  }
+  const value = token.trim();
+  if (value.length === 0 || value.length > MAX_ACCESS_TOKEN_LENGTH || !ACCESS_TOKEN_PATTERN.test(value)) {
+    return null;
+  }
+  return value;
+}
+
+/**
+ * The normalized href when value is an https: URL on exactly checkout.stripe.com
+ * or billing.stripe.com with no userinfo and no explicit port (not even :443);
+ * otherwise null.
+ */
+export function verifiedStripeUrl(value) {
+  if (typeof value !== 'string' || value.length > MAX_URL_LENGTH) {
+    return null;
+  }
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (
+    url.protocol !== 'https:' ||
+    url.username !== '' ||
+    url.password !== '' ||
+    url.port !== '' ||
+    !STRIPE_HOSTS.includes(url.hostname) ||
+    // The raw text must start with exactly scheme, host and '/': this refuses
+    // ':443', empty userinfo ('@'), backslashes, whitespace and case tricks
+    // that the URL parser would otherwise normalize away.
+    !value.startsWith(`${url.protocol}//${url.hostname}/`)
+  ) {
+    return null;
+  }
+  return url.href;
 }
 
 /** Validate a parsed catalog; returns a frozen copy holding only the known fields. */
@@ -144,11 +202,60 @@ async function readJson(response) {
   }
 }
 
-function statusError(status, what) {
-  if (status >= 400 && status < 500) {
-    return new RejectedError(`${what} was rejected (HTTP ${status}).`, { status });
+/**
+ * The plain-text `message` of a 4xx (other than 401/403) or 5xx JSON error
+ * body, trimmed, when it is a non-empty string of at most 300 characters;
+ * otherwise null. It is shown as text only, never as HTML.
+ */
+async function serverMessageOf(response) {
+  const { status } = response;
+  if (status < 400 || status > 599 || status === 401 || status === 403) {
+    return null;
   }
-  return new UncertainResultError(`${what} returned HTTP ${status}.`, { status });
+  const parsed = await readJson(response);
+  if (!parsed.ok || !isPlainObject(parsed.value)) {
+    return null;
+  }
+  const message = own(parsed.value, 'message');
+  if (typeof message !== 'string' || message.length > MAX_SERVER_MESSAGE_LENGTH || message.trim().length === 0) {
+    return null;
+  }
+  return message.trim();
+}
+
+function statusError(status, what, serverMessage = null) {
+  if (status >= 400 && status < 500) {
+    return new RejectedError(`${what} was rejected (HTTP ${status}).`, { status, serverMessage });
+  }
+  return new UncertainResultError(`${what} returned HTTP ${status}.`, { status, serverMessage });
+}
+
+/** Shared session rule for GET and POST of the session: 200 with an exact verified, authorized live or fixture body. */
+async function acceptSession(response, what) {
+  const { status } = response;
+  if (status === 401) {
+    throw new UnauthorizedError(`${what} answered: not signed in (HTTP 401).`, { status });
+  }
+  if (status !== 200) {
+    throw new SessionRejectedError(`${what} returned HTTP ${status}.`, {
+      status,
+      serverMessage: await serverMessageOf(response),
+    });
+  }
+  const parsed = await readJson(response);
+  if (!parsed.ok) {
+    throw new SessionRejectedError(`${what} response was not JSON.`, { status, cause: parsed.cause });
+  }
+  const body = parsed.value;
+  if (
+    !isPlainObject(body) ||
+    !SESSION_MODES.includes(own(body, 'mode')) ||
+    own(body, 'identityVerified') !== true ||
+    own(body, 'operatorAuthorized') !== true
+  ) {
+    throw new SessionRejectedError('This is not a verified, authorized live or fixture session.', { status });
+  }
+  return Object.freeze({ mode: body.mode, identityVerified: true, operatorAuthorized: true });
 }
 
 /**
@@ -161,7 +268,7 @@ export function createOperatorApi(fetchImpl) {
     throw new TypeError('createOperatorApi requires a fetch function.');
   }
 
-  /** One GET of the session. Resolves only for an authorized fixture session. */
+  /** One GET of the session. Resolves only for an authorized live or fixture session. */
   async function checkSession() {
     let response;
     try {
@@ -172,27 +279,44 @@ export function createOperatorApi(fetchImpl) {
     } catch (cause) {
       throw new SessionRejectedError('The session could not be verified.', { status: cause.status ?? null, cause });
     }
+    return acceptSession(response, 'The session check');
+  }
+
+  /**
+   * Exchange a pasted zero sign in access token for the server's HttpOnly
+   * session cookie: nothing is sent unless the token looks like a JWT, then
+   * exactly one POST of the session with `Authorization: Bearer <token>` and
+   * no body. The 200 body is validated exactly like checkSession. The token
+   * is not kept anywhere and never appears in an error message.
+   */
+  async function signIn(token) {
+    const value = normalizeAccessToken(token);
+    if (value === null) {
+      throw new RequestRefusedError('Refused: that is not a well-formed access token.');
+    }
+    let response;
+    try {
+      response = await send(fetchImpl, SESSION_PATH, {
+        method: 'POST',
+        headers: { Accept: 'application/json', Authorization: `Bearer ${value}` },
+      });
+    } catch (cause) {
+      throw new SessionRejectedError('Sign in could not be completed.', { status: cause.status ?? null, cause });
+    }
+    return acceptSession(response, 'Sign in');
+  }
+
+  /** One DELETE of the session (sign out). Resolves on 204 or 200. */
+  async function signOut() {
+    const response = await send(fetchImpl, SESSION_PATH, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+    });
     const { status } = response;
-    if (status === 401) {
-      throw new UnauthorizedError('Not signed in (HTTP 401).', { status });
+    if (status === 204 || status === 200) {
+      return;
     }
-    if (status !== 200) {
-      throw new SessionRejectedError(`The session check returned HTTP ${status}.`, { status });
-    }
-    const parsed = await readJson(response);
-    if (!parsed.ok) {
-      throw new SessionRejectedError('The session response was not JSON.', { status, cause: parsed.cause });
-    }
-    const body = parsed.value;
-    if (
-      !isPlainObject(body) ||
-      own(body, 'mode') !== 'fixture' ||
-      own(body, 'identityVerified') !== true ||
-      own(body, 'operatorAuthorized') !== true
-    ) {
-      throw new SessionRejectedError('This is not a verified, authorized fixture session.', { status });
-    }
-    return Object.freeze({ mode: 'fixture', identityVerified: true, operatorAuthorized: true });
+    throw statusError(status, 'Sign out', await serverMessageOf(response));
   }
 
   /** One GET of the catalog. Callers must verify the session first (see openConsole). */
@@ -209,7 +333,7 @@ export function createOperatorApi(fetchImpl) {
       throw new SessionRejectedError('The workflow catalog was refused (HTTP 403).', { status });
     }
     if (status !== 200) {
-      throw statusError(status, 'The workflow catalog request');
+      throw statusError(status, 'The workflow catalog request', await serverMessageOf(response));
     }
     const parsed = await readJson(response);
     if (!parsed.ok) {
@@ -228,6 +352,9 @@ export function createOperatorApi(fetchImpl) {
   /**
    * Exactly one POST for a read or confirmed write; nothing is sent for
    * protocol/blocked workflows, unsafe ids, or writes without confirm === true.
+   * Resolves to { status, evidence, url? }; `url` is present only when the
+   * server sent one that verifiedStripeUrl accepts. Any other `url` makes
+   * the result unverifiable.
    */
   async function runAction(workflow, { confirm = false } = {}) {
     if (!isPlainObject(workflow) || !isSafeWorkflowId(own(workflow, 'id'))) {
@@ -238,7 +365,7 @@ export function createOperatorApi(fetchImpl) {
       body = { confirm: false };
     } else if (workflow.kind === 'write') {
       if (confirm !== true) {
-        throw new RequestRefusedError('Refused: a write simulation needs explicit confirmation.');
+        throw new RequestRefusedError('Refused: a write action needs explicit confirmation.');
       }
       body = { confirm: true };
     } else {
@@ -254,17 +381,24 @@ export function createOperatorApi(fetchImpl) {
       throw new UnauthorizedError('Not signed in (HTTP 401).', { status });
     }
     if (status === 403) {
-      throw new ForbiddenError('The fixture denied this action (HTTP 403).');
+      throw new ForbiddenError('The server denied this action (HTTP 403).');
     }
     if (status !== 200) {
-      throw statusError(status, 'The action');
+      throw statusError(status, 'The action', await serverMessageOf(response));
     }
     const parsed = await readJson(response);
     const result = parsed.ok ? parsed.value : undefined;
     if (!isPlainObject(result) || !isNonEmptyString(own(result, 'status')) || typeof own(result, 'evidence') !== 'string') {
       throw new UncertainResultError('The action response could not be verified.', { status, cause: parsed.cause });
     }
-    return Object.freeze({ status: result.status, evidence: result.evidence });
+    if (!Object.hasOwn(result, 'url')) {
+      return Object.freeze({ status: result.status, evidence: result.evidence });
+    }
+    const url = verifiedStripeUrl(result.url);
+    if (url === null) {
+      throw new UncertainResultError('The action response carried a link that is not a Stripe-hosted page.', { status });
+    }
+    return Object.freeze({ status: result.status, evidence: result.evidence, url });
   }
 
   /**
@@ -284,5 +418,5 @@ export function createOperatorApi(fetchImpl) {
     }
   }
 
-  return Object.freeze({ checkSession, loadWorkflows, openConsole, runAction, performAction });
+  return Object.freeze({ checkSession, signIn, signOut, loadWorkflows, openConsole, runAction, performAction });
 }

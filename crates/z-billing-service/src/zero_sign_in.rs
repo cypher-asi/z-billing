@@ -44,6 +44,8 @@ pub struct SignedIn {
     pub identity_id: Uuid,
     /// The zauth session the token belongs to.
     pub session_id: Uuid,
+    /// The token's `exp` (Unix seconds). The token is refused from then on.
+    pub expires_at: u64,
 }
 
 /// Why a token did not produce a [`SignedIn`].
@@ -322,6 +324,7 @@ fn check_claims(
     Ok(SignedIn {
         identity_id,
         session_id,
+        expires_at: claims.exp,
     })
 }
 
@@ -423,6 +426,7 @@ mod tests {
             Ok(SignedIn {
                 identity_id: IDENTITY.parse().unwrap(),
                 session_id: SESSION.parse().unwrap(),
+                expires_at: NOW - 60 + MAX_TOKEN_LIFETIME_SECS,
             })
         );
     }

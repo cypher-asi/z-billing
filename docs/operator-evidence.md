@@ -17,8 +17,9 @@ Four levels of evidence, weakest first. Name the level when reporting a result.
 | Grant, quote, debit, replay | `tests/console_workflows.rs::native_grant_quote_debit_replay_workflow`: 100-cent grant, quote leaves ledger unchanged, 3-cent debit, replay 409, balance 97 with entries +100 and −3 | Handler fixture |
 | Usage metering | `tests/usage.rs` (`report_usage_duplicate_event_fails`, `report_usage_insufficient_credits_fails`) | Handler fixture |
 | Concurrent writes | `tests/account_write_races.rs` | Handler fixture |
-| Sandbox billing check | `tests/operator_check.rs::operator_check_route_contracts` (exact-origin guard, missing/`null`/foreign Origin 403); `operator-app/e2e/test_sandbox_browser.py` (Chromium clicks) | Handler fixture + browser |
-| Live billing hold | `tests/operator_live_billing.rs::live_routes_absent_even_with_former_proxy_credentials` | Handler fixture |
+| Sandbox billing check | `tests/operator_check.rs::operator_check_route_contracts` (operator check 401/403/503, exact-origin guard, missing/`null`/foreign Origin 403); `operator-app/e2e/test_sandbox_browser.py` (Chromium clicks) | Handler fixture + browser |
+| Live console gating | `tests/operator_console.rs` (`every_console_route_requires_an_operator`, `action_bodies_are_strict`, `bearer_sign_in_sets_the_console_cookie_only_for_operators`): 401/403/503 on every route, against a stand-in zauth | Handler fixture |
+| Live/test separation | `tests/operator_console.rs` (`live_actions_never_use_test_keys_or_missing_settings`, `live_actions_open_stripe_hosted_pages_for_the_operators_account`), `src/stripe/client/live.rs` unit tests: test keys refused before any request, test-mode objects from Stripe refused, against a stand-in Stripe | Handler fixture (no provider proof) |
 | Holder identity | `src/console_identity.rs` unit tests | Fixture simulation (offline verifier) |
 | Console workflows | `operator-app/fixture-server.mjs`, `*-scenarios.test.mjs`, `e2e/test_browser.py` | Fixture simulation |
 

@@ -20,7 +20,7 @@ bindings and router-returning functions in `compat/*` and
 
 It prints `<workflows> workflows; <declared> declared ingress method+paths;
 <cataloged> cataloged` and exits nonzero on any mismatch. At this revision:
-27 workflows and 57 declared method+paths, all cataloged.
+27 workflows and 61 declared method+paths, all cataloged.
 
 ## Scope and exclusions
 
@@ -29,8 +29,13 @@ It prints `<workflows> workflows; <declared> declared ingress method+paths;
   is ingress whenever that is true. The Stripe test-mode webhook (`POST /webhooks/stripe/test`,
   `handlers/stripe_test.rs`) likewise counts; it is mounted only when
   `STRIPE_TEST_API_KEY` and `STRIPE_TEST_WEBHOOK_SECRET` are set.
-- **Test-only routes do not count.** `handlers/live.rs` is compiled only in
-  unit tests (the live billing release hold); its routes are never mounted.
+- **The live console API counts.** `GET /operator/api/workflows` and
+  `POST /operator/api/actions/:id` (`handlers/operator_console.rs`) are always
+  mounted; the fixture catalog lists them as the `live-console-api` protocol
+  entry, because the live catalog itself is served by the billing service
+  ([operator-console-live.md](operator-console-live.md)).
+- **Test-only routes do not count.** Routers built only in `#[cfg(test)]`
+  modules are never mounted.
 - **Outbound calls are not routes.** The zOS entitlement callback and other
   outbound requests appear in the catalog as protocol entries for reference,
   not as ingress.

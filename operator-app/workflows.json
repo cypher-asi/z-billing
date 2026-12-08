@@ -71,10 +71,12 @@
     "title": "Operator session check",
     "category": "Identity",
     "kind": "protocol",
-    "description": "Reference only: the console's first request. The billing service verifies a zero sign in access token and checks the server-side operator grant (OPERATOR_IDENTITY_IDS), answering 200 for an authorized operator, 401 when not signed in and 403 when signed in without the grant. No browser action is offered; the fixture console answers this path itself.",
-    "evidence": "crates/z-billing-service/src/handlers/operator_session.rs: .route(SESSION_PATH, get(session)) with SESSION_PATH = \"/operator/api/session\"; checks in src/zero_sign_in.rs and src/operator_access.rs; see docs/operator-identity.md.",
+    "description": "Reference only: the console's first request. The billing service verifies a zero sign in access token and checks the server-side operator grant (OPERATOR_IDENTITY_IDS), answering 200 for an authorized operator, 401 when not signed in, 403 when signed in without the grant and 503 when zero sign in cannot be checked. POST with a bearer token runs the same check and only on 200 stores the token as the console's HttpOnly access_token cookie; DELETE clears it. No browser action is offered; the fixture console answers this path itself.",
+    "evidence": "crates/z-billing-service/src/handlers/operator_session.rs: .route(SESSION_PATH, get(session).post(sign_in).delete(sign_out)) with SESSION_PATH = \"/operator/api/session\"; checks in src/zero_sign_in.rs and src/operator_access.rs; see docs/operator-identity.md.",
     "routes": [
-      "GET /operator/api/session"
+      "GET /operator/api/session",
+      "POST /operator/api/session",
+      "DELETE /operator/api/session"
     ]
   },
   {
@@ -304,7 +306,7 @@
     "title": "Billing check (Stripe test mode)",
     "category": "Release holds",
     "kind": "blocked",
-    "description": "Blocked: the env-gated test-mode billing check page is only mounted when BILLING_CHECK_ENABLED=true with an https origin and a Stripe test account: the separate STRIPE_TEST_API_KEY, or a deployment whose own STRIPE_API_KEY is sk_test_. It always shows Mode: TEST. The fixture console does not proxy it.",
+    "description": "Blocked: the env-gated test-mode billing check page is only mounted when BILLING_CHECK_ENABLED=true with an https origin and a Stripe test account: the separate STRIPE_TEST_API_KEY, or a deployment whose own STRIPE_API_KEY is sk_test_. Callers pass the same operator check as the console (zero sign in plus OPERATOR_IDENTITY_IDS). It always shows Mode: TEST. The fixture console does not proxy it.",
     "evidence": "crates/z-billing-service/src/handlers/operator.rs routes(): conditional /operator/billing-check (GET) and /operator/billing-check/{readback,checkout,portal} (POST); merged first in routes.rs.",
     "routes": [
       "GET /operator/billing-check",
@@ -314,12 +316,15 @@
     ]
   },
   {
-    "id": "live-billing-hold",
-    "title": "Live billing (release hold)",
-    "category": "Release holds",
-    "kind": "blocked",
-    "description": "Blocked: live billing is on release hold. Its routes exist only in a #[cfg(test)] module and are never mounted, so no ingress route is listed and no browser action is offered.",
-    "evidence": "crates/z-billing-service/src/handlers/mod.rs declares `#[cfg(test)] mod live;`; handlers/live.rs routes() is not merged by routes.rs create_router.",
-    "routes": []
+    "id": "live-console-api",
+    "title": "Live operator console API",
+    "category": "Identity",
+    "kind": "protocol",
+    "description": "Reference only: in production the console loads its live catalog from GET /operator/api/workflows and runs live workflows through POST /operator/api/actions/:id (live-mode Stripe Checkout and Customer Portal for the operator's own account, plus read-only readbacks). Every call passes the operator check first (401/403/503 as the session route). The fixture server serves its own catalog and simulations on these paths instead.",
+    "evidence": "crates/z-billing-service/src/handlers/operator_console.rs routes(): .route(\"/operator/api/workflows\", get(workflows)), .route(\"/operator/api/actions/:id\", post(action)); live Stripe calls in src/stripe/client/live.rs; see docs/operator-console-live.md.",
+    "routes": [
+      "GET /operator/api/workflows",
+      "POST /operator/api/actions/:id"
+    ]
   }
 ]

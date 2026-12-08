@@ -22,9 +22,23 @@ Signing in never makes someone an operator by itself, and nothing in the token
 | 503 | `{"error":"sign_in_unavailable","identityVerified":false,"operatorAuthorized":false}` | zero sign in keys or introspection could not be reached; nothing is authorized |
 
 Every answer is `Cache-Control: no-store`. The route is always mounted
-(`crates/z-billing-service/src/handlers/operator_session.rs`). The `Operator`
-extractor in `src/operator_access.rs` does both checks, so any later
-`/operator/api/*` route takes it as an argument and gets the same answers.
+(`crates/z-billing-service/src/handlers/operator_session.rs`).
+
+## One rule for every operator route
+
+The `Operator` extractor in `src/operator_access.rs` does both checks, and
+**every** operator-facing route takes it, with the same 401/403/503 answers:
+
+- `GET`, `POST` and `DELETE /operator/api/session`
+- `GET /operator/api/workflows` and `POST /operator/api/actions/:id`, the live
+  console ([operator-console-live.md](operator-console-live.md))
+- `/operator/billing-check` and its POSTs, the Stripe test-mode page
+  ([operator-stripe-modes.md](operator-stripe-modes.md))
+
+There is no other way to be an operator: no proxy secret, no designated
+account setting (`BILLING_CHECK_ACCOUNT_ID` and `BILLING_LIVE_*` are no longer
+read), and no `AUTH_COOKIE_SECRET` session. A new operator route must take
+`Operator` as an argument.
 
 ## How a token is verified
 
@@ -91,9 +105,9 @@ OPERATOR_IDENTITY_IDS=3f1c...-....,9a2b...-....
 
 ## What production still needs
 
-Nothing here changes production settings. Until these are in place, the
-production session check answers 401 (no token reaches zpay) or 503 (the
-default `AUTH_BASE_URL` does not resolve), and the console stays locked.
+Until these are in place, the production session check answers 401 (no token
+reaches zpay) or 503 (the default `AUTH_BASE_URL` does not resolve), and the
+console stays locked.
 
 1. **A reachable zero sign in deployment.** Neither `zid.zero.tech` nor
    `auth.zero.tech` resolves today. Set `AUTH_BASE_URL` (and `AUTH_ISSUER` if
@@ -104,21 +118,22 @@ default `AUTH_BASE_URL` does not resolve), and the console stays locked.
    refused here.
 3. **Token lifetime of 900 seconds or less** (zauth's default
    `ACCESS_TOKEN_EXPIRY_SECONDS`).
-4. **The token must reach zpay.zero.tech** as an `access_token` cookie or a
-   bearer header. zpay has no sign-in page or redirect flow of its own yet;
-   the console only sends same-origin cookies.
-5. **`OPERATOR_IDENTITY_IDS`** with the identity UUIDs of the people who should
+4. **`OPERATOR_IDENTITY_IDS`** with the identity UUIDs of the people who should
    operate billing.
-6. **The console client.** `operator-app/src/assets/api.js` accepts only
-   `mode: "fixture"` sessions and needs a `/operator/api/workflows` catalog;
-   it has to accept `mode: "live"` and a live catalog before an authorized
-   operator sees more than the locked page.
+
+The token reaches zpay.zero.tech through `POST /operator/api/session` (a
+bearer token exchanged for an `HttpOnly` `access_token` cookie) or the
+console's token form, and the console accepts `mode: "live"` and loads the
+live catalog. See
+[operator-console-live.md](operator-console-live.md#getting-the-zero-sign-in-token-to-zpayzerotech)
+for what the zero sign in side must provide for a seamless flow.
 
 ## Still out of scope
 
-- **Holder mapping.** An operator's identity is not mapped to a billing account
-  or Stripe customer. `src/console_identity.rs` (unit tests only) models that
-  mapping; nothing mounted uses it.
+- **Acting for other accounts.** The operator's identity is used as their own
+  native account (the account whose user ID is the identity UUID). The
+  console cannot select another holder. `src/console_identity.rs` (unit tests
+  only) models a richer identity-to-account binding; nothing mounted uses it.
 - **Per-action grants.** The grant is one console-wide permission. Actions that
   need narrower rights must check them themselves.
 

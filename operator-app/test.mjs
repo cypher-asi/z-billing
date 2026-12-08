@@ -25,9 +25,19 @@ import {
   createOperatorApi,
   locksConsole,
   validateCatalog,
+  verifiedStripeUrl,
 } from './src/assets/api.js';
 import {
+  KIND_LABELS,
+  LIVE_KIND_LABELS,
+  LIVE_MESSAGES,
   MESSAGES,
+  SIGN_IN_MESSAGES,
+  confirmLabel,
+  labelsFor,
+  messagesFor,
+  signInFailureText,
+  stripeLink,
   actionsReducer,
   countText,
   describeFailure,
@@ -121,7 +131,7 @@ test('api.js and app.js import in Node without a DOM', () => {
 
 // --- session gate ---------------------------------------------------------
 
-test('session gate: only an exact fixture/verified/authorized 200 passes', async (t) => {
+test('session gate: only an exact live-or-fixture/verified/authorized 200 passes', async (t) => {
   const failures = [
     ['HTTP 500', reply(500, OK_SESSION), SessionRejectedError],
     ['HTTP 201', reply(201, OK_SESSION), SessionRejectedError],
@@ -135,7 +145,8 @@ test('session gate: only an exact fixture/verified/authorized 200 passes', async
     ['identityVerified "true"', reply(200, { ...OK_SESSION, identityVerified: 'true' }), SessionRejectedError],
     ['operatorAuthorized "true"', reply(200, { ...OK_SESSION, operatorAuthorized: 'true' }), SessionRejectedError],
     ['operatorAuthorized 1', reply(200, { ...OK_SESSION, operatorAuthorized: 1 }), SessionRejectedError],
-    ['mode live', reply(200, { ...OK_SESSION, mode: 'live' }), SessionRejectedError],
+    ['mode "LIVE"', reply(200, { ...OK_SESSION, mode: 'LIVE' }), SessionRejectedError],
+    ['mode "sandbox"', reply(200, { ...OK_SESSION, mode: 'sandbox' }), SessionRejectedError],
     ['mode missing', reply(200, { identityVerified: true, operatorAuthorized: true }), SessionRejectedError],
     ['mode "Fixture"', reply(200, { ...OK_SESSION, mode: 'Fixture' }), SessionRejectedError],
     ['array body', reply(200, [OK_SESSION]), SessionRejectedError],
@@ -164,7 +175,7 @@ test('session gate: only an exact fixture/verified/authorized 200 passes', async
 
 test('session gate: 401 and gate rejection are distinct errors', async () => {
   const unauthorized = await createOperatorApi(reply(401, {})).checkSession().catch((e) => e);
-  const rejected = await createOperatorApi(reply(200, { ...OK_SESSION, mode: 'live' })).checkSession().catch((e) => e);
+  const rejected = await createOperatorApi(reply(200, { ...OK_SESSION, mode: 'test' })).checkSession().catch((e) => e);
   assert.ok(unauthorized instanceof UnauthorizedError);
   assert.equal(unauthorized.status, 401);
   assert.ok(rejected instanceof SessionRejectedError);
@@ -508,4 +519,131 @@ test('build: index.html must load only the allowlisted assets, no inline code', 
     assert.throws(() => checkIndexHtml(variant), BuildError, name);
   }
   assert.throws(() => checkModules({ 'app.js': "import x from '/operator/assets/api.js';", 'api.js': '' }), BuildError);
+});
+
+// --- live mode ---------------------------------------------------------------
+
+const LIVE_SESSION = { mode: 'live', identityVerified: true, operatorAuthorized: true, identityId: '33333333-3333-4333-8333-333333333333' };
+const TOKEN = 'eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
+
+test('live: a live session passes and reports its mode', async () => {
+  const { api, calls } = fakeFetch(reply(200, LIVE_SESSION));
+  const session = await api.checkSession();
+  assert.equal(session.mode, 'live');
+  assert.equal(session.identityVerified, true);
+  assert.equal(session.operatorAuthorized, true);
+  assert.ok(Object.isFrozen(session));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.headers.Authorization, undefined);
+});
+
+test('live: action links are accepted only for Stripe-hosted https pages', async () => {
+  for (const url of ['https://checkout.stripe.com/c/pay/cs_live_x', 'https://billing.stripe.com/p/session/live_x']) {
+    assert.equal(verifiedStripeUrl(url), url);
+    const { api } = fakeFetch(reply(200, { status: 'ok', evidence: 'e', mode: 'live', url }));
+    const result = await api.runAction({ id: 'live-credit-purchase', kind: 'write' }, { confirm: true });
+    assert.equal(result.url, url);
+  }
+  for (const url of [
+    'http://checkout.stripe.com/c/pay/x',
+    'https://checkout.stripe.com.evil.test/x',
+    'https://evil.test/checkout.stripe.com/',
+    'https://user@checkout.stripe.com/x',
+    'https://checkout.stripe.com:443/x',
+    'https://checkout.stripe.com:8443/x',
+    'javascript:alert(1)',
+    'https://stripe.com/x',
+    '',
+    42,
+    null,
+    ['https://checkout.stripe.com/x'],
+  ]) {
+    assert.equal(verifiedStripeUrl(url), null, String(url));
+    const { api } = fakeFetch(reply(200, { status: 'ok', evidence: 'e', url }));
+    const error = await api.runAction({ id: 'live-credit-purchase', kind: 'write' }, { confirm: true }).catch((e) => e);
+    assert.ok(error instanceof UncertainResultError, String(url));
+  }
+  // No url at all: a plain result.
+  const { api } = fakeFetch(reply(200, { status: 'ok', evidence: 'e', mode: 'live' }));
+  const plain = await api.runAction({ id: 'live-account', kind: 'read' });
+  assert.equal(Object.hasOwn(plain, 'url'), false);
+  assert.equal(stripeLink('https://evil.test/'), null);
+  assert.equal(stripeLink('https://billing.stripe.com/p/x').host, 'billing.stripe.com');
+});
+
+test('live: server refusal messages are carried as plain text', async () => {
+  const { api } = fakeFetch(reply(503, { error: 'frontend_url_unavailable', message: 'FRONTEND_URL is not configured.' }));
+  const error = await api.runAction({ id: 'live-credit-purchase', kind: 'write' }, { confirm: true }).catch((e) => e);
+  assert.ok(error instanceof UncertainResultError);
+  assert.equal(error.serverMessage, 'FRONTEND_URL is not configured.');
+  const failure = describeFailure(error, 'live');
+  assert.match(failure.text, /FRONTEND_URL is not configured\./);
+  const { api: api2 } = fakeFetch(reply(409, { error: 'already_subscribed', message: 'x'.repeat(301) }));
+  const long = await api2.runAction({ id: 'live-pro-subscription', kind: 'write' }, { confirm: true }).catch((e) => e);
+  assert.ok(long instanceof RejectedError);
+  assert.equal(long.serverMessage, null);
+  assert.match(describeFailure(long, 'live').text, /Rejected by the server \(HTTP 409\)/);
+});
+
+test('live: signIn sends exactly one bearer POST and validates the answer', async () => {
+  const { api, calls } = fakeFetch(reply(200, LIVE_SESSION));
+  const session = await api.signIn(`  ${TOKEN} `);
+  assert.equal(session.mode, 'live');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, SESSION_PATH);
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.headers.Authorization, `Bearer ${TOKEN}`);
+  assert.equal(calls[0].init.body, undefined);
+  assert.equal(calls[0].init.redirect, 'error');
+  assert.equal(calls[0].init.credentials, 'same-origin');
+
+  for (const [status, body, ErrorType, text] of [
+    [401, { error: 'not_signed_in' }, UnauthorizedError, SIGN_IN_MESSAGES.unauthorized],
+    [403, { error: 'not_an_operator' }, SessionRejectedError, SIGN_IN_MESSAGES.notOperator],
+    [503, { error: 'sign_in_unavailable' }, SessionRejectedError, SIGN_IN_MESSAGES.unavailable],
+    [200, { ...LIVE_SESSION, operatorAuthorized: false }, SessionRejectedError, SIGN_IN_MESSAGES.failed],
+  ]) {
+    const { api: one, calls: sent } = fakeFetch(reply(status, body));
+    const error = await one.signIn(TOKEN).catch((e) => e);
+    assert.ok(error instanceof ErrorType, `${status}`);
+    assert.equal(sent.length, 1);
+    assert.ok(!String(error.message).includes(TOKEN));
+    assert.equal(signInFailureText(error), text);
+  }
+
+  for (const bad of ['', '   ', 'not-a-token', 'a.b', 'a.b.c.d', 'a.b.c d', 'a.b\n.c', 'x'.repeat(8193), null, 42, {}]) {
+    const { api: none, calls: sent } = fakeFetch();
+    const error = await none.signIn(bad).catch((e) => e);
+    assert.ok(error instanceof RequestRefusedError, String(bad).slice(0, 20));
+    assert.equal(sent.length, 0);
+    assert.equal(signInFailureText(error), SIGN_IN_MESSAGES.refused);
+  }
+});
+
+test('live: signOut sends one DELETE', async () => {
+  const { api, calls } = fakeFetch(() => new Response(null, { status: 204 }));
+  await api.signOut();
+  assert.deepEqual(calls.map((c) => [c.init.method, c.path]), [['DELETE', SESSION_PATH]]);
+  assert.equal(calls[0].init.headers.Authorization, undefined);
+  const { api: failing } = fakeFetch(reply(500, {}));
+  assert.ok((await failing.signOut().catch((e) => e)) instanceof UncertainResultError);
+});
+
+test('live: labels and messages follow the session mode', () => {
+  assert.equal(labelsFor('live'), LIVE_KIND_LABELS);
+  assert.equal(labelsFor('fixture'), KIND_LABELS);
+  assert.equal(labelsFor(undefined), KIND_LABELS);
+  assert.equal(LIVE_KIND_LABELS.read, 'Live readback');
+  assert.equal(LIVE_KIND_LABELS.write, 'Live action');
+  assert.equal(messagesFor('live'), LIVE_MESSAGES);
+  assert.equal(messagesFor('fixture'), MESSAGES);
+  assert.equal(LIVE_MESSAGES.modeBanner, 'Mode: LIVE');
+  assert.equal(MESSAGES.modeBanner, 'Mode: FIXTURE');
+  assert.match(LIVE_MESSAGES.notice, /Real money moves/);
+  assert.ok(!/fixture/i.test(LIVE_MESSAGES.notice + LIVE_MESSAGES.denied + LIVE_MESSAGES.uncertain + LIVE_MESSAGES.pendingWrite));
+  assert.ok(!/fixture/i.test(MESSAGES.loading));
+  assert.match(confirmLabel('live', 'Buy credits'), /^Confirm live action .*: Buy credits$/);
+  assert.equal(confirmLabel('fixture', 'Grant'), 'Confirm fixture simulation: Grant');
+  const denied = describeFailure(new ForbiddenError('x', { sessionRechecked: true }), 'live');
+  assert.equal(denied.text, LIVE_MESSAGES.denied);
 });

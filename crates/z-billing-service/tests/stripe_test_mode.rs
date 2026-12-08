@@ -9,12 +9,16 @@ use chrono::{DateTime, Utc};
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use serde_json::{json, Value};
 use z_billing_core::{Account, AccountPatch, CreditTransaction, TransactionId, UsageEvent, UserId};
+use z_billing_service::operator_access::OperatorGrants;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::{Result, Store};
 
-const ACCOUNT: &str = "00000000-0000-4000-8000-000000000001";
+#[path = "support/zauth.rs"]
+mod zauth;
+
+/// The operator's own account: the page acts on the zero sign in identity.
+const ACCOUNT: &str = zauth::OPERATOR;
 const ORIGIN: &str = "https://staging.example.test";
-const SIGNING: &str = "stripe-test-mode-signing-secret-only";
 const LIVE_KEY: &str = "sk_live_fixture";
 const TEST_KEY: &str = "sk_test_fixture";
 const LIVE_WHSEC: &str = "whsec_live_fixture";
@@ -62,6 +66,12 @@ impl Store for FixtureStore {
     }
 }
 
+/// The stand-in zauth's address, set once by the single test below.
+/// zOS HS256 sessions still exist for other routes; they are not operator sessions.
+const SIGNING: &str = "stripe-test-mode-signing-secret-only";
+
+static ZAUTH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 struct Keys {
     live: &'static str,
     test: Option<&'static str>,
@@ -70,7 +80,6 @@ struct Keys {
 
 fn server(keys: Keys) -> TestServer {
     std::env::set_var("BILLING_CHECK_ENABLED", "true");
-    std::env::set_var("BILLING_CHECK_ACCOUNT_ID", ACCOUNT);
     std::env::set_var("BILLING_CHECK_ORIGIN", ORIGIN);
     // Never resolve an inherited price at Stripe.
     std::env::remove_var("STRIPE_PRICE_PRO");
@@ -78,7 +87,9 @@ fn server(keys: Keys) -> TestServer {
     let config = ServiceConfig {
         cors_origins: vec![ORIGIN.into()],
         auth_cookie_secret: Some(SIGNING.into()),
-        auth_base_url: "http://127.0.0.1:1".into(),
+        auth_base_url: ZAUTH.get().unwrap().clone(),
+        auth_audience: zauth::AUDIENCE.into(),
+        operator_grants: OperatorGrants::from_env_value(Some(zauth::OPERATOR)),
         stripe_api_key: Some(keys.live.into()),
         stripe_webhook_secret: Some(LIVE_WHSEC.into()),
         stripe_test_api_key: keys.test.map(Into::into),
@@ -89,10 +100,7 @@ fn server(keys: Keys) -> TestServer {
 }
 
 fn bearer() -> String {
-    let mut header = Header::new(Algorithm::HS256);
-    header.kid = Some("jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP".into());
-    let token = encode(&header, &json!({ "id": ACCOUNT }), &EncodingKey::from_secret(SIGNING.as_bytes())).unwrap();
-    format!("Bearer {token}")
+    format!("Bearer {}", zauth::token(ZAUTH.get().unwrap(), zauth::OPERATOR))
 }
 
 async fn page(app: &TestServer) -> TestResponse {
@@ -137,6 +145,8 @@ fn assert_test_mode(response: &TestResponse) {
 
 #[tokio::test]
 async fn live_and_test_mode_side_by_side() {
+    let zauth = zauth::zauth().await;
+    ZAUTH.set(zauth.uri()).unwrap();
     // 1. Live only, test keys missing: live billing is untouched and no test
     //    surface appears.
     let live = server(Keys { live: LIVE_KEY, test: None, test_whsec: None });
@@ -165,6 +175,15 @@ async fn live_and_test_mode_side_by_side() {
     let response = page(&both).await;
     response.assert_status_ok();
     assert_test_mode(&response);
+    // One rule for operators: the Operator check gates the test page too.
+    let unsigned = both.get(PAGE).await;
+    unsigned.assert_status_unauthorized();
+    assert_eq!(unsigned.json::<Value>()["error"], "not_signed_in");
+    assert_test_mode(&unsigned);
+    let member = format!("Bearer {}", zauth::token(&zauth.uri(), zauth::MEMBER));
+    both.get(PAGE).add_header("authorization", member).await.assert_status_forbidden();
+    let hs256 = encode(&Header::new(Algorithm::HS256), &json!({ "id": ACCOUNT }), &EncodingKey::from_secret(SIGNING.as_bytes())).unwrap();
+    both.get(PAGE).add_header("authorization", format!("Bearer {hs256}")).await.assert_status_unauthorized();
     let html = response.text();
     assert!(html.contains("TEST MODE") && html.contains("Mode: TEST"));
     assert!(html.contains("separate Stripe test account"));

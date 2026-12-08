@@ -36,7 +36,7 @@ The four `/api/payment-methods` routes use the payments customer mapping. A miss
 
 ## Auth, order recovery, and Wilder owner APIs
 
-The compatibility user identity is the signed JWT `id`. A nonempty Authorization token wins over cookies; `X-App-Platform` selects that platform's access-token cookie instead of the default `access_token`. The dedicated internal token takes priority on mixed-auth debit requests; a bad internal token cannot authorize a caller to choose another user's ID. Explicit `CORS_ORIGINS` are required for credentialed cross-origin browser access. Wildcard CORS does not allow credentials, and untrusted cross-origin cookie mutations are rejected.
+The compatibility user identity is the signed JWT `id`. A nonempty Authorization token wins over cookies; `X-App-Platform` selects that platform's access-token cookie instead of the default `access_token`. The dedicated internal token takes priority on mixed-auth debit requests; a bad internal token cannot authorize a caller to choose another user's ID. Any cross-origin browser access needs its exact origin in `CORS_ORIGINS`: unset allows none, and `*` is ignored (see [operator-console-live.md](operator-console-live.md#cors_origins)). Untrusted cross-origin cookie mutations are rejected.
 
 `/internal/orders` records outcomes. It never charges, mints, or refunds. The Stripe intent ID is unique; advancing or equal-rank writes can replace provided details but cannot change the original owner, product, amount or wallet. An internal list request must identify a user, wallet or status (in that priority order). The payment-intent recovery path uses Stripe's customer mapping, not a user ID inside metadata.
 

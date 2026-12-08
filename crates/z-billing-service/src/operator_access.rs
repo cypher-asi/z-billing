@@ -69,6 +69,8 @@ impl OperatorGrants {
 pub struct Operator {
     /// The operator's zero sign in identity.
     pub identity_id: Uuid,
+    /// When the presented token expires (Unix seconds).
+    pub expires_at: u64,
 }
 
 /// Why a request is not from an operator. Renders the session-check answer.
@@ -147,13 +149,14 @@ impl FromRequestParts<Arc<AppState>> for Operator {
         }
         Ok(Self {
             identity_id: signed_in.identity_id,
+            expires_at: signed_in.expires_at,
         })
     }
 }
 
 /// The access token from exactly one `Authorization: Bearer` header, or else
 /// from exactly one non-empty `access_token` cookie. Anything ambiguous is none.
-fn request_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn request_token(headers: &HeaderMap) -> Option<&str> {
     let mut authorization = headers.get_all(header::AUTHORIZATION).iter();
     if let Some(value) = authorization.next() {
         if authorization.next().is_some() {
@@ -178,7 +181,7 @@ fn request_token(headers: &HeaderMap) -> Option<&str> {
     }
 }
 
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())

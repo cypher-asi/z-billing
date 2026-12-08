@@ -49,6 +49,14 @@ pub struct SubscriptionStatusResponse {
 // Price ID resolution
 // ============================================================================
 
+/// The `FRONTEND_URL` return base, or 503 when it is missing (never a fallback).
+pub(crate) fn return_base(state: &AppState) -> Result<&str, ApiError> {
+    state
+        .config
+        .return_base()
+        .ok_or_else(|| ApiError::Unavailable("Checkout is unavailable: FRONTEND_URL is not configured".into()))
+}
+
 fn stripe_price_id_for_plan(plan: &str) -> Result<String, ApiError> {
     let env_key = match plan {
         "pro" => "STRIPE_PRICE_PRO",
@@ -196,8 +204,9 @@ pub async fn checkout(
     Json(body): Json<SubscriptionCheckoutRequest>,
 ) -> Result<Json<CheckoutResponse>, ApiError> {
     let price_id = stripe_price_id_for_plan(&body.plan)?;
-    let success_url = format!("{}/checkout/success", state.config.frontend_url);
-    let cancel_url = format!("{}/checkout/cancelled", state.config.frontend_url);
+    let base = return_base(&state)?;
+    let success_url = format!("{base}/checkout/success");
+    let cancel_url = format!("{base}/checkout/cancelled");
     checkout_for(&state, &auth, &body.plan, &price_id, &success_url, &cancel_url).await
 }
 
@@ -258,7 +267,7 @@ pub async fn portal(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
 ) -> Result<Json<CheckoutResponse>, ApiError> {
-    let return_url = format!("{}/settings", state.config.frontend_url);
+    let return_url = format!("{}/settings", return_base(&state)?);
     portal_for(&state, &auth, &return_url).await
 }
 
