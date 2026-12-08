@@ -7563,6 +7563,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "tracing",
@@ -7593,10 +7594,12 @@ dependencies = [
  "rpassword",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
  "zeroize",
  "zid-crypto",
+ "zid-server",
 ]
 
 [[package]]

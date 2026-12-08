@@ -1,11 +1,15 @@
 mod app;
 mod components;
+mod enroll_dialog;
 mod error;
 mod infra;
+mod join_ui;
+mod recover_ui;
 mod render;
 mod service;
 mod setup;
 mod state;
+mod stored;
 
 use std::sync::Arc;
 

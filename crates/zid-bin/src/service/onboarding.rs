@@ -8,11 +8,12 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::infra::{crypto_adapter, http_client::HttpClient};
+use crate::service::ceremonies;
 use crate::service::key_shard::{self, DerivedKeys, ShardSet};
 use crate::service::session::{self, SessionTokens};
-use crate::state::{IdentityViewModel, StoredCredentials, StoredSession};
+use crate::state::{IdentityViewModel, StoredCredentials, StoredSession, StoredShards};
 
-const DEVICE_NAME: &str = "Desktop App";
+pub(crate) const DEVICE_NAME: &str = "Desktop App";
 
 /// Everything the app stores and shows after creating or recovering an identity.
 pub struct OnboardingOutcome {
@@ -63,17 +64,20 @@ struct DeviceSecrets {
 }
 
 fn stored_credentials(secrets: DeviceSecrets) -> StoredCredentials {
+    let shard_set = secrets.shard_set;
     StoredCredentials {
-        encrypted_shard_1: secrets.shard_set.device_shard_1_encrypted,
-        encrypted_shard_2: secrets.shard_set.device_shard_2_encrypted,
-        shards_nonce: secrets.shard_set.nonce.to_vec(),
-        kek_salt: secrets.shard_set.salt.to_vec(),
+        kek_salt: shard_set.salt.to_vec(),
         encrypted_device_root: secrets.encrypted_device_root,
         device_root_nonce: secrets.device_root_nonce.to_vec(),
-        neural_key_commitment: secrets.shard_set.neural_key_commitment.to_vec(),
+        shards: Some(StoredShards {
+            encrypted_shard_1: shard_set.device_shard_1_encrypted,
+            encrypted_shard_2: shard_set.device_shard_2_encrypted,
+            shards_nonce: shard_set.nonce.to_vec(),
+            neural_key_commitment: shard_set.neural_key_commitment.to_vec(),
+        }),
         identity_id: secrets.identity_id,
         machine_id: secrets.machine_id,
-        identity_signing_public_key: secrets.identity_signing_public_key,
+        identity_signing_public_key: Some(secrets.identity_signing_public_key),
         machine_public_key: secrets.machine_public_key,
         device_name: DEVICE_NAME.into(),
         device_platform: std::env::consts::OS.into(),
@@ -117,16 +121,6 @@ pub async fn create_identity(
     })
 }
 
-fn parse_shares(shard_hexes: &[String]) -> Result<Vec<zid_crypto::ShamirShare>, AppError> {
-    shard_hexes
-        .iter()
-        .map(|h| {
-            zid_crypto::ShamirShare::from_hex(h.trim())
-                .map_err(|e| AppError::InvalidInput(format!("Invalid shard: {e:?}")))
-        })
-        .collect()
-}
-
 fn recovered_device_secrets(
     keys: &DerivedKeys,
     shard_set: ShardSet,
@@ -151,43 +145,42 @@ fn recovered_device_secrets(
     })
 }
 
-/// Recover an identity from its shards onto this device and log in.
+/// Recover an existing identity from its shards onto this device and log in.
+///
+/// Needs no session: the identity key rebuilt from the shards signs the
+/// recovery of `identity_id` onto a new machine keyed from a fresh device
+/// root. The identity keeps its ID; the server revokes its other machines.
+/// This device then gets a new 2+3 split of the same Neural Key.
 pub async fn recover_identity(
     client: &HttpClient,
+    identity_id: Uuid,
     shard_hexes: &[String],
     passphrase: &str,
 ) -> Result<OnboardingOutcome, AppError> {
-    let shares = parse_shares(shard_hexes)?;
+    let shares = key_shard::parse_shares(shard_hexes)?;
     let neural_key = crypto_adapter::combine_shards(&shares)?;
-    let identity_id = Uuid::new_v4();
+    let machine_id = Uuid::new_v4();
+    let keys = key_shard::derive_keys(&neural_key, &identity_id, &machine_id)?;
 
-    let recovered = crate::service::ceremonies::recover(
-        client,
-        &neural_key,
-        &identity_id,
-        DEVICE_NAME,
-        std::env::consts::OS,
-    )
-    .await?;
+    let mut anonymous = client.clone();
+    anonymous.set_access_token(None);
+    let target = ceremonies::RecoveryTarget {
+        identity_id,
+        machine_id,
+        machine_keypair: &keys.machine_keypair,
+        device_name: DEVICE_NAME,
+        device_platform: std::env::consts::OS,
+    };
+    ceremonies::recover(&anonymous, &keys.isk_keypair, &target).await?;
 
     let shard_set = key_shard::split_and_encrypt(&neural_key, &identity_id, passphrase)?;
     let user_shard_hexes = user_shard_hexes(&shard_set);
-    let secrets = recovered_device_secrets(
-        &recovered.keys,
-        shard_set,
-        identity_id,
-        recovered.machine_id,
-        passphrase,
-    )?;
+    let secrets = recovered_device_secrets(&keys, shard_set, identity_id, machine_id, passphrase)?;
 
-    let session = session::login_machine(
-        client,
-        &recovered.machine_id,
-        &recovered.keys.machine_keypair,
-    )
-    .await?;
+    let session = session::login_machine(&anonymous, &machine_id, &keys.machine_keypair).await?;
+    let identity = current_identity(&anonymous, &session).await?;
     Ok(OnboardingOutcome {
-        identity: self_sovereign_view(identity_id, chrono::Utc::now().to_rfc3339()),
+        identity,
         stored_session: stored_session(&session),
         session,
         user_shard_hexes,
@@ -195,7 +188,19 @@ pub async fn recover_identity(
     })
 }
 
+async fn current_identity(
+    client: &HttpClient,
+    session: &SessionTokens,
+) -> Result<IdentityViewModel, AppError> {
+    let mut auth_client = client.clone();
+    auth_client.set_access_token(Some(session.access_token.clone()));
+    crate::service::identity::get_current(&auth_client).await
+}
+
 /// Log in with the passphrase: rebuild the machine key and answer a challenge.
+///
+/// Uses only the encrypted device root, never the shards, so it works the
+/// same on an enrolled device that holds none.
 pub async fn login(
     client: &HttpClient,
     passphrase: &str,
@@ -203,10 +208,7 @@ pub async fn login(
 ) -> Result<(SessionTokens, IdentityViewModel), AppError> {
     let keypair = key_shard::unlock_machine_keypair(creds, passphrase)?;
     let session = session::login_machine(client, &creds.machine_id, &keypair).await?;
-
-    let mut auth_client = client.clone();
-    auth_client.set_access_token(Some(session.access_token.clone()));
-    let identity = crate::service::identity::get_current(&auth_client).await?;
+    let identity = current_identity(client, &session).await?;
 
     Ok((session, identity))
 }

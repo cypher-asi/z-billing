@@ -433,3 +433,30 @@ async fn enrollment_signed_for_another_key_is_rejected() -> TestResult {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enrollment_into_a_foreign_namespace_is_rejected() -> TestResult {
+    let server = Server::start().await?;
+    let identity = Identity::create(&server).await?;
+    let other = Identity::create(&server).await?;
+    let existing = &identity.first_device;
+    let token = server.login(existing.machine_id, &existing.key).await?;
+
+    // Signed by this identity, but naming another identity's namespace.
+    let device = Device::new(other.identity_id);
+    let request = MachineEnrollmentRequest {
+        identity_id: other.identity_id,
+        machine_id: device.machine_id,
+        machine_public_key: device.key.public_key().to_bytes(),
+        capabilities: CAPABILITIES.bits(),
+        device_name: "Laptop".into(),
+        device_platform: "test".into(),
+    };
+    let (signature, created_at) = request.authorize(&identity.identity_key_from_shards())?;
+    let body = enrollment_body(&request, &signature, created_at)?;
+    let (status, response) = server
+        .post("/v1/machines/enroll", &body, Some(&token))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+    Ok(())
+}
