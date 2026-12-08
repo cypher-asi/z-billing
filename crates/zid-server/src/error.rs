@@ -227,9 +227,24 @@ fn map_identity_core_error(error: &zid_identity_core::IdentityCoreError) -> Opti
             "Recovery request was already used".to_string(),
         )),
         E::SelfSovereignRequired(_) => Some(ApiError::InvalidRequest(error.to_string())),
-        E::IdentityNotActive { .. } | E::NotNamespaceMember { .. } => {
-            Some(ApiError::Forbidden(error.to_string()))
-        }
+        E::IdentityNotActive { .. }
+        | E::NotNamespaceMember { .. }
+        | E::InsufficientPermissions { .. } => Some(ApiError::Forbidden(error.to_string())),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zid_identity_core::{IdentityCoreError, NamespaceRole};
+
+    #[test]
+    fn insufficient_namespace_permissions_are_forbidden() {
+        let error = anyhow::Error::new(IdentityCoreError::InsufficientPermissions {
+            role: NamespaceRole::Member,
+            action: "add members".to_string(),
+        });
+        assert!(matches!(map_service_error(error), ApiError::Forbidden(_)));
     }
 }

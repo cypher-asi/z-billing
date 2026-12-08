@@ -25,9 +25,9 @@ use super::{
     CF_OAUTH_LINKS_BY_IDENTITY, CF_WALLET_CREDENTIALS, CF_WALLET_CREDENTIALS_BY_IDENTITY,
 };
 
-const CF_AUTH_LINKS: &str = "auth_links";
-const CF_AUTH_LINKS_BY_METHOD: &str = "auth_links_by_method";
-const CF_PRIMARY_AUTH_METHOD: &str = "primary_auth_method";
+use zid_storage::column_families::{
+    CF_AUTH_LINKS, CF_AUTH_LINKS_BY_METHOD, CF_PRIMARY_AUTH_METHOD,
+};
 
 /// Response from identity creation
 #[derive(Debug, Clone)]

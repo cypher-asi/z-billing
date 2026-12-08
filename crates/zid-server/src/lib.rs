@@ -2,9 +2,11 @@ pub mod config;
 pub mod state;
 
 mod api;
+mod database_config;
 mod error;
 mod extractors;
 mod middleware;
+mod opaque_setup;
 mod request_context;
 mod validation;
 
@@ -248,19 +250,29 @@ pub async fn start_embedded(bind_address: SocketAddr, data_dir: PathBuf) -> anyh
 
 /// Serve the embedded identity server on a listener the caller has bound.
 ///
+/// Records are kept in a RocksDB directory in `data_dir`, so the desktop app
+/// works offline; the hosted server uses Postgres (see [`config::StorageConfig`]).
 /// Lets tests bind port 0 and learn the address before serving.
 pub async fn serve_embedded(
     listener: tokio::net::TcpListener,
     data_dir: PathBuf,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir)?;
-    let bind_address = listener.local_addr()?;
-
     let service_master_key = load_or_generate_key(&data_dir.join("server_master.key"))?;
+    let storage = config::StorageConfig::RocksDb(data_dir.join("identity.db"));
+    let config = embedded_config(listener.local_addr()?, service_master_key, storage);
+    serve(listener, config).await
+}
 
-    let config = Config {
+/// Settings of an embedded server (also a base for tests).
+pub fn embedded_config(
+    bind_address: SocketAddr,
+    service_master_key: [u8; 32],
+    storage: config::StorageConfig,
+) -> Config {
+    Config {
         bind_address,
-        database_path: data_dir.join("identity.db"),
+        storage,
         service_master_key,
         jwt_issuer: "https://zid.zero.tech".to_string(),
         jwt_audience: "zero-vault".to_string(),
@@ -271,12 +283,16 @@ pub async fn serve_embedded(
         oauth_epic: None,
         cors_allowed_origins: vec![],
         trusted_proxies: vec![],
-    };
+    }
+}
 
+/// Build the state for `config` and serve it on `listener` until it fails.
+pub async fn serve(listener: tokio::net::TcpListener, config: Config) -> anyhow::Result<()> {
+    let bind_address = listener.local_addr()?;
     let state = Arc::new(AppState::new(config).await?);
     let app = create_router(state);
 
-    tracing::info!("Embedded identity server listening on {}", bind_address);
+    tracing::info!("Identity server listening on {}", bind_address);
 
     axum::serve(
         listener,

@@ -520,7 +520,7 @@ The system is composed of modular crates organized in three layers:
 | Crate | Layer | Purpose |
 |-------|-------|---------|
 | `zid-crypto` | Core | Cryptographic primitives (Ed25519, X25519, ML-DSA-65, ML-KEM-768, OPAQUE, HKDF, DIDs) |
-| `zid-storage` | Core | RocksDB abstraction layer with 35 column families |
+| `zid-storage` | Core | Storage interface with RocksDB (desktop, self-hosted) and encrypted Postgres (hosted) backends |
 | `zid-policy` | Domain | Policy engine for authorization and rate limiting |
 | `zid-identity-core` | Domain | Identity, Machine Key, and namespace management |
 | `zid-sessions` | Domain | Session and JWT token management |
@@ -572,7 +572,12 @@ The server starts on `http://127.0.0.1:9999` by default.
 |----------|----------|---------|-------------|
 | `SERVICE_MASTER_KEY` | Yes | - | 64-character hex string (32 bytes) for cryptographic operations |
 | `BIND_ADDRESS` | No | `127.0.0.1:9999` | Server bind address |
-| `DATABASE_PATH` | No | `./data/zid.db` | Path to RocksDB database |
+| `DATABASE_URL` | No | - | Postgres URL (Neon pooled URL on Vercel). When set, records are stored in Postgres with application-level encryption; TLS `verify-full` is enforced for non-loopback hosts |
+| `DATABASE_URL_UNPOOLED` | No | - | Direct Postgres URL used for migrations (required when `DATABASE_URL` is a Neon `-pooler` host) |
+| `DATABASE_POOL_MAX_CONNECTIONS` | No | `5` | Connection pool size per instance |
+| `DATABASE_MIGRATE_ON_START` | No | `true` | Apply migrations at startup (advisory-locked, safe with many instances) |
+| `DATABASE_PATH` | No | `./data/zid.db` | RocksDB directory, used when `DATABASE_URL` is unset |
+| `PORT` | No | - | Port to listen on all interfaces when `BIND_ADDRESS` is unset (hosting platforms) |
 | `RUN_MODE` | No | `prod` | Run mode (`dev` or `prod`) |
 | `JWT_ISSUER` | No | `https://zid.zero.tech` | JWT issuer claim |
 | `JWT_AUDIENCE` | No | `zero-vault` | JWT audience claim |
@@ -648,6 +653,11 @@ See `crates/zid-client/README.md` for complete client documentation.
 
 ### Testing
 
+Postgres-backed tests use `ZID_TEST_DATABASE_URL` when it is set (any Postgres
+server; each test creates its own database). Otherwise they start, or reuse, a
+local Docker container named `zid-test-postgres`; remove it with
+`docker rm -f zid-test-postgres`. No hosted database account is needed.
+
 ```bash
 # Run all unit tests
 cargo test --workspace
@@ -669,7 +679,7 @@ cargo test --test identity_creation -- --ignored --nocapture
 | `zid-policy` | 34 | Policy engine, rate limiting, authorization rules |
 | `zid-sessions` | 21 | JWT tokens, session lifecycle, introspection |
 | `zid-server` | 15 | API handlers, request context, validation |
-| `zid-storage` | 9 | RocksDB operations, column families |
+| `zid-storage` | 53 | RocksDB, Postgres and memory backends, encryption, column families |
 | `zid-integrations` | 8 | Webhooks, SSE events, external service integration |
 | **Total** | **287** | |
 

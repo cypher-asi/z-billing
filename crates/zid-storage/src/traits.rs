@@ -6,8 +6,10 @@ use serde::{de::DeserializeOwned, Serialize};
 
 /// Storage interface for key-value operations
 ///
-/// This trait abstracts the underlying storage implementation (RocksDB)
-/// to enable testing with mock implementations.
+/// This trait abstracts the underlying storage implementation (Postgres in
+/// production, memory in tests) to enable testing with mock implementations.
+/// Keys are ordered bytewise by their bincode encoding, which is what prefix
+/// scans rely on.
 #[async_trait]
 pub trait Storage: Send + Sync {
     /// Get a value by key from a column family
@@ -25,6 +27,23 @@ pub trait Storage: Send + Sync {
     where
         K: Serialize + Send + Sync,
         V: Serialize + Send + Sync;
+
+    /// Insert a key-value pair only if the key is absent.
+    ///
+    /// Returns `true` if this call stored the value. Implementations backed by
+    /// a shared database must make this atomic so concurrent instances agree
+    /// on one winner; this default is only atomic for a single writer.
+    async fn put_if_absent<K, V>(&self, cf: &str, key: &K, value: &V) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + Send + Sync,
+    {
+        if self.exists(cf, key).await? {
+            return Ok(false);
+        }
+        self.put(cf, key, value).await?;
+        Ok(true)
+    }
 
     /// Delete a key from a column family
     async fn delete<K>(&self, cf: &str, key: &K) -> Result<()>

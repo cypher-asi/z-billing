@@ -5,24 +5,20 @@ use std::time::Duration;
 pub const TEST_MASTER_KEY: &str =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-/// Test database path
-pub const TEST_DB_PATH: &str = "./data/zid-test.db";
-
 /// Server configuration for tests
 pub struct TestServer {
     process: Child,
 }
 
 impl TestServer {
-    /// Start the zid-server with test configuration
-    pub fn start() -> Result<Self, Box<dyn std::error::Error>> {
-        // Create database directory
-        std::fs::create_dir_all("./data")?;
+    /// Start the zid-server with test configuration on a fresh Postgres database
+    pub async fn start() -> Result<Self, Box<dyn std::error::Error>> {
+        let database_url = zid_storage::testing::fresh_database_url().await?;
 
         let process = Command::new("cargo")
-            .args(["run", "--bin", "zid-server"])
+            .args(["run", "-p", "zid-server", "--bin", "zid-server"])
             .env("SERVICE_MASTER_KEY", TEST_MASTER_KEY)
-            .env("DATABASE_PATH", TEST_DB_PATH)
+            .env("DATABASE_URL", database_url)
             .env("JWT_ISSUER", "https://test.zid.zero.tech")
             .env("JWT_AUDIENCE", "test-client")
             .env("RUST_LOG", "debug")
@@ -68,12 +64,8 @@ impl Drop for TestServer {
 /// Setup test environment variables
 pub fn setup_test_environment() -> Result<(), Box<dyn std::error::Error>> {
     std::env::set_var("SERVICE_MASTER_KEY", TEST_MASTER_KEY);
-    std::env::set_var("DATABASE_PATH", TEST_DB_PATH);
     std::env::set_var("JWT_ISSUER", "https://test.zid.zero.tech");
     std::env::set_var("JWT_AUDIENCE", "test-client");
-
-    // Create database directory
-    std::fs::create_dir_all("./data")?;
 
     Ok(())
 }

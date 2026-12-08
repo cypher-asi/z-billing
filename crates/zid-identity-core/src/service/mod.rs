@@ -348,11 +348,11 @@ mod tests {
     use super::*;
     use crate::traits::mocks::MockEventPublisher;
     use zid_policy::PolicyEngineImpl;
-    use zid_storage::RocksDbStorage;
+    use zid_storage::EncryptedStorage;
 
     #[tokio::test]
     async fn test_create_identity() {
-        let storage: Arc<RocksDbStorage> = Arc::new(RocksDbStorage::open_test().unwrap());
+        let storage: Arc<EncryptedStorage> = Arc::new(EncryptedStorage::open_test().unwrap());
         let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
         let events = Arc::new(MockEventPublisher);
         let service = IdentityCoreService::new(policy, events, storage);
@@ -367,7 +367,7 @@ mod tests {
 
     #[tokio::test]
     async fn create_identity_rejects_a_signature_for_another_machine() {
-        let storage: Arc<RocksDbStorage> = Arc::new(RocksDbStorage::open_test().unwrap());
+        let storage: Arc<EncryptedStorage> = Arc::new(EncryptedStorage::open_test().unwrap());
         let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
         let service = IdentityCoreService::new(policy, Arc::new(MockEventPublisher), storage);
 

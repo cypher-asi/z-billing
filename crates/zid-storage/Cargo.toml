@@ -6,9 +6,21 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+# Test support: fresh Postgres databases for tests (env URL or local Docker).
+testing = ["dep:uuid"]
+
 [dependencies]
-# Database
+# Database: RocksDB (embedded/self-hosted) and Postgres (hosted)
 rocksdb = { workspace = true }
+sqlx = { workspace = true }
+
+# Encryption of stored values and keyed lookup hashes
+chacha20poly1305 = { workspace = true }
+hkdf = { workspace = true }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+zeroize = { workspace = true }
 
 # Async
 tokio = { workspace = true }
@@ -21,16 +33,15 @@ serde = { workspace = true }
 # Error handling
 thiserror = { workspace = true }
 
-# UUID
-uuid = { workspace = true }
+# UUID (test database names)
+uuid = { workspace = true, optional = true }
 
 # Tracing
 tracing = { workspace = true }
 
-# Testing utilities (needed by other crates' tests)
-tempfile = { workspace = true }
-
 [dev-dependencies]
+uuid = { workspace = true }
+tempfile = { workspace = true }
 
 [lib]
 name = "zid_storage"

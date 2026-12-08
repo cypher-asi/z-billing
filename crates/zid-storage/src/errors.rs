@@ -33,6 +33,22 @@ pub enum StorageError {
     #[error("Transaction error: {0}")]
     TransactionError(String),
 
+    /// Encryption, decryption or key derivation failed
+    #[error("Storage encryption error: {0}")]
+    Crypto(String),
+
+    /// Invalid storage configuration (connection URL, TLS, pool settings)
+    #[error("Storage configuration error: {0}")]
+    Config(String),
+
+    /// A storage operation did not finish in time
+    #[error("Storage operation timed out: {0}")]
+    Timeout(String),
+
+    /// Schema migration failed
+    #[error("Storage migration error: {0}")]
+    Migration(String),
+
     /// IO error
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),

@@ -93,7 +93,7 @@ async fn test_identity_creation_flow() -> Result<(), Box<dyn std::error::Error>>
     let request = build_create_identity_request(identity_id, machine_id)?;
 
     println!("=== Starting Server ===");
-    let server = TestServer::start()?;
+    let server = TestServer::start().await?;
     server.wait_for_ready().await?;
     println!("✓ Server is ready\n");
 

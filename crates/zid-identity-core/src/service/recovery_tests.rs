@@ -5,7 +5,7 @@ use zid_crypto::{
     canonicalize_recovery_message, sign_as_identity, IdentitySigningKey, SignaturePurpose,
 };
 use zid_policy::PolicyEngineImpl;
-use zid_storage::RocksDbStorage;
+use zid_storage::EncryptedStorage;
 
 use super::{check_timestamp, RECOVERY_MAX_SKEW_SECS};
 use crate::errors::IdentityCoreError;
@@ -14,10 +14,10 @@ use crate::traits::{mocks::MockEventPublisher, IdentityCore};
 use crate::types::*;
 
 type Service =
-    IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MockEventPublisher, RocksDbStorage>;
+    IdentityCoreService<PolicyEngineImpl<EncryptedStorage>, MockEventPublisher, EncryptedStorage>;
 
 fn service() -> Service {
-    let storage = Arc::new(RocksDbStorage::open_test().unwrap());
+    let storage = Arc::new(EncryptedStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
     IdentityCoreService::new(policy, Arc::new(MockEventPublisher), storage)
 }

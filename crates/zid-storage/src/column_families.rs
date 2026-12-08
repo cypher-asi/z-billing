@@ -1,6 +1,9 @@
-//! RocksDB column family definitions.
+//! Column family (logical keyspace) names.
 //!
-//! As specified in 01-overview.md § 9.1
+//! Every record lives in one column family; the storage layer rejects names
+//! not listed in [`all_column_families`]. Column families listed in
+//! [`HASHED_KEY_COLUMN_FAMILIES`] keep user identifiers in their keys and are
+//! stored under a keyed hash instead of the plain key.
 
 /// Identity records: identity_id → Identity
 pub const CF_IDENTITIES: &str = "identities";
@@ -106,6 +109,34 @@ pub const CF_RATE_LIMITS: &str = "rate_limits";
 /// OPAQUE ServerSetup blob: "setup" → encrypted ServerSetup
 pub const CF_OPAQUE_SERVER_SETUP: &str = "opaque_server_setup";
 
+/// OPAQUE login state between login start and finish: login_id → state (TTL)
+pub const CF_OPAQUE_LOGIN_STATE: &str = "opaque_login_state";
+
+/// Column families whose keys contain user identifiers (email addresses,
+/// OAuth subject ids, wallet addresses, client IPs).
+///
+/// Their keys are stored as `HMAC-SHA256(lookup_key, cf || key)`, with the
+/// original key sealed inside the value so scans can still return it.
+/// Prefix scans on them read the whole column family, so only point-lookup
+/// column families belong here.
+pub const HASHED_KEY_COLUMN_FAMILIES: &[&str] = &[
+    CF_AUTH_LINKS_BY_METHOD,
+    CF_OAUTH_LINKS,
+    CF_WALLET_CREDENTIALS,
+    CF_WALLET_CREDENTIALS_BY_IDENTITY,
+    CF_RATE_LIMITS,
+];
+
+/// Whether the keys of `cf` are stored as keyed hashes.
+pub fn is_hashed_key_column_family(cf: &str) -> bool {
+    HASHED_KEY_COLUMN_FAMILIES.contains(&cf)
+}
+
+/// Whether `cf` is a known column family.
+pub fn is_known_column_family(cf: &str) -> bool {
+    all_column_families().contains(&cf)
+}
+
 /// Get all column family names
 pub fn all_column_families() -> Vec<&'static str> {
     vec![
@@ -143,6 +174,7 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_REPUTATION,
         CF_RATE_LIMITS,
         CF_OPAQUE_SERVER_SETUP,
+        CF_OPAQUE_LOGIN_STATE,
     ]
 }
 
@@ -164,5 +196,14 @@ mod tests {
         for cf in &cfs {
             assert!(unique.insert(cf), "Duplicate column family: {}", cf);
         }
+    }
+
+    #[test]
+    fn hashed_key_column_families_are_known() {
+        for cf in HASHED_KEY_COLUMN_FAMILIES {
+            assert!(is_known_column_family(cf), "{cf} is not a column family");
+        }
+        assert!(is_hashed_key_column_family(CF_AUTH_LINKS_BY_METHOD));
+        assert!(!is_hashed_key_column_family(CF_SESSIONS_BY_IDENTITY));
     }
 }

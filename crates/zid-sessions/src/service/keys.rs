@@ -49,11 +49,11 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
 
     /// Load all signing keys from database
     pub(super) async fn load_signing_keys(&self) -> Result<Vec<JwtSigningKey>> {
-        // Scan the signing keys column family to get all stored keys
-        let prefix = String::new();
+        // Every stored key. (A `String::new()` prefix matched nothing: its
+        // bincode form is eight zero bytes, so each start stored a new key.)
         let keys = self
             .storage
-            .get_by_prefix::<String, JwtSigningKey>(CF_SIGNING_KEYS, &prefix)
+            .scan_all::<JwtSigningKey>(CF_SIGNING_KEYS)
             .await?;
 
         // Extract just the values

@@ -202,7 +202,7 @@ impl Default for RateLimiter {
 use async_trait::async_trait;
 use zid_storage::Storage;
 
-/// Persistent rate limiter that stores state in RocksDB
+/// Persistent rate limiter that stores state in the shared storage
 ///
 /// Uses a write-through cache strategy:
 /// - In-memory cache for fast lookups

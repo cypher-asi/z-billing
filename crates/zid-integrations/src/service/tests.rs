@@ -2,11 +2,11 @@
 
 use super::*;
 use tempfile::TempDir;
-use zid_storage::RocksDbStorage;
+use zid_storage::EncryptedStorage;
 
-async fn create_test_service() -> (IntegrationsService<RocksDbStorage>, TempDir) {
+async fn create_test_service() -> (IntegrationsService<EncryptedStorage>, TempDir) {
     let temp_dir = TempDir::new().unwrap();
-    let storage = RocksDbStorage::open(temp_dir.path()).unwrap();
+    let storage = EncryptedStorage::open_test().unwrap();
     let service = IntegrationsService::new(Arc::new(storage));
     (service, temp_dir)
 }

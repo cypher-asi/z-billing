@@ -113,3 +113,17 @@ fn test_jwt_encode_decode() {
     assert_eq!(decoded.claims.iss, claims.iss);
     assert_eq!(decoded.claims.sub, claims.sub);
 }
+
+#[tokio::test]
+async fn restarting_the_service_reuses_the_stored_signing_key() {
+    use super::helpers::*;
+    use zid_storage::{Storage, CF_SIGNING_KEYS};
+
+    let (storage, _dir) = create_test_storage();
+    let identity = create_test_identity_service(storage.clone());
+    create_test_session_service(storage.clone(), identity.clone()).await;
+    create_test_session_service(storage.clone(), identity).await;
+
+    let keys: Vec<(Vec<u8>, JwtSigningKey)> = storage.scan_all(CF_SIGNING_KEYS).await.unwrap();
+    assert_eq!(keys.len(), 1, "each start must not store another key");
+}

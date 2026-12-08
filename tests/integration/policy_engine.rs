@@ -20,7 +20,7 @@ use zid_policy::{
     capabilities, IdentityStatus as PolicyIdentityStatus, Operation, PolicyContext, PolicyEngine,
     PolicyEngineImpl, RateLimitConfig, Verdict,
 };
-use zid_storage::RocksDbStorage;
+use zid_storage::{testing::postgres_test_storage, EncryptedStorage};
 
 /// Mock event publisher for tests
 struct MockEventPublisher;
@@ -36,15 +36,15 @@ impl zid_identity_core::EventPublisher for MockEventPublisher {
 }
 
 type TestService =
-    IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MockEventPublisher, RocksDbStorage>;
+    IdentityCoreService<PolicyEngineImpl<EncryptedStorage>, MockEventPublisher, EncryptedStorage>;
 
-/// Helper to create test infrastructure
-fn create_test_infrastructure() -> (
-    Arc<RocksDbStorage>,
-    Arc<PolicyEngineImpl<RocksDbStorage>>,
+/// Helper to create test infrastructure on a fresh Postgres database
+async fn create_test_infrastructure() -> (
+    Arc<EncryptedStorage>,
+    Arc<PolicyEngineImpl<EncryptedStorage>>,
     TestService,
 ) {
-    let storage = Arc::new(RocksDbStorage::open_test().unwrap());
+    let storage = Arc::new(postgres_test_storage().await.unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
     let events = Arc::new(MockEventPublisher);
     let service = IdentityCoreService::new(Arc::clone(&policy), events, Arc::clone(&storage));
@@ -126,7 +126,7 @@ async fn create_test_identity(service: &TestService) -> (Uuid, Uuid, NeuralKey) 
 
 #[tokio::test]
 async fn test_policy_blocks_frozen_identity() {
-    let (_storage, policy, service) = create_test_infrastructure();
+    let (_storage, policy, service) = create_test_infrastructure().await;
     let (identity_id, machine_id, _) = create_test_identity(&service).await;
 
     // Verify identity is active
@@ -159,7 +159,7 @@ async fn test_policy_blocks_frozen_identity() {
 
 #[tokio::test]
 async fn test_policy_blocks_disabled_identity() {
-    let (_storage, policy, _service) = create_test_infrastructure();
+    let (_storage, policy, _service) = create_test_infrastructure().await;
 
     let context = PolicyContext {
         identity_id: Uuid::new_v4(),
@@ -186,7 +186,7 @@ async fn test_policy_blocks_disabled_identity() {
 
 #[tokio::test]
 async fn test_policy_blocks_revoked_machine() {
-    let (_storage, policy, _service) = create_test_infrastructure();
+    let (_storage, policy, _service) = create_test_infrastructure().await;
 
     let context = PolicyContext {
         identity_id: Uuid::new_v4(),
@@ -213,7 +213,7 @@ async fn test_policy_blocks_revoked_machine() {
 
 #[tokio::test]
 async fn test_policy_blocks_insufficient_capabilities() {
-    let (_storage, policy, _service) = create_test_infrastructure();
+    let (_storage, policy, _service) = create_test_infrastructure().await;
 
     // Try to enroll a machine with only AUTHENTICATE capability
     // (EnrollMachine requires AUTHENTICATE | SIGN | ENROLL)
@@ -242,7 +242,7 @@ async fn test_policy_blocks_insufficient_capabilities() {
 
 #[tokio::test]
 async fn test_policy_allows_sufficient_capabilities() {
-    let (_storage, policy, _service) = create_test_infrastructure();
+    let (_storage, policy, _service) = create_test_infrastructure().await;
 
     // Try to enroll a machine with all required capabilities
     let context = PolicyContext {
@@ -271,7 +271,7 @@ async fn test_policy_allows_sufficient_capabilities() {
 
 #[tokio::test]
 async fn test_policy_blocks_inactive_namespace() {
-    let (_storage, policy, _service) = create_test_infrastructure();
+    let (_storage, policy, _service) = create_test_infrastructure().await;
 
     let context = PolicyContext {
         identity_id: Uuid::new_v4(),
@@ -298,7 +298,7 @@ async fn test_policy_blocks_inactive_namespace() {
 
 #[tokio::test]
 async fn test_rate_limit_after_failures() {
-    let (_storage, policy, _service) = create_test_infrastructure();
+    let (_storage, policy, _service) = create_test_infrastructure().await;
     let identity_id = Uuid::new_v4();
 
     // Record multiple failed attempts
@@ -334,7 +334,7 @@ async fn test_rate_limit_after_failures() {
 
 #[tokio::test]
 async fn test_reputation_decreases_after_failures() {
-    let (_storage, policy, _service) = create_test_infrastructure();
+    let (_storage, policy, _service) = create_test_infrastructure().await;
     let identity_id = Uuid::new_v4();
 
     // Initial reputation should be neutral (50)
@@ -366,7 +366,7 @@ async fn test_reputation_decreases_after_failures() {
 
 #[tokio::test]
 async fn test_configurable_rate_limits() {
-    let storage = Arc::new(RocksDbStorage::open_test().unwrap());
+    let storage = Arc::new(postgres_test_storage().await.unwrap());
 
     // Create engine with strict rate limits
     let config = RateLimitConfig {
@@ -394,7 +394,7 @@ async fn test_configurable_rate_limits() {
 
 #[tokio::test]
 async fn test_evaluation_priority_frozen_over_others() {
-    let (_storage, policy, _service) = create_test_infrastructure();
+    let (_storage, policy, _service) = create_test_infrastructure().await;
 
     // Set multiple deny conditions, frozen should take priority
     let context = PolicyContext {
@@ -423,7 +423,7 @@ async fn test_evaluation_priority_frozen_over_others() {
 
 #[tokio::test]
 async fn test_approvals_required_for_critical_operations() {
-    let (_storage, policy, _service) = create_test_infrastructure();
+    let (_storage, policy, _service) = create_test_infrastructure().await;
 
     // UnfreezeIdentity requires 2 approvals
     let context = PolicyContext {

@@ -26,25 +26,14 @@ pub use identity_creation::IdentityCreationResponse;
 // Re-export cleanup utilities
 pub use cleanup::{start_cleanup_task, CleanupStats, DEFAULT_CLEANUP_INTERVAL_SECS};
 
-/// Column family names
-/// Column family name for challenge storage
-const CF_CHALLENGES: &str = "challenges";
-/// Column family name for used nonces (replay prevention)
-const CF_USED_NONCES: &str = "used_nonces";
-/// Column family name for email/password credentials
-const CF_AUTH_CREDENTIALS: &str = "auth_credentials";
-/// Column family name for OAuth state tracking (CSRF protection)
-const CF_OAUTH_STATES: &str = "oauth_states";
-/// Column family name for OAuth provider links
-const CF_OAUTH_LINKS: &str = "oauth_links";
-/// Column family name for OAuth link index by identity
-const CF_OAUTH_LINKS_BY_IDENTITY: &str = "oauth_links_by_identity";
-/// Column family name for wallet credentials
-const CF_WALLET_CREDENTIALS: &str = "wallet_credentials";
-/// Column family name for wallet credential index by identity
-const CF_WALLET_CREDENTIALS_BY_IDENTITY: &str = "wallet_credentials_by_identity";
-/// Column family name for ephemeral OPAQUE login state (60-second TTL)
-pub(crate) const CF_OPAQUE_LOGIN_STATE: &str = "opaque_login_state";
+// Column families, shared with the storage schema so every name used here
+// is one the storage layer accepts.
+pub(crate) use zid_storage::column_families::{
+    CF_AUTH_CREDENTIALS, CF_CHALLENGES, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY,
+    CF_OAUTH_STATES, CF_OPAQUE_LOGIN_STATE, CF_USED_NONCES, CF_WALLET_CREDENTIALS,
+    CF_WALLET_CREDENTIALS_BY_IDENTITY,
+};
+
 /// OAuth provider configuration
 #[derive(Debug, Clone)]
 pub struct OAuthProviderConfig {

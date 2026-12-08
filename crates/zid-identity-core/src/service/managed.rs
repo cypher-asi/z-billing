@@ -301,15 +301,15 @@ mod tests {
         let method_id = "google-user-123";
 
         let id1 = IdentityCoreService::<
-            zid_policy::PolicyEngineImpl<zid_storage::RocksDbStorage>,
+            zid_policy::PolicyEngineImpl<zid_storage::EncryptedStorage>,
             crate::traits::mocks::MockEventPublisher,
-            zid_storage::RocksDbStorage,
+            zid_storage::EncryptedStorage,
         >::derive_managed_identity_id(method_type, method_id);
 
         let id2 = IdentityCoreService::<
-            zid_policy::PolicyEngineImpl<zid_storage::RocksDbStorage>,
+            zid_policy::PolicyEngineImpl<zid_storage::EncryptedStorage>,
             crate::traits::mocks::MockEventPublisher,
-            zid_storage::RocksDbStorage,
+            zid_storage::EncryptedStorage,
         >::derive_managed_identity_id(method_type, method_id);
 
         assert_eq!(id1, id2);
@@ -318,15 +318,15 @@ mod tests {
     #[test]
     fn test_derive_managed_identity_id_different_methods() {
         let id1 = IdentityCoreService::<
-            zid_policy::PolicyEngineImpl<zid_storage::RocksDbStorage>,
+            zid_policy::PolicyEngineImpl<zid_storage::EncryptedStorage>,
             crate::traits::mocks::MockEventPublisher,
-            zid_storage::RocksDbStorage,
+            zid_storage::EncryptedStorage,
         >::derive_managed_identity_id("oauth:google", "user-123");
 
         let id2 = IdentityCoreService::<
-            zid_policy::PolicyEngineImpl<zid_storage::RocksDbStorage>,
+            zid_policy::PolicyEngineImpl<zid_storage::EncryptedStorage>,
             crate::traits::mocks::MockEventPublisher,
-            zid_storage::RocksDbStorage,
+            zid_storage::EncryptedStorage,
         >::derive_managed_identity_id("email", "user@test.com");
 
         assert_ne!(id1, id2);
@@ -347,9 +347,9 @@ mod tests {
         };
 
         let result = IdentityCoreService::<
-            zid_policy::PolicyEngineImpl<zid_storage::RocksDbStorage>,
+            zid_policy::PolicyEngineImpl<zid_storage::EncryptedStorage>,
             crate::traits::mocks::MockEventPublisher,
-            zid_storage::RocksDbStorage,
+            zid_storage::EncryptedStorage,
         >::check_ceremony_allowed(&identity, "freeze");
 
         assert!(result.is_err());
@@ -370,9 +370,9 @@ mod tests {
         };
 
         let result = IdentityCoreService::<
-            zid_policy::PolicyEngineImpl<zid_storage::RocksDbStorage>,
+            zid_policy::PolicyEngineImpl<zid_storage::EncryptedStorage>,
             crate::traits::mocks::MockEventPublisher,
-            zid_storage::RocksDbStorage,
+            zid_storage::EncryptedStorage,
         >::check_ceremony_allowed(&identity, "freeze");
 
         assert!(result.is_ok());

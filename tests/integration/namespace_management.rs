@@ -160,7 +160,7 @@ async fn test_namespace_creation_flow() -> Result<(), Box<dyn std::error::Error>
     println!("=== Namespace Creation Flow Test ===\n");
 
     setup_test_environment()?;
-    let server = TestServer::start()?;
+    let server = TestServer::start().await?;
     server.wait_for_ready().await?;
     println!("✓ Server is ready\n");
 
@@ -217,7 +217,7 @@ async fn test_add_and_remove_member_flow() -> Result<(), Box<dyn std::error::Err
     println!("=== Add and Remove Member Flow Test ===\n");
 
     setup_test_environment()?;
-    let server = TestServer::start()?;
+    let server = TestServer::start().await?;
     server.wait_for_ready().await?;
 
     // Create owner
@@ -335,7 +335,7 @@ async fn test_namespace_role_permissions() -> Result<(), Box<dyn std::error::Err
     println!("=== Namespace Role Permissions Test ===\n");
 
     setup_test_environment()?;
-    let server = TestServer::start()?;
+    let server = TestServer::start().await?;
     server.wait_for_ready().await?;
 
     // Create owner
@@ -396,7 +396,9 @@ async fn test_namespace_role_permissions() -> Result<(), Box<dyn std::error::Err
         .send()
         .await?;
 
-    assert!(response.status().is_client_error());
+    let status = response.status();
+    let body = response.text().await?;
+    assert!(status.is_client_error(), "{status}: {body}");
     println!("✓ Regular member cannot add new members (permission denied)");
 
     // Test: Regular member cannot update namespace
@@ -435,7 +437,7 @@ async fn test_namespace_deactivation_flow() -> Result<(), Box<dyn std::error::Er
     println!("=== Namespace Deactivation Flow Test ===\n");
 
     setup_test_environment()?;
-    let server = TestServer::start()?;
+    let server = TestServer::start().await?;
     server.wait_for_ready().await?;
 
     let (_owner_id, owner_token) = create_identity_and_login().await?;

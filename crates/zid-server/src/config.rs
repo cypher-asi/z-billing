@@ -1,6 +1,9 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use zid_storage::PostgresConfig;
+
+use crate::database_config::storage_config_from_env;
 
 /// OAuth provider configuration
 #[derive(Clone)]
@@ -27,8 +30,8 @@ pub struct Config {
     /// Address to bind the server to
     pub bind_address: SocketAddr,
 
-    /// Path to RocksDB database
-    pub database_path: PathBuf,
+    /// Where records are stored (Postgres for deployed servers)
+    pub storage: StorageConfig,
 
     /// Service master key (hex-encoded 32 bytes)
     pub service_master_key: [u8; 32],
@@ -58,6 +61,17 @@ pub struct Config {
     pub trusted_proxies: Vec<IpAddr>,
 }
 
+/// Where the server keeps its records: Postgres with application-level
+/// encryption when `DATABASE_URL` is set (hosted), else RocksDB (desktop and
+/// self-hosted). See `zid_storage` for the design.
+#[derive(Debug, Clone)]
+pub enum StorageConfig {
+    /// Postgres (Neon in production), from the `DATABASE_*` variables.
+    Postgres(PostgresConfig),
+    /// RocksDB directory: desktop embedded server and self-hosted servers.
+    RocksDb(PathBuf),
+}
+
 /// Runtime mode selection for safety-sensitive defaults
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunMode {
@@ -82,7 +96,7 @@ impl Config {
         let run_mode = RunMode::from_env()?;
 
         let bind_address = Self::load_bind_address()?;
-        let database_path = Self::load_database_path();
+        let storage = storage_config_from_env(|name| std::env::var(name).ok())?;
         let service_master_key = Self::load_service_master_key(run_mode)?;
         let jwt_issuer = Self::load_jwt_issuer();
         let jwt_audience = Self::load_jwt_audience();
@@ -94,7 +108,7 @@ impl Config {
 
         Ok(Config {
             bind_address,
-            database_path,
+            storage,
             service_master_key,
             jwt_issuer,
             jwt_audience,
@@ -109,16 +123,10 @@ impl Config {
     }
 
     fn load_bind_address() -> Result<SocketAddr> {
-        std::env::var("BIND_ADDRESS")
-            .unwrap_or_else(|_| "127.0.0.1:9999".to_string())
-            .parse()
-            .map_err(Into::into)
-    }
-
-    fn load_database_path() -> PathBuf {
-        std::env::var("DATABASE_PATH")
-            .unwrap_or_else(|_| "./data/zid.db".to_string())
-            .into()
+        bind_address_from(
+            std::env::var("BIND_ADDRESS").ok(),
+            std::env::var("PORT").ok(),
+        )
     }
 
     fn load_service_master_key(run_mode: RunMode) -> Result<[u8; 32]> {
@@ -240,9 +248,46 @@ impl Config {
     }
 }
 
+/// `BIND_ADDRESS` wins; else `PORT` (set by hosting platforms) binds all
+/// interfaces on that port; else the local default `127.0.0.1:9999`.
+fn bind_address_from(bind_address: Option<String>, port: Option<String>) -> Result<SocketAddr> {
+    let non_empty = |value: Option<String>| value.filter(|v| !v.trim().is_empty());
+    if let Some(address) = non_empty(bind_address) {
+        return address
+            .trim()
+            .parse()
+            .with_context(|| format!("BIND_ADDRESS is not a socket address: {address}"));
+    }
+    if let Some(port) = non_empty(port) {
+        let port: u16 = port
+            .trim()
+            .parse()
+            .with_context(|| format!("PORT is not a port number: {port}"))?;
+        return Ok(SocketAddr::from(([0, 0, 0, 0], port)));
+    }
+    Ok(SocketAddr::from(([127, 0, 0, 1], 9999)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bind_address_prefers_bind_address_then_port() {
+        let some = |v: &str| Some(v.to_string());
+        let cases = [
+            (None, None, "127.0.0.1:9999"),
+            (None, some("3000"), "0.0.0.0:3000"),
+            (some("127.0.0.1:8080"), some("3000"), "127.0.0.1:8080"),
+            (some(""), some("3000"), "0.0.0.0:3000"),
+        ];
+        for (bind, port, expected) in cases {
+            let address = bind_address_from(bind, port).unwrap();
+            assert_eq!(address.to_string(), expected);
+        }
+        assert!(bind_address_from(None, some("http")).is_err());
+        assert!(bind_address_from(some("nope"), None).is_err());
+    }
 
     #[test]
     fn test_oauth_provider_config_debug_redacts_secret() {

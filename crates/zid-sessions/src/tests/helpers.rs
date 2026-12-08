@@ -7,7 +7,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 use zid_identity_core::{IdentityCore, IdentityCoreService};
 use zid_policy::PolicyEngineImpl;
-use zid_storage::RocksDbStorage;
+use zid_storage::EncryptedStorage;
 
 /// Mock event publisher for tests
 pub struct MockIdentityCoreEventPublisher;
@@ -23,20 +23,21 @@ impl zid_identity_core::EventPublisher for MockIdentityCoreEventPublisher {
 }
 
 pub type TestIdentityService = IdentityCoreService<
-    PolicyEngineImpl<RocksDbStorage>,
+    PolicyEngineImpl<EncryptedStorage>,
     MockIdentityCoreEventPublisher,
-    RocksDbStorage,
+    EncryptedStorage,
 >;
 
-/// Helper to create test storage
-pub fn create_test_storage() -> (Arc<RocksDbStorage>, TempDir) {
+/// Helper to create test storage (in memory; the directory is kept for
+/// callers that hold it for the test's lifetime)
+pub fn create_test_storage() -> (Arc<EncryptedStorage>, TempDir) {
     let temp_dir = tempfile::tempdir().unwrap();
-    let db = RocksDbStorage::open(temp_dir.path()).unwrap();
+    let db = EncryptedStorage::open_test().unwrap();
     (Arc::new(db), temp_dir)
 }
 
 /// Helper to create test identity service
-pub fn create_test_identity_service(storage: Arc<RocksDbStorage>) -> Arc<TestIdentityService> {
+pub fn create_test_identity_service(storage: Arc<EncryptedStorage>) -> Arc<TestIdentityService> {
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
     let event_publisher = Arc::new(MockIdentityCoreEventPublisher);
     Arc::new(IdentityCoreService::new(policy, event_publisher, storage))
@@ -44,9 +45,9 @@ pub fn create_test_identity_service(storage: Arc<RocksDbStorage>) -> Arc<TestIde
 
 /// Helper to create test session service
 pub async fn create_test_session_service(
-    storage: Arc<RocksDbStorage>,
+    storage: Arc<EncryptedStorage>,
     identity_core: Arc<TestIdentityService>,
-) -> SessionService<RocksDbStorage, TestIdentityService, NoOpEventPublisher> {
+) -> SessionService<EncryptedStorage, TestIdentityService, NoOpEventPublisher> {
     let service_master_key = [42u8; 32];
     let issuer = "zid.test".to_string();
     let default_audience = vec!["zero-vault.test".to_string()];

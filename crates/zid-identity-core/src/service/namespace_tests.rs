@@ -5,12 +5,12 @@ use crate::traits::mocks::MockEventPublisher;
 use std::sync::Arc;
 use uuid::Uuid;
 use zid_policy::PolicyEngineImpl;
-use zid_storage::RocksDbStorage;
+use zid_storage::EncryptedStorage;
 
 // Helper to create a test service
 fn create_test_service(
-) -> IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MockEventPublisher, RocksDbStorage> {
-    let storage = Arc::new(RocksDbStorage::open_test().unwrap());
+) -> IdentityCoreService<PolicyEngineImpl<EncryptedStorage>, MockEventPublisher, EncryptedStorage> {
+    let storage = Arc::new(EncryptedStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
     let events = Arc::new(MockEventPublisher);
     IdentityCoreService::new(policy, events, storage)
@@ -19,9 +19,9 @@ fn create_test_service(
 // Helper to create a test identity
 async fn create_test_identity(
     service: &IdentityCoreService<
-        PolicyEngineImpl<RocksDbStorage>,
+        PolicyEngineImpl<EncryptedStorage>,
         MockEventPublisher,
-        RocksDbStorage,
+        EncryptedStorage,
     >,
 ) -> Uuid {
     let request = super::test_support::create_identity_request();

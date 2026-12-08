@@ -1,0 +1,182 @@
+//! Postgres backend (Neon in production).
+//!
+//! All records live in one table, `zid_kv(cf, key, value, updated_at)`, with
+//! primary key `(cf, key)`; see `migrations/`. Every query is bounded by
+//! [`PostgresConfig::operation_timeout`].
+//!
+//! Migrations are embedded in the binary and run by [`migrate`] over one
+//! direct connection. sqlx takes a Postgres advisory lock for the run, so
+//! instances that start together apply each migration exactly once; the
+//! others wait for the lock and then find nothing left to do.
+
+mod config;
+
+pub use config::{PostgresConfig, DEFAULT_MAX_CONNECTIONS};
+
+use super::{prefix_upper_bound, BatchOp, KvBackend};
+use crate::errors::{Result, StorageError};
+use async_trait::async_trait;
+use sqlx::migrate::Migrator;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::PgPool;
+use std::future::Future;
+use std::time::Duration;
+
+static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+/// Generous bound for a whole migration run, lock wait included.
+const MIGRATION_TIMEOUT: Duration = Duration::from_secs(120);
+
+const SQL_GET: &str = "SELECT value FROM zid_kv WHERE cf = $1 AND key = $2";
+const SQL_PUT: &str = "INSERT INTO zid_kv (cf, key, value) VALUES ($1, $2, $3) \
+     ON CONFLICT (cf, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()";
+const SQL_PUT_IF_ABSENT: &str = "INSERT INTO zid_kv (cf, key, value) VALUES ($1, $2, $3) \
+     ON CONFLICT (cf, key) DO NOTHING";
+const SQL_DELETE: &str = "DELETE FROM zid_kv WHERE cf = $1 AND key = $2";
+const SQL_EXISTS: &str = "SELECT EXISTS (SELECT 1 FROM zid_kv WHERE cf = $1 AND key = $2)";
+const SQL_SCAN: &str = "SELECT key, value FROM zid_kv \
+     WHERE cf = $1 AND key >= $2 AND ($3::bytea IS NULL OR key < $3) ORDER BY key";
+
+/// Apply the embedded migrations (idempotent, safe to run concurrently).
+pub async fn migrate(config: &PostgresConfig) -> Result<()> {
+    let options = config.migration_options()?;
+    let run = async {
+        // One connection: the advisory lock and the migrations share it.
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .map_err(|e| StorageError::Migration(format!("connect: {e}")))?;
+        let result = MIGRATOR
+            .run(&pool)
+            .await
+            .map_err(|e| StorageError::Migration(e.to_string()));
+        pool.close().await;
+        result
+    };
+    tokio::time::timeout(MIGRATION_TIMEOUT, run)
+        .await
+        .map_err(|_| StorageError::Timeout("database migrations".into()))?
+}
+
+/// Byte store over a Postgres connection pool.
+#[derive(Debug, Clone)]
+pub struct PostgresBackend {
+    pool: PgPool,
+    operation_timeout: Duration,
+}
+
+impl PostgresBackend {
+    /// Build the pool and, if configured, run migrations first.
+    pub async fn connect(config: &PostgresConfig) -> Result<Self> {
+        if config.migrate_on_connect {
+            migrate(config).await?;
+        }
+        Ok(Self {
+            pool: config.pool()?,
+            operation_timeout: config.operation_timeout,
+        })
+    }
+
+    /// Close every pooled connection.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
+    async fn timed<T, F>(&self, what: &str, cf: &str, operation: F) -> Result<T>
+    where
+        F: Future<Output = std::result::Result<T, sqlx::Error>> + Send,
+    {
+        match tokio::time::timeout(self.operation_timeout, operation).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(e)) => Err(StorageError::Database(format!("{what} in {cf}: {e}"))),
+            Err(_) => Err(StorageError::Timeout(format!("{what} in {cf}"))),
+        }
+    }
+
+    async fn apply_batch(&self, ops: Vec<BatchOp>) -> std::result::Result<(), sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        for op in &ops {
+            match op {
+                BatchOp::Put { cf, key, value } => {
+                    sqlx::query(SQL_PUT)
+                        .bind(cf)
+                        .bind(key)
+                        .bind(value)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                BatchOp::Delete { cf, key } => {
+                    sqlx::query(SQL_DELETE)
+                        .bind(cf)
+                        .bind(key)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+        }
+        tx.commit().await
+    }
+}
+
+#[async_trait]
+impl KvBackend for PostgresBackend {
+    async fn get(&self, cf: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
+        let query = sqlx::query_scalar::<_, Vec<u8>>(SQL_GET)
+            .bind(cf)
+            .bind(key)
+            .fetch_optional(&self.pool);
+        self.timed("get", cf, query).await
+    }
+
+    async fn put(&self, cf: &str, key: &[u8], value: &[u8]) -> Result<()> {
+        let query = sqlx::query(SQL_PUT)
+            .bind(cf)
+            .bind(key)
+            .bind(value)
+            .execute(&self.pool);
+        self.timed("put", cf, query).await.map(|_| ())
+    }
+
+    async fn put_if_absent(&self, cf: &str, key: &[u8], value: &[u8]) -> Result<bool> {
+        let query = sqlx::query(SQL_PUT_IF_ABSENT)
+            .bind(cf)
+            .bind(key)
+            .bind(value)
+            .execute(&self.pool);
+        let result = self.timed("put_if_absent", cf, query).await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn delete(&self, cf: &str, key: &[u8]) -> Result<()> {
+        let query = sqlx::query(SQL_DELETE)
+            .bind(cf)
+            .bind(key)
+            .execute(&self.pool);
+        self.timed("delete", cf, query).await.map(|_| ())
+    }
+
+    async fn exists(&self, cf: &str, key: &[u8]) -> Result<bool> {
+        let query = sqlx::query_scalar::<_, bool>(SQL_EXISTS)
+            .bind(cf)
+            .bind(key)
+            .fetch_one(&self.pool);
+        self.timed("exists", cf, query).await
+    }
+
+    async fn scan_prefix(&self, cf: &str, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        let query = sqlx::query_as::<_, (Vec<u8>, Vec<u8>)>(SQL_SCAN)
+            .bind(cf)
+            .bind(prefix)
+            .bind(prefix_upper_bound(prefix))
+            .fetch_all(&self.pool);
+        self.timed("scan", cf, query).await
+    }
+
+    async fn write_batch(&self, ops: Vec<BatchOp>) -> Result<()> {
+        self.timed("batch", "batch", self.apply_batch(ops)).await
+    }
+}
+
+#[cfg(test)]
+mod tests;

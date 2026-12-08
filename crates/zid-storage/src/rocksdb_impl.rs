@@ -1,4 +1,10 @@
 //! RocksDB storage implementation.
+//!
+//! The backend of the desktop app's embedded server and of self-hosted
+//! servers without `DATABASE_URL`: one local process owns the database
+//! directory. Values are stored as plain bincode (the on-disk format of
+//! earlier releases, so existing local databases keep opening); the hosted
+//! server uses [`crate::EncryptedStorage`] on Postgres instead.
 
 use crate::{
     column_families::all_column_families,
@@ -8,12 +14,17 @@ use crate::{
 use async_trait::async_trait;
 use rocksdb::{Options, WriteBatch, DB};
 use serde::{de::DeserializeOwned, Serialize};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+};
 use tracing::debug;
 
 /// RocksDB storage implementation
 pub struct RocksDbStorage {
     db: Arc<DB>,
+    /// Serializes `put_if_absent` calls so two tasks cannot both insert.
+    insert_lock: Mutex<()>,
 }
 
 impl RocksDbStorage {
@@ -59,15 +70,10 @@ impl RocksDbStorage {
 
         debug!("Opened RocksDB at {:?}", path.as_ref());
 
-        Ok(Self { db: Arc::new(db) })
-    }
-
-    /// Open RocksDB database for testing (in-memory or temp directory)
-    ///
-    /// This is public for use in other crates' test modules.
-    pub fn open_test() -> Result<Self> {
-        let temp_dir = tempfile::TempDir::new().map_err(StorageError::IoError)?;
-        Self::open(temp_dir.path())
+        Ok(Self {
+            db: Arc::new(db),
+            insert_lock: Mutex::new(()),
+        })
     }
 
     /// Get column family handle
@@ -116,6 +122,31 @@ impl Storage for RocksDbStorage {
             .map_err(|e| StorageError::Database(e.to_string()))?;
 
         Ok(())
+    }
+
+    async fn put_if_absent<K, V>(&self, cf: &str, key: &K, value: &V) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + Send + Sync,
+    {
+        let cf_handle = self.cf_handle(cf)?;
+        let key_bytes = serialize_key(key)?;
+        let value_bytes = serialize_value(value)?;
+        let _guard = self
+            .insert_lock
+            .lock()
+            .map_err(|_| StorageError::Database("insert lock poisoned".into()))?;
+        let existing = self
+            .db
+            .get_pinned_cf(cf_handle, &key_bytes)
+            .map_err(|e| StorageError::Database(e.to_string()))?;
+        if existing.is_some() {
+            return Ok(false);
+        }
+        self.db
+            .put_cf(cf_handle, &key_bytes, &value_bytes)
+            .map_err(|e| StorageError::Database(e.to_string()))?;
+        Ok(true)
     }
 
     async fn delete<K>(&self, cf: &str, key: &K) -> Result<()>
@@ -259,158 +290,72 @@ impl Batch for RocksDbBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::traits::BatchExt;
-    use serde::{Deserialize, Serialize};
-    use uuid::Uuid;
+    use crate::encrypted::tests as conformance;
 
-    #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-    struct TestData {
-        id: Uuid,
-        name: String,
-        value: u64,
+    fn open() -> (RocksDbStorage, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        (RocksDbStorage::open(dir.path()).unwrap(), dir)
     }
 
     #[tokio::test]
-    async fn test_put_and_get() {
-        let storage = RocksDbStorage::open_test().unwrap();
-        let key = Uuid::new_v4();
-        let data = TestData {
-            id: key,
-            name: "test".to_string(),
-            value: 42,
-        };
-
-        // Put
-        storage.put("identities", &key, &data).await.unwrap();
-
-        // Get
-        let result: Option<TestData> = storage.get("identities", &key).await.unwrap();
-        assert_eq!(result, Some(data));
+    async fn rocksdb_put_get_exists_delete() {
+        conformance::check_put_get_exists_delete(&open().0).await;
     }
 
     #[tokio::test]
-    async fn test_get_nonexistent() {
-        let storage = RocksDbStorage::open_test().unwrap();
-        let key = Uuid::new_v4();
-
-        let result: Option<TestData> = storage.get("identities", &key).await.unwrap();
-        assert_eq!(result, None);
+    async fn rocksdb_batch_commit_and_rollback() {
+        conformance::check_batch_commit_and_rollback(&open().0).await;
     }
 
     #[tokio::test]
-    async fn test_exists() {
-        let storage = RocksDbStorage::open_test().unwrap();
-        let key = Uuid::new_v4();
-        let data = TestData {
-            id: key,
-            name: "test".to_string(),
-            value: 42,
-        };
-
-        assert!(!storage.exists("identities", &key).await.unwrap());
-
-        storage.put("identities", &key, &data).await.unwrap();
-
-        assert!(storage.exists("identities", &key).await.unwrap());
+    async fn rocksdb_prefix_scans() {
+        conformance::check_prefix_scans(&open().0).await;
     }
 
     #[tokio::test]
-    async fn test_delete() {
-        let storage = RocksDbStorage::open_test().unwrap();
-        let key = Uuid::new_v4();
-        let data = TestData {
-            id: key,
-            name: "test".to_string(),
-            value: 42,
-        };
-
-        storage.put("identities", &key, &data).await.unwrap();
-
-        assert!(storage.exists("identities", &key).await.unwrap());
-
-        storage.delete("identities", &key).await.unwrap();
-
-        assert!(!storage.exists("identities", &key).await.unwrap());
+    async fn rocksdb_hashed_key_families_behave_like_plain_ones() {
+        conformance::check_hashed_key_families(&open().0).await;
     }
 
     #[tokio::test]
-    async fn test_batch_commit() {
-        let storage = RocksDbStorage::open_test().unwrap();
-
-        let key1 = Uuid::new_v4();
-        let key2 = Uuid::new_v4();
-
-        let data1 = TestData {
-            id: key1,
-            name: "test1".to_string(),
-            value: 1,
-        };
-        let data2 = TestData {
-            id: key2,
-            name: "test2".to_string(),
-            value: 2,
-        };
-
-        let mut batch = storage.batch();
-        batch.put("identities", &key1, &data1).unwrap();
-        batch.put("identities", &key2, &data2).unwrap();
-        batch.commit().await.unwrap();
-
-        let result1: Option<TestData> = storage.get("identities", &key1).await.unwrap();
-        let result2: Option<TestData> = storage.get("identities", &key2).await.unwrap();
-
-        assert_eq!(result1, Some(data1));
-        assert_eq!(result2, Some(data2));
+    async fn rocksdb_put_if_absent() {
+        conformance::check_put_if_absent(&open().0).await;
     }
 
     #[tokio::test]
-    async fn test_batch_rollback() {
-        let storage = RocksDbStorage::open_test().unwrap();
-
-        let key = Uuid::new_v4();
-        let data = TestData {
-            id: key,
-            name: "test".to_string(),
-            value: 42,
-        };
-
-        let mut batch = storage.batch();
-        batch.put("identities", &key, &data).unwrap();
-        batch.rollback();
-
-        let result: Option<TestData> = storage.get("identities", &key).await.unwrap();
-        assert_eq!(result, None);
+    async fn rocksdb_unknown_cf_rejected() {
+        conformance::check_unknown_cf_rejected(&open().0).await;
     }
 
     #[tokio::test]
-    async fn test_get_by_prefix() {
-        let storage = RocksDbStorage::open_test().unwrap();
-
-        let id1 = Uuid::new_v4();
-        let id2 = Uuid::new_v4();
-
-        let key1 = (id1, Uuid::new_v4());
-        let key2 = (id1, Uuid::new_v4());
-        let key3 = (id2, Uuid::new_v4());
-
+    async fn rocksdb_opens_the_opaque_login_state_column_family() {
+        let (storage, _dir) = open();
+        let key = uuid::Uuid::new_v4();
         storage
-            .put("machine_keys_by_identity", &key1, &())
+            .put(crate::CF_OPAQUE_LOGIN_STATE, &key, &7u64)
             .await
             .unwrap();
-        storage
-            .put("machine_keys_by_identity", &key2, &())
-            .await
-            .unwrap();
-        storage
-            .put("machine_keys_by_identity", &key3, &())
-            .await
-            .unwrap();
+        assert_eq!(
+            storage
+                .get(crate::CF_OPAQUE_LOGIN_STATE, &key)
+                .await
+                .unwrap(),
+            Some(7u64)
+        );
+    }
 
-        let results: Vec<(Vec<u8>, ())> = storage
-            .get_by_prefix("machine_keys_by_identity", &id1)
-            .await
-            .unwrap();
-
-        assert_eq!(results.len(), 2);
+    #[tokio::test]
+    async fn rocksdb_reopens_with_its_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = uuid::Uuid::new_v4();
+        {
+            let storage = RocksDbStorage::open(dir.path()).unwrap();
+            storage.put(crate::CF_IDENTITIES, &key, &1u8).await.unwrap();
+        }
+        let storage = RocksDbStorage::open(dir.path()).unwrap();
+        assert_eq!(
+            storage.get(crate::CF_IDENTITIES, &key).await.unwrap(),
+            Some(1u8)
+        );
     }
 }

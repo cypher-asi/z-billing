@@ -1,8 +1,7 @@
 //! Recovery without a session and enrollment of a machine with its own root.
 //!
 //! Each test runs the real HTTP server in-process on an ephemeral port with
-//! its own temporary data directory (multi-threaded: server startup uses
-//! `block_in_place`).
+//! its own fresh Postgres database (see `zid_storage::testing`).
 
 use base64::Engine;
 use reqwest::{Client, StatusCode};
@@ -15,32 +14,31 @@ use zid_crypto::{
     IdentitySigningKey, MachineEnrollmentRequest, MachineKeyCapabilities, MachineKeyPair,
     NeuralKey, RecoveryProof, SignaturePurpose,
 };
+use zid_server::config::StorageConfig;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const CAPABILITIES: MachineKeyCapabilities = MachineKeyCapabilities::FULL_DEVICE;
 const DEVICE_ROOT_DOMAIN: &[u8] = b"zid:test:device-root:v1";
 
-/// A running in-process server; dropping it keeps the data dir alive until the
-/// end of the test.
+/// A running in-process server on its own fresh Postgres database.
 struct Server {
     base: String,
     http: Client,
-    _data_dir: tempfile::TempDir,
 }
 
 impl Server {
     async fn start() -> Result<Self, Box<dyn std::error::Error>> {
-        let data_dir = tempfile::tempdir()?;
+        let url = zid_storage::testing::fresh_database_url().await?;
+        let storage = StorageConfig::Postgres(zid_storage::testing::test_config(&url));
         // Binding before spawning means requests queue until the server is up.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let base = format!("http://{}", listener.local_addr()?);
-        let path = data_dir.path().to_path_buf();
-        tokio::spawn(async move { zid_server::serve_embedded(listener, path).await });
+        let address = listener.local_addr()?;
+        let config = zid_server::embedded_config(address, [7u8; 32], storage);
+        tokio::spawn(async move { zid_server::serve(listener, config).await });
         Ok(Self {
-            base,
+            base: format!("http://{address}"),
             http: Client::new(),
-            _data_dir: data_dir,
         })
     }
 
