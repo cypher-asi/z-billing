@@ -46,8 +46,8 @@ timeout -k 5s 330s /home/boxd/.venv-cloak/bin/python operator-app/e2e/test_sandb
 ```
 
 The browser suites use the installed Python Playwright and a local Chromium
-(`CHROME_BIN`). CI does not run these yet: the step is in
-[ci/operator-console-ci.patch](ci/operator-console-ci.patch), pending someone
-with workflow permission. Route coverage is explained in
+(`CHROME_BIN`); CI does not run them. CI (`.github/workflows/ci.yml`) runs the
+offline build, the Node fixture suites, the route-coverage check and
+`tests/operator_packaging.py --static` on the packaged output. Route coverage is explained in
 [operator-console-coverage.md](operator-console-coverage.md), and what each test
 establishes in [operator-evidence.md](operator-evidence.md).
