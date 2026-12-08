@@ -1,48 +1,38 @@
 #!/usr/bin/env python3
-"""Read-only inspection of the Vercel production project and its database.
+"""Read-only inspection of the Vercel production project.
 
 Run by .github/workflows/vercel-inspect.yml with the environment's secrets:
 
     VERCEL_TOKEN=... VERCEL_ORG_ID=... VERCEL_PROJECT_ID=... \\
     VERCEL_PRODUCTION_URL=https://<host> scripts/inspect-vercel-production.py
 
-It answers three questions before a production release:
+It answers two questions before a production release:
 1. Which deployments does the project have (target, state, commit, time)?
 2. How is the project set up (Git connection, Root Directory), and is the
    root vercel.json's `git.deploymentEnabled: false` the setting in effect?
-3. Which migrations has the production database applied?
 
 It also reports which deployment serves the production domain and, when
 `/health` fails, the cause it can recognise in the function's runtime log.
 
 Rules this script keeps, because the repository and its run logs are public:
 - Read-only. Every Vercel API call is a GET (`http_get` is the only network
-  helper and sends no other method). The database is read inside
-  `BEGIN TRANSACTION READ ONLY` and rolled back.
-- Nothing from outside is echoed. A value from Vercel, the function's log or
-  the database reaches the report only as one of: a word from a fixed list
-  (`word`), a yes/no, a count, a time, a number checked for its range, a
-  commit SHA or deployment ID checked for its format, or a name that also
-  exists in this checkout. Anything else is reported as "other" or "not
-  shown". Response bodies, log lines, error messages, URLs, domain names,
-  commands and variable values are never printed.
-- The database URL lives only in this process's memory and in the environment
-  of the `psql` child. As a second line of defence every printed line passes
-  through `scrub`, which removes the token, both IDs and the database URL and
-  its parts.
+  helper and sends no other method).
+- Nothing from outside is echoed. A value from Vercel or the function's log
+  reaches the report only as one of: a word from a fixed list (`word`), a
+  yes/no, a count, a time, a number checked for its range, a commit SHA or
+  deployment ID checked for its format, or a name that also exists in this
+  checkout. Anything else is reported as "other" or "not shown". Response
+  bodies, log lines, error messages, URLs, domain names, commands and
+  variable values are never printed.
+- A `DATABASE_URL` value the Vercel API returns lives only in this process's
+  memory, where it is compared with Preview's. As a second line of defence
+  every printed line passes through `scrub`, which removes the token, both
+  IDs and that URL and its parts.
 
-The database is reached through the optional `INSPECT_DATABASE_URL` (a
-read-only URL kept as a GitHub secret) when it is set, else through the
-Production `DATABASE_URL` the Vercel API returns. A Sensitive `DATABASE_URL`
-is write-only in Vercel; with no `INSPECT_DATABASE_URL` the migration check
-is then skipped with a warning, not a failure.
-
-Exit status: 0 when every check that could run passed: the credentials work,
-a READY deployment serves the production host, `/health` answers 200 with
-status ok, every section could be read, and, when the database could be
-reached, all expected migrations are applied. 1 otherwise. The report goes to
-stdout and, under GitHub Actions, to the job summary. Tested by
-scripts/test-inspect-vercel-production.py.
+Exit status: 0 when the credentials work, a READY deployment serves the
+production host, `/health` answers 200 with status ok and every section could
+be read. 1 otherwise. The report goes to stdout and, under GitHub Actions, to
+the job summary. Tested by scripts/test-inspect-vercel-production.py.
 
 With `--confirm-release https://<deployment>.vercel.app` (and GITHUB_SHA set)
 it does one thing instead, for the release job in .github/workflows/ci.yml:
@@ -52,7 +42,6 @@ host points at. Exit status 0 only then.
 """
 import collections
 import datetime
-import hashlib
 import http.client
 import json
 import os
@@ -66,7 +55,6 @@ import time
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATIONS = ROOT / 'crates/z-billing-store/migrations'
 REPOSITORY = 'cypher-asi/zpay'
 MAX_BODY = 32 * 1024 * 1024
 ROOT_DIRECTORIES = (None, '', '.', './')
@@ -103,8 +91,6 @@ _secrets = set()
 _blocking = []   # findings that make a release unsafe
 _unread = []     # sections that could not be read
 _notes = []      # findings worth a look that do not stop a release by themselves
-_warnings = []   # checks that were expected not to run; shown, but the run stays green
-DATABASE_SKIPPED = 'database not checked (sensitive variable)'
 
 
 def protect(value, minimum=4):
@@ -808,19 +794,15 @@ def read_value(api, project_id, entry):
     return value if pg_environment(value) else None
 
 
-def report_variables(api, project_id, have_inspect_url=False):
-    """List the code's variables by name and return the Production DATABASE_URL, if readable.
-
-    `have_inspect_url`: `INSPECT_DATABASE_URL` is set, so an unreadable
-    Production value does not stop the migration check.
-    """
+def report_variables(api, project_id):
+    """List the code's variables by name and compare Production's and Preview's DATABASE_URL."""
     out()
     out('## Environment variables')
     listing = api.get('/v10/projects/{project}/env', project=project_id)
     if not listing.ok:
         out(f'- Could not list environment variables: {failed(listing)}.')
         _unread.append('environment variables')
-        return None
+        return
     entries = [e for e in as_list(listing.data.get('envs')) if isinstance(e, dict) and isinstance(e.get('key'), str)]
     _project_variables.update(e['key'] for e in entries)
     # Names are printed from this list, built from the repository's code, not from the response.
@@ -842,7 +824,7 @@ def report_variables(api, project_id, have_inspect_url=False):
     if not production:
         out('- **`DATABASE_URL` has no Production value**, so the function cannot start there.')
         _unread.append('database (no Production DATABASE_URL on the project)')
-        return None
+        return
     value = read_value(api, project_id, production[0])
     if value is None:
         kind = word(production[0].get('type'), VARIABLE_TYPES)
@@ -850,14 +832,6 @@ def report_variables(api, project_id, have_inspect_url=False):
             'PostgreSQL URL for it.'
             + (' Sensitive variables are write-only, so no token can read it; that is expected.'
                if kind == 'sensitive' else ''))
-        if have_inspect_url:
-            out('- The migration check uses the `INSPECT_DATABASE_URL` secret instead.')
-        elif kind == 'sensitive':
-            out('- The migration check is skipped. Set the GitHub secret `INSPECT_DATABASE_URL` to a read-only '
-                'URL of the production database to run it.')
-            _warnings.append(DATABASE_SKIPPED)
-        else:
-            _unread.append('database (Production DATABASE_URL is not readable through the Vercel API)')
     if not preview:
         out('- Preview deployments have no `DATABASE_URL` of their own (branch-specific values aside).')
     elif any(e in production for e in preview):
@@ -873,11 +847,10 @@ def report_variables(api, project_id, have_inspect_url=False):
             out('- Preview has its own `DATABASE_URL` variable, which names '
                 + ('**the same host, port and database as Production**.' if same else
                    'a different host, port or database name from Production (not proof of a separate database).'))
-    return value
 
 
 def pg_environment(url):
-    """Translate a PostgreSQL URL into libpq environment variables (never argv)."""
+    """Split a PostgreSQL URL into libpq-style settings, registering its parts with `scrub`; None if unusable."""
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -912,201 +885,6 @@ def database_identity(url):
     env = pg_environment(url) or {}
     # Neon's pooled and direct endpoints are the same database.
     return env.get('PGHOST', '').replace('-pooler.', '.'), env.get('PGPORT'), env.get('PGDATABASE')
-
-
-# One read-only transaction. Every row starts with a tag and holds only values
-# of a fixed form; identifiers that are not plain lower-case names are left
-# out in SQL, so no row can smuggle a separator or a line break.
-SQL = r"""\set ON_ERROR_STOP 1
-BEGIN TRANSACTION READ ONLY;
-SET LOCAL statement_timeout = '15s';
-SELECT 'ctx|' || current_setting('server_version_num') || '|' || current_setting('transaction_read_only');
-SELECT to_regclass('_sqlx_migrations') IS NOT NULL AS has_table \gset
-SELECT 'has|' || :'has_table';
-\if :has_table
-SELECT 'mig|' || version::text || '|' || success::text || '|' || encode(checksum, 'hex') || '|'
-       || to_char(installed_on AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI"Z"')
-  FROM _sqlx_migrations ORDER BY version DESC LIMIT 500;
-\endif
-SELECT 'col|' || table_name || '|' || column_name
-  FROM information_schema.columns
- WHERE table_schema = current_schema() AND table_name IN (TABLES) AND column_name ~ '^[a-z0-9_]+$';
-SELECT 'end|';
-ROLLBACK;
-"""
-ROWS = {
-    'ctx': re.compile(r'ctx\|([0-9]{5,6})\|(on|off)'),
-    'has': re.compile(r'has\|(t|f)'),
-    'mig': re.compile(r'mig\|([0-9]{1,18})\|(true|false)\|([0-9a-f]{0,128})\|'
-                      r'([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}Z)'),
-    'col': re.compile(r'col\|([a-z0-9_]{1,63})\|([a-z0-9_]{1,63})'),
-    'end': re.compile(r'end\|()'),
-}
-PSQL_FAILURES = (
-    (r'password authentication failed', 'the server rejected the user or password'),
-    (r'could not translate host name', 'the host name did not resolve'),
-    (r'timeout expired|timed out', 'the connection timed out'),
-    (r'Connection refused', 'the server refused the connection'),
-    (r'SSL|certificate', 'TLS could not be established'),
-    (r'database .* does not exist', 'the named database does not exist'),
-    (r'endpoint', 'the database endpoint is disabled or was not found'),
-    (r'statement timeout', 'the read hit its 15 second statement timeout'),
-    (r'permission denied', 'the role may not read the schema'),
-)
-
-
-def expected_migrations():
-    """Return {version: (file name, SHA-384 hex)}: what sqlx records per applied file."""
-    expected = {}
-    for path in sorted(MIGRATIONS.glob('*.sql')):
-        expected[int(path.name.split('_', 1)[0])] = (path.name, hashlib.sha384(path.read_bytes()).hexdigest())
-    return expected
-
-
-def expected_objects():
-    """Return {version: {(table, column or None)}} named by each migration file."""
-    objects = {}
-    for path in sorted(MIGRATIONS.glob('*.sql')):
-        found = set()
-        sql = re.sub(r'--[^\n]*', '', path.read_text())
-        for statement in sql.split(';'):
-            created = re.search(r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)', statement, re.IGNORECASE)
-            if created:
-                found.add((created.group(1).lower(), None))
-            altered = re.search(r'ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(\w+)', statement, re.IGNORECASE)
-            if altered:
-                for column in re.findall(r'ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)', statement, re.IGNORECASE):
-                    found.add((altered.group(1).lower(), column.lower()))
-        objects[int(path.name.split('_', 1)[0])] = found
-    return objects
-
-
-def ranges(versions):
-    """Format [1,2,3,5] as '1-3, 5'."""
-    spans, versions = [], sorted(versions)
-    for version in versions:
-        if spans and version == spans[-1][1] + 1:
-            spans[-1][1] = version
-        else:
-            spans.append([version, version])
-    return ', '.join(str(a) if a == b else f'{a}-{b}' for a, b in spans) or 'none'
-
-
-def query_database(database_url, tables):
-    """Run SQL through psql. Returns parsed rows by tag, or a fixed failure label.
-
-    `tables` are the table names the migration files create: names from this
-    checkout, checked again here before they are put into the statement.
-    """
-    names = sorted(table for table in tables if re.fullmatch(r'[a-z0-9_]{1,63}', table))
-    sql = SQL.replace('TABLES', ', '.join(f"'{name}'" for name in names) or "''")
-    env = dict(pg_environment(database_url), PATH=os.environ.get('PATH', '/usr/bin:/bin'), LC_ALL='C')
-    try:
-        done = subprocess.run(['psql', '-X', '-A', '-t', '-q', '-w', '-f', '-'], input=sql, env=env,
-                              capture_output=True, text=True, timeout=90, check=False)
-    except subprocess.TimeoutExpired:
-        return None, '`psql` did not finish in 90 seconds'
-    except (OSError, subprocess.SubprocessError):
-        return None, '`psql` could not be started'
-    rows, strange = collections.defaultdict(list), 0
-    for line in filter(None, done.stdout.split('\n')):
-        match = ROWS[line[:3]].fullmatch(line) if line[:3] in ROWS else None
-        if match:
-            rows[line[:3]].append(match.groups())
-        else:
-            strange += 1
-    if done.returncode != 0:
-        cause = next((label for pattern, label in PSQL_FAILURES if re.search(pattern, done.stderr, re.IGNORECASE)),
-                     'a cause this script does not recognise')
-        code = done.returncode if 0 <= done.returncode <= 255 else 'other'
-        return None, f'the read-only query failed: {cause} (psql exit {code}; its messages are not printed)'
-    # Certify nothing from a partial or odd answer: every part must be there, in the form expected.
-    if strange or [len(rows[tag]) for tag in ('ctx', 'has', 'end')] != [1, 1, 1] or rows['ctx'][0][1] != 'on':
-        return None, f'the read-only query returned an answer this script does not accept ({strange} odd rows)'
-    if len(rows['mig']) >= 500:
-        return None, 'the migration table holds 500 rows or more, which this script does not expect'
-    return rows, None
-
-
-def report_migrations(vercel_url, inspect_url=''):
-    out()
-    out('## Database migrations')
-    expected = expected_migrations()
-    out(f'- Expected from `crates/z-billing-store/migrations`: versions {ranges(expected)} ({len(expected)} files).')
-    if inspect_url:
-        if pg_environment(inspect_url) is None:
-            out('- **Not read:** `INSPECT_DATABASE_URL` is set but is not a PostgreSQL URL with a host and a user '
-                '(value not shown).')
-            _unread.append('database (`INSPECT_DATABASE_URL` is not a usable PostgreSQL URL)')
-            return
-        out('- Read through the GitHub secret `INSPECT_DATABASE_URL`.')
-        if vercel_url and database_identity(vercel_url) != database_identity(inspect_url):
-            out('- `INSPECT_DATABASE_URL` names a different host, port or database from Production\'s `DATABASE_URL`.')
-            _notes.append('`INSPECT_DATABASE_URL` does not name the database Production\'s `DATABASE_URL` names')
-        database_url = inspect_url
-    elif vercel_url:
-        out('- Read through the Production `DATABASE_URL` returned by the Vercel API.')
-        database_url = vercel_url
-    elif DATABASE_SKIPPED in _warnings:
-        out('- **Not checked:** Production\'s `DATABASE_URL` is a sensitive variable and `INSPECT_DATABASE_URL` '
-            'is not set.')
-        return
-    else:
-        out('- **Not read:** no usable production database URL (see above).')
-        return
-    objects_by_version = expected_objects()
-    rows, failure = query_database(database_url, {o[0] for objects in objects_by_version.values() for o in objects})
-    if rows is None:
-        out(f'- **Not read:** {failure}.')
-        _unread.append('database (the read-only query did not complete)')
-        return
-    out(f'- Connected read-only (`transaction_read_only` on) to PostgreSQL {int(rows["ctx"][0][0]) // 10000}; '
-        'one transaction, rolled back.')
-    applied = {int(v): (ok == 'true', checksum, installed) for v, ok, checksum, installed in rows['mig']}
-    columns = set(rows['col'])
-    tables = {table for table, _ in columns}
-    if rows['has'][0][0] != 't':
-        out('- **The database has no `_sqlx_migrations` table:** sqlx has never migrated it.')
-    else:
-        good = [v for v, row_ in applied.items() if row_[0]]
-        out(f'- Applied successfully: versions {ranges(good)} ({len(good)}).')
-        failed_rows = sorted(v for v, row_ in applied.items() if not row_[0])
-        if failed_rows:
-            out(f'- **Recorded as failed:** versions {ranges(failed_rows)}.')
-        changed = sorted(v for v in good if v in expected and applied[v][1] != expected[v][1])
-        if changed:
-            out(f'- Applied from a file that has since changed (checksum differs): versions {ranges(changed)}.')
-            _notes.append(f'migrations {ranges(changed)} were applied from files that have since changed')
-        extra = sorted(v for v in applied if v not in expected)
-        if extra:
-            out(f'- Applied but with no file in this checkout: versions {ranges(extra)}.')
-            _notes.append(f'the database records migrations {ranges(extra)}, which have no file in this checkout')
-        if good:
-            out(f'- Newest applied: version {max(good)}, installed {applied[max(good)][2]}.')
-    missing = sorted(v for v in expected if v not in applied or not applied[v][0])
-    # Names printed below come from the migration files in this checkout, never from the database.
-    absent = {version: sorted((o for o in objects if (o[0] not in tables if o[1] is None else o not in columns)),
-                              key=lambda o: (o[0], o[1] or ''))
-              for version, objects in objects_by_version.items()}
-    total = sum(len(objects) for objects in objects_by_version.values())
-    gone = sum(len(objects) for objects in absent.values())
-    out(f'- Tables and columns the migration files create: {total - gone} of {total} exist in the schema.')
-    for version, objects in sorted(absent.items()):
-        if objects:
-            named = ', '.join(f'`{table}`' if column is None else f'`{table}.{column}`' for table, column in objects)
-            out(f'  - Missing from version {version} (`{expected[version][0]}`): {named}')
-    if gone and not missing:
-        _blocking.append('the production schema lacks tables or columns although their migrations are recorded')
-    if not applied and gone == 0:
-        out('- **No migration is recorded, although every table and column the files create exists.** '
-            'The schema was not applied by sqlx; indexes and constraints were not compared.')
-        _blocking.append('the production database has no sqlx migration record to confirm its schema')
-    elif missing:
-        names = ', '.join(f'`{expected[v][0]}`' for v in missing)
-        out(f'- **Missing migrations: versions {ranges(missing)}** ({names}).')
-        _blocking.append(f'the production database is missing migrations {ranges(missing)}')
-    else:
-        out(f'- **All {len(expected)} expected migrations are applied.**')
 
 
 def last_line(trace):
@@ -1187,7 +965,7 @@ def main():
         out('# Vercel production inspection (read-only)')
         out()
         out(f'Run at {datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%MZ")}. '
-            'GET requests to the Vercel API and one read-only database transaction; nothing was changed.')
+            'GET requests to the Vercel API only; nothing was changed.')
         out()
     base = os.environ.get('VERCEL_API_BASE') or 'https://api.vercel.com'
     loopback = r'http://127\.0\.0\.1:\d{1,5}'
@@ -1196,12 +974,6 @@ def main():
     token, org_id, project_id, production_url = (
         setting(name) for name in ('VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID', 'VERCEL_PRODUCTION_URL'))
     production_url = production_url.rstrip('/')
-    # Optional read-only database URL from a GitHub secret. Registered with `scrub`
-    # (whole and in parts) before anything is printed; never validated out loud.
-    inspect_url = os.environ.get('INSPECT_DATABASE_URL', '').strip()
-    protect(inspect_url, minimum=6)
-    if inspect_url:
-        pg_environment(inspect_url)
     for value in (token, org_id, project_id):
         protect(value, minimum=6)
     if not (token and org_id and project_id):
@@ -1225,32 +997,23 @@ def main():
             out('- `--confirm-release` needs a `https://<deployment>.vercel.app` URL and `GITHUB_SHA`.')
             sys.exit(1)
         sys.exit(confirm_release(api, project, production_url, sys.argv[2], sha, seconds * 4))
-    # Variables come first so the database URL's parts are registered with `scrub`
+    # Variables come first so a database URL's parts are registered with `scrub`
     # before anything else from outside is reported.
-    database_url = section('environment variables', report_variables, api, project['id'], bool(inspect_url))
+    section('environment variables', report_variables, api, project['id'])
     section('project settings', report_settings, project)
     deployments = section('deployments', report_deployments, api, project['id']) or []
     serving = section('production domain', report_domain, api, project, production_url, deployments)
     section('health and runtime log', report_health_and_logs, api, project['id'], serving, production_url, seconds)
-    section('database migrations', report_migrations, database_url, inspect_url)
     out()
     out('## Result')
     for item in _unread:
         out(f'- Could not read: {item}.')
     for item in _blocking:
         out(f'- Blocks a release: {item}.')
-    for item in _warnings:
-        out(f'- Warning: {item}.')
-        if os.environ.get('GITHUB_ACTIONS') == 'true':
-            # A run annotation with fixed text only; stderr keeps it out of the summary.
-            print(f'::warning title=Vercel production inspection::{item}', file=sys.stderr, flush=True)
     for item in _notes:
         out(f'- Worth a look: {item}.')
     if not _unread and not _blocking:
-        if _warnings:
-            out('- Every check that could run passed; the warnings above name what was not checked.')
-        else:
-            out('- Every section was read and all expected migrations are applied.')
+        out('- Every section was read and every check passed.')
     sys.exit(1 if _unread or _blocking else 0)
 
 

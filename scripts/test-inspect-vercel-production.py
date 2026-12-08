@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-"""Test scripts/inspect-vercel-production.py without touching Vercel or any real database.
+"""Test scripts/inspect-vercel-production.py without touching Vercel.
 
-Usage: scripts/test-inspect-vercel-production.py    (Linux, non-root; needs PostgreSQL server binaries)
+Usage: scripts/test-inspect-vercel-production.py
 
-The script under test runs against a stub of the Vercel API on 127.0.0.1 and a
-throwaway PostgreSQL cluster on a private Unix socket. Each case checks the
-report and exit status, and every case checks two rules:
+The script under test runs against a stub of the Vercel API on 127.0.0.1.
+Each case checks the report and exit status, and every case checks two rules:
 - the stub received nothing but GET requests;
 - none of the secret-like values planted in the stub's responses (token, IDs,
   database URL parts, variable values, hook and deployment URLs, log lines)
   appears in stdout, stderr or the job summary.
 No environment configuration is accepted; the environment is cleared.
 """
-import contextlib
-import hashlib
 import http.server
 import json
 import os
@@ -28,7 +25,6 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/inspect-vercel-production.py'
-MIGRATIONS = sorted((ROOT / 'crates/z-billing-store/migrations').glob('*.sql'))
 
 
 def canary(prefix):
@@ -46,7 +42,10 @@ PLANTED = {
     'domain': canary('internal-') + '.example.com', 'branch': canary('feature/'), 'level': canary('level'),
     'health-status': canary('status'), 'error-code': canary('code_'), 'log-type': canary('Secret'),
     'ignore-command': canary('exit '), 'preview-id': canary('id'), 'bad-sha': canary('sha'),
+    'db-host': canary('ep-') + '.db.example.com', 'db-name': canary('zpaydb'),
 }
+# A Production DATABASE_URL as the Vercel API would return it. Nothing connects to it.
+DATABASE_URL = f'postgresql://fixture:{PASSWORD}@{PLANTED["db-host"]}/{PLANTED["db-name"]}?sslmode=require'
 SERVING = 'dpl_SERVING' + 'a1B2' * 6
 
 
@@ -58,7 +57,7 @@ class Stub:
         self.reset()
 
     def reset(self):
-        self.database_url = None
+        self.database_url = DATABASE_URL
         self.database_type = 'encrypted'
         self.database_targets = ['production', 'preview']
         self.root_directory = None
@@ -211,62 +210,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.reply(404, {'error': {'code': PLANTED['error-code']}})
 
 
-def run(*args, **kwargs):
-    done = subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=60, **kwargs)
-    if done.returncode != 0:
-        raise RuntimeError(f'{Path(str(args[0])).name} failed: {done.stderr.strip()}')
-    return done.stdout.strip()
-
-
-def server_binaries():
-    """Find initdb: pg_config's bindir, else a Debian server package's."""
-    candidates = sorted(Path('/usr/lib/postgresql').glob('*/bin'), reverse=True)
-    if Path('/usr/bin/pg_config').exists():
-        candidates.insert(0, Path(run('/usr/bin/pg_config', '--bindir')))
-    for bindir in candidates:
-        if all((bindir / tool).exists() for tool in ('initdb', 'postgres', 'psql')):
-            return bindir
-    raise RuntimeError('no PostgreSQL server binaries (initdb, postgres, psql) found')
-
-
-@contextlib.contextmanager
-def postgres(tmp):
-    """A throwaway cluster on a private socket, migrated the way sqlx records it."""
-    pg = server_binaries()
-    data, sock = tmp / 'pgdata', tmp / 'socket'
-    sock.mkdir(mode=0o700)
-    run(pg / 'initdb', '-D', data, '-U', 'fixture', '--auth-local=trust', '--auth-host=reject')
-    server = subprocess.Popen([str(pg / 'postgres'), '-D', str(data), '-k', str(sock), '-h', '', '-p', '5432'],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        psql = [pg / 'psql', '-XAtqw', '-v', 'ON_ERROR_STOP=1', '-h', sock, '-p', '5432', '-U', 'fixture',
-                '-d', 'postgres']
-        deadline = time.monotonic() + 30
-        while not ((data / 'postmaster.pid').exists()
-                   and (data / 'postmaster.pid').read_text().rstrip().endswith('\nready')):
-            if server.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError('PostgreSQL did not start')
-            time.sleep(0.05)
-        run(*psql, '-c', 'CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, '
-            'installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, checksum BYTEA NOT NULL, '
-            'execution_time BIGINT NOT NULL)')
-        for migration in MIGRATIONS:
-            run(*psql, '-1', '-f', migration)
-            digest = hashlib.sha384(migration.read_bytes()).hexdigest()
-            run(*psql, '-c', f"INSERT INTO _sqlx_migrations VALUES ({int(migration.name[:4])}, 'fixture', now(), "
-                f"true, decode('{digest}', 'hex'), 1)")
-        url = f'postgresql://fixture:{PASSWORD}@localhost/postgres?host={sock}&sslmode=disable'
-        yield url, lambda sql: run(*psql, '-c', sql), pg
-    finally:
-        server.terminate()
-        server.wait(30)
-
-
-def inspect(tmp, port, pg, *arguments, **overrides):
+def inspect(tmp, port, *arguments, **overrides):
     """Run the script; return (exit status, everything it wrote anywhere)."""
     summary = tmp / 'summary.md'
     summary.write_text('')
-    env = {'PATH': f'{pg}:/usr/bin:/bin', 'LC_ALL': 'C', 'HOME': str(tmp), 'GITHUB_STEP_SUMMARY': str(summary),
+    env = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'HOME': str(tmp), 'GITHUB_STEP_SUMMARY': str(summary),
            'VERCEL_API_BASE': f'http://127.0.0.1:{port}', 'VERCEL_PRODUCTION_URL': f'http://127.0.0.1:{port}',
            'VERCEL_TOKEN': TOKEN, 'VERCEL_ORG_ID': ORG, 'VERCEL_PROJECT_ID': PROJECT, 'INSPECT_LOG_SECONDS': '2'}
     env.update(overrides)
@@ -276,7 +224,7 @@ def inspect(tmp, port, pg, *arguments, **overrides):
     for name, value in PLANTED.items():
         if value in output:
             raise AssertionError(f'planted {name} value leaked into the output')
-    for fragment in ('postgresql://', 'postgres://', str(tmp / 'socket')):
+    for fragment in ('postgresql://', 'postgres://'):
         if fragment in output:
             raise AssertionError(f'a database URL part ({fragment[:12]}...) leaked into the output')
     if set(STUB.requests) != {'GET'}:
@@ -297,9 +245,13 @@ def check(name, result, status, present=(), absent=()):
     print(f'ok: {name}')
 
 
-def cases(tmp, port, url, sql, pg):
-    STUB.database_url = url
-    check('healthy database, failing function', inspect(tmp, port, pg), 1, present=(
+# Nothing about a database check may appear in any report.
+NO_DATABASE_CHECK = ('## Database migrations', 'INSPECT_DATABASE_URL', 'migration check', 'Warning',
+                     'database not checked', 'Connected read-only')
+
+
+def cases(tmp, port):
+    check('failing function', inspect(tmp, port), 1, present=(
         '`VERCEL_TOKEN`: accepted', '`VERCEL_ORG_ID`: a team this token can read',
         '`VERCEL_PROJECT_ID`: found, project name: zpay', 'Root Directory: repository root',
         'Build command override: set (not shown)', 'Ignored Build Step command: exit 0 (never build)',
@@ -327,137 +279,95 @@ def cases(tmp, port, url, sql, pg):
         "panic outside this repository's own files (x1)", 'exit status 101 (x1)',
         '3 variables; 2 are read by the code', '`STRIPE_API_KEY`: sensitive, production',
         '**Preview deployments use the same `DATABASE_URL` variable as Production**',
-        'Expected from `crates/z-billing-store/migrations`: versions 1-7, 9-12, 14-16 (14 files)',
-        'Read through the Production `DATABASE_URL` returned by the Vercel API.',
-        'Connected read-only (`transaction_read_only` on)',
-        'Applied successfully: versions 1-7, 9-12, 14-16 (14)', '**All 14 expected migrations are applied.**',
         'Blocks a release: `GET /health` on the production host did not answer 200 with status ok (3 of 3 requests).',
-    ), absent=('SOMETHING_ELSE', 'Missing', 'Could not read', 'Every section was read'))
+    ), absent=('SOMETHING_ELSE', 'Could not read', 'Every section was read', *NO_DATABASE_CHECK))
 
     STUB.health = 200
-    check('healthy function', inspect(tmp, port, pg), 0, absent=('Blocks a release', 'Warning'), present=(
+    check('healthy function', inspect(tmp, port), 0, absent=('Blocks a release', *NO_DATABASE_CHECK), present=(
         '`GET /health` on the production host answered 200, status ok',
-        'Every section was read and all expected migrations are applied.'))
+        'GET requests to the Vercel API only; nothing was changed.',
+        'Every section was read and every check passed.'))
     STUB.restricted_token = True
-    check('restricted token', inspect(tmp, port, pg), 0, absent=('not accepted', 'not usable', 'Blocks a release'), present=(
+    check('restricted token', inspect(tmp, port), 0, absent=('not accepted', 'not usable', 'Blocks a release'), present=(
         '`VERCEL_TOKEN`: accepted for this project, and restricted: `GET /v2/user` answered 404 (not_found)',
         '`VERCEL_ORG_ID`: confirmed, it is the owner of the project. The token may not read the team record itself '
         '(`GET /v2/teams/{team}` answered 403 (team_unauthorized))',
         '`VERCEL_PROJECT_ID`: found, project name: zpay; its owner matches `VERCEL_ORG_ID`.'))
     STUB.restricted_token = False
     STUB.silent_log = True
-    check('silent log stream', inspect(tmp, port, pg), 0, absent=('Could not read',), present=(
+    check('silent log stream', inspect(tmp, port), 0, absent=('Could not read',), present=(
         'the stream stayed silent for 2 seconds',))
     STUB.silent_log = False
     STUB.health_status, STUB.ignore_command = PLANTED['health-status'], PLANTED['ignore-command']
-    check('unlisted values are not echoed', inspect(tmp, port, pg), 1, present=(
+    check('unlisted values are not echoed', inspect(tmp, port), 1, present=(
         'answered 200, status not ok', 'Ignored Build Step command: a custom command (not shown)',
         'Blocks a release: `GET /health` on the production host did not answer 200 with status ok'))
     STUB.health_status, STUB.ignore_command = 'ok', 'exit 0'
 
     STUB.production_target, STUB.alias = False, None
-    check('no deployment serves the domain', inspect(tmp, port, pg), 1, present=(
+    check('no deployment serves the domain', inspect(tmp, port), 1, present=(
         'Project has no current production deployment.', '**No deployment serves the production domain.**',
         'Runtime log not read: no deployment was identified for the domain.',
         'Blocks a release: no deployment was found serving the production domain.'))
     STUB.production_target, STUB.alias = True, SERVING
 
     STUB.database_type, STUB.database_targets = 'sensitive', ['production']
-    check('sensitive DATABASE_URL, no INSPECT_DATABASE_URL', inspect(tmp, port, pg), 0,
-          absent=('Could not read', 'Blocks a release', 'Connected read-only', 'Every section was read'), present=(
+    check('sensitive DATABASE_URL', inspect(tmp, port), 0,
+          absent=('Could not read', 'Blocks a release', *NO_DATABASE_CHECK), present=(
               'stored as type sensitive', 'Sensitive variables are write-only, so no token can read it; that is expected.',
-              'Set the GitHub secret `INSPECT_DATABASE_URL`', 'Preview deployments have no `DATABASE_URL`',
-              '**Not checked:** Production\'s `DATABASE_URL` is a sensitive variable',
-              '- Warning: database not checked (sensitive variable).',
-              'Every check that could run passed; the warnings above name what was not checked.'))
-    check('sensitive DATABASE_URL, INSPECT_DATABASE_URL set', inspect(tmp, port, pg, INSPECT_DATABASE_URL=url), 0,
-          absent=('Could not read', 'Blocks a release', 'Warning', 'Not checked'), present=(
-              'The migration check uses the `INSPECT_DATABASE_URL` secret instead.',
-              'Read through the GitHub secret `INSPECT_DATABASE_URL`.',
-              'Connected read-only (`transaction_read_only` on)', '**All 14 expected migrations are applied.**',
-              'Every section was read and all expected migrations are applied.'))
-    check('INSPECT_DATABASE_URL that is not a URL', inspect(tmp, port, pg, INSPECT_DATABASE_URL=PASSWORD), 1, present=(
-        '`INSPECT_DATABASE_URL` is set but is not a PostgreSQL URL with a host and a user',
-        'Could not read: database (`INSPECT_DATABASE_URL` is not a usable PostgreSQL URL).'))
+              'Preview deployments have no `DATABASE_URL`', 'Every section was read and every check passed.'))
+    ignored = canary('ignored')
+    check('INSPECT_DATABASE_URL is ignored',
+          inspect(tmp, port, INSPECT_DATABASE_URL=f'postgresql://reader:{ignored}@{ignored}.example.com/db'), 0,
+          absent=(ignored, *NO_DATABASE_CHECK), present=('Every section was read and every check passed.',))
     STUB.database_type, STUB.database_targets = 'encrypted', ['production', 'preview']
-    check('INSPECT_DATABASE_URL preferred, missing migrations fail',
-          inspect(tmp, port, pg, INSPECT_DATABASE_URL=url.replace('/postgres?', '/template1?')), 1, present=(
-              'Read through the GitHub secret `INSPECT_DATABASE_URL`.',
-              'Worth a look: `INSPECT_DATABASE_URL` does not name the database Production\'s `DATABASE_URL` names.',
-              '**Missing migrations: versions 1-7, 9-12, 14-16**',
-              'Blocks a release: the production database is missing migrations 1-7, 9-12, 14-16.'),
-          absent=('Warning', 'Could not read'))
     STUB.database_url = None
-    check('encrypted DATABASE_URL without a usable value', inspect(tmp, port, pg), 1, absent=('Warning',), present=(
-        'stored as type encrypted and Vercel did not return a usable PostgreSQL URL',
-        'Could not read: database (Production DATABASE_URL is not readable through the Vercel API).'))
-    STUB.database_url = url
-
-    sql('DELETE FROM _sqlx_migrations WHERE version = 16')
-    sql('ALTER TABLE wilder_packs_autobuy_runs DROP COLUMN wild_spent')
-    sql('UPDATE _sqlx_migrations SET success = false WHERE version = 15')
-    sql("UPDATE _sqlx_migrations SET checksum = decode('00', 'hex') WHERE version = 3")
-    sql("INSERT INTO _sqlx_migrations VALUES (8, 'gone', now(), true, decode('00', 'hex'), 1)")
-    check('missing, failed, changed and extra migrations', inspect(tmp, port, pg), 1, present=(
-        'Applied successfully: versions 1-12, 14 (13)', '**Recorded as failed:** versions 15',
-        'checksum differs): versions 3.', 'no file in this checkout: versions 8.',
-        'Newest applied: version 14,', 'Worth a look: migrations 3 were applied from files that have since changed',
-        'Missing from version 16 (`0016_wilder_wild_spent.sql`): `wilder_packs_autobuy_runs.wild_spent`',
-        '**Missing migrations: versions 15-16**',
-        'Blocks a release: the production database is missing migrations 15-16.',
-    ))
-
-    sql('DROP TABLE _sqlx_migrations')
-    check('no sqlx record', inspect(tmp, port, pg), 1, present=(
-        '**The database has no `_sqlx_migrations` table:**', '**Missing migrations: versions 1-7, 9-12, 14-16**'))
-
-    STUB.database_url = url.replace('/postgres?', '/no_such_database?')
-    check('unreachable database', inspect(tmp, port, pg), 1, present=(
-        '**Not read:** the read-only query failed: the named database does not exist',
-        'Could not read: database (the read-only query did not complete).'))
-
-    STUB.database_type, STUB.database_targets = 'sensitive', ['production']
-    check('sensitive DATABASE_URL, INSPECT_DATABASE_URL unreachable',
-          inspect(tmp, port, pg, INSPECT_DATABASE_URL=STUB.database_url), 1, absent=('Warning',), present=(
-              'stored as type sensitive', 'The migration check uses the `INSPECT_DATABASE_URL` secret instead.',
-              '**Not read:** the read-only query failed: the named database does not exist',
-              'Could not read: database (the read-only query did not complete).'))
+    check('encrypted DATABASE_URL without a usable value', inspect(tmp, port), 0,
+          absent=('Could not read', *NO_DATABASE_CHECK), present=(
+              'stored as type encrypted and Vercel did not return a usable PostgreSQL URL',
+              'Every section was read and every check passed.'))
+    STUB.database_url = DATABASE_URL
+    STUB.database_targets = ['preview']
+    check('no Production DATABASE_URL', inspect(tmp, port), 1, absent=NO_DATABASE_CHECK, present=(
+        '**`DATABASE_URL` has no Production value**, so the function cannot start there.',
+        'Could not read: database (no Production DATABASE_URL on the project).'))
+    STUB.database_targets = ['production', 'preview']
 
     STUB.root_directory = 'crates/z-billing-service'
-    check('subdirectory Root Directory', inspect(tmp, port, pg), 1, present=(
+    check('subdirectory Root Directory', inspect(tmp, port), 1, present=(
         'Root Directory: `crates/z-billing-service`', 'the root `vercel.json` is **not** read',
         'That directory has no `vercel.json` in this checkout',
         'Blocks a release: Root Directory is not the repository root'))
 
     stopped = ('**Result: stopped.**',)
-    later = ('## Project settings', '## Deployments', '## Database migrations')
-    check('wrong token', inspect(tmp, port, pg, VERCEL_TOKEN=canary('tok')), 1, absent=later, present=(
+    later = ('## Project settings', '## Deployments', '## Health and runtime log')
+    check('wrong token', inspect(tmp, port, VERCEL_TOKEN=canary('tok')), 1, absent=later, present=(
         '`VERCEL_TOKEN`: **not accepted**: `GET /v2/user` answered 403 (forbidden, invalidToken)', *stopped))
-    check('wrong team ID', inspect(tmp, port, pg, VERCEL_ORG_ID=canary('team_')), 1, absent=later, present=(
+    check('wrong team ID', inspect(tmp, port, VERCEL_ORG_ID=canary('team_')), 1, absent=later, present=(
         '`VERCEL_TOKEN`: accepted', '`VERCEL_ORG_ID`: **not usable**: `GET /v2/teams/{team}` answered 404 (not_found)',
         '`VERCEL_PROJECT_ID`: **not usable**: `GET /v9/projects/{project}` answered 403 (forbidden)', *stopped))
-    check('wrong project ID', inspect(tmp, port, pg, VERCEL_PROJECT_ID=canary('prj_')), 1, absent=later, present=(
+    check('wrong project ID', inspect(tmp, port, VERCEL_PROJECT_ID=canary('prj_')), 1, absent=later, present=(
         '`VERCEL_ORG_ID`: a team this token can read',
         '`VERCEL_PROJECT_ID`: **not usable**: `GET /v9/projects/{project}` answered 404 (not_found)', *stopped))
-    check('missing secret', inspect(tmp, port, pg, VERCEL_TOKEN=''), 1, absent=later, present=(
+    check('missing secret', inspect(tmp, port, VERCEL_TOKEN=''), 1, absent=later, present=(
         '`VERCEL_TOKEN` is empty or not set',))
-    check('secret pasted with a line break', inspect(tmp, port, pg, VERCEL_PROJECT_ID=PROJECT + '\n'), 1, present=(
+    check('secret pasted with a line break', inspect(tmp, port, VERCEL_PROJECT_ID=PROJECT + '\n'), 1, present=(
         '`VERCEL_PROJECT_ID` has leading or trailing whitespace', '`VERCEL_PROJECT_ID`: found',
         'Blocks a release: `VERCEL_PROJECT_ID` has leading or trailing whitespace'))
     release = ('--confirm-release', 'https://' + PLANTED['deployment-url'])
     STUB.reset()
-    check('release confirmed', inspect(tmp, port, pg, *release, GITHUB_SHA='a' * 40), 0, absent=later, present=(
+    check('release confirmed', inspect(tmp, port, *release, GITHUB_SHA='a' * 40), 0, absent=later, present=(
         'The production host is aliased to the new deployment dpl_SERVINGa: READY, target production, commit `aaaaaaa`',))
-    check('release of another commit', inspect(tmp, port, pg, *release, GITHUB_SHA='d' * 40), 1, present=(
+    check('release of another commit', inspect(tmp, port, *release, GITHUB_SHA='d' * 40), 1, present=(
         "**Not confirmed:** the new deployment records commit `aaaaaaa`, not this run's `ddddddd`",))
     STUB.alias = 'dpl_ERRORxyz' + 'e5F6' * 6
-    check('domain not assigned', inspect(tmp, port, pg, *release, GITHUB_SHA='a' * 40), 1, present=(
+    check('domain not assigned', inspect(tmp, port, *release, GITHUB_SHA='a' * 40), 1, present=(
         '**Not confirmed:** the production host still points at deployment dpl_ERRORxyz, not the new dpl_SERVINGa',
         'Instant Rollback'))
-    check('release check without a deployment URL', inspect(tmp, port, pg, '--confirm-release', 'https://example.com',
+    check('release check without a deployment URL', inspect(tmp, port, '--confirm-release', 'https://example.com',
                                                            GITHUB_SHA='a' * 40), 1, absent=later)
     check('non-loopback API base is refused',
-          inspect(tmp, port, pg, VERCEL_API_BASE='http://example.invalid'), 1, absent=('## Credentials',))
+          inspect(tmp, port, VERCEL_API_BASE='http://example.invalid'), 1, absent=('## Credentials',))
 
 
 def main():
@@ -470,8 +380,7 @@ def main():
         tmp = Path(directory)
         os.environ['HOME'] = directory
         try:
-            with postgres(tmp) as (url, sql, pg):
-                cases(tmp, server.server_address[1], url, sql, pg)
+            cases(tmp, server.server_address[1])
         finally:
             server.shutdown()
     print('PASS: reports, exit statuses, GET-only requests and no planted value in any output')
