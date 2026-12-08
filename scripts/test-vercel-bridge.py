@@ -2,6 +2,9 @@
 """Linux local smoke test. First build the audited bridge with
 cargo build --offline --locked -p z-billing-vercel --bin billing
 Then run scripts/test-vercel-bridge.py as a non-root user (pg_config, ss required).
+To test another build of the same binary, pass its path, for example the
+prebuilt Vercel function:
+scripts/test-vercel-bridge.py .vercel/output/functions/api/billing.func/executable
 No database or environment configuration is accepted.
 """
 import contextlib
@@ -14,12 +17,15 @@ import secrets
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / 'target/debug/billing'
+if len(sys.argv) > 2:
+    sys.exit('usage: test-vercel-bridge.py [billing-binary]')
+BINARY = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else ROOT / 'target/debug/billing'
 
 
 def expect(actual, expected):

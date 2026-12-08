@@ -69,5 +69,9 @@ vercel_runtime = { version = "2.4.1", features = ["axum"] }
 z-billing-service = { path = "crates/z-billing-service" }
 z-billing-store = { path = "crates/z-billing-store", default-features = false }
 
+[dev-dependencies]
+# tests/vercel_config.rs parses vercel.json. Not built for the Vercel function.
+serde_json.workspace = true
+
 [lints]
 workspace = true
