@@ -79,12 +79,25 @@ async fn protect(
             .into_response(),
         Err(status) => status.into_response(),
     };
-    private_headers(&mut res);
+    sandbox_headers(&mut res);
     res
 }
 
 pub(super) fn private_headers(res: &mut Response) {
     for (name, value) in [("cache-control", "no-store"), ("referrer-policy", "no-referrer"), ("content-security-policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com")] { res.headers_mut().insert(name, HeaderValue::from_static(value)); }
+}
+
+/// Sandbox responses: the shared private headers, but `same-origin` referrer policy.
+/// Under `no-referrer` Chromium sends `Origin: null` on this page's native form POSTs,
+/// which the exact-origin guard rejects. `same-origin` sends the real origin (and
+/// referrer) on same-origin requests only, and nothing to Stripe or other origins.
+/// The live prototype keeps `no-referrer` via `private_headers`.
+fn sandbox_headers(res: &mut Response) {
+    private_headers(res);
+    res.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
 }
 
 async fn authorize(
@@ -147,12 +160,44 @@ async fn page(
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .0;
-    let checkout = if subscriptions::operator_price(&state).await.is_ok() {
+    let price_verified = subscriptions::operator_price(&state).await.is_ok();
+    Ok(render_page(&account.user_id.to_string(), price_verified))
+}
+
+fn render_page(user_id: &str, price_verified: bool) -> Html<String> {
+    let checkout = if price_verified {
         "<p>Pro subscription: USD $20.00 every month, renews until cancelled. Review the final terms on Stripe.</p><form method=post action='/operator/billing-check/checkout'><button>Open test Checkout</button></form>"
     } else {
         "<p>Checkout unavailable: could not verify test price and monthly terms.</p>"
     };
-    Ok(Html(format!("<!doctype html><meta charset=utf-8><title>Operator billing check</title><h1>Operator billing check — TEST MODE</h1><p>Disposable account from zero sign in: {}. Do not use a real payment method.</p>{checkout}<form method=post action='{PAGE}/portal'><button>Open test Customer Portal</button></form><p>A hosted return is not proof of payment. Native balance reads may apply due grants.</p><form method=post action='{PAGE}/readback'><button>Read account, balance and recent transactions</button></form>", account.user_id)))
+    Html(format!("<!doctype html><meta charset=utf-8><title>Operator billing check</title><h1>Operator billing check — TEST MODE</h1><p>Disposable account from zero sign in: {user_id}. Do not use a real payment method.</p>{checkout}<form method=post action='{PAGE}/portal'><button>Open test Customer Portal</button></form><p>A hosted return is not proof of payment. Native balance reads may apply due grants.</p><form method=post action='{PAGE}/readback'><button>Read account, balance and recent transactions</button></form>"))
+}
+
+/// Writes the real verified-price page and sandbox headers for
+/// `operator-app/e2e/test_sandbox_browser.py`; it serves them on loopback.
+#[cfg(test)]
+#[test]
+#[ignore = "exports the verified-price page for the offline browser test"]
+fn export_sandbox_browser_page() {
+    let path = std::env::var("SANDBOX_BROWSER_FIXTURE_PATH")
+        .expect("SANDBOX_BROWSER_FIXTURE_PATH must name the output file");
+    let page = render_page("00000000-0000-4000-8000-000000000001", true);
+    let html = page.0.clone();
+    let mut res = page.into_response();
+    sandbox_headers(&mut res);
+    let headers: serde_json::Map<String, serde_json::Value> = res
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                value.to_str().expect("ASCII header value").into(),
+            )
+        })
+        .collect();
+    assert_eq!(headers.len(), res.headers().len(), "duplicate header name");
+    let fixture = serde_json::json!({ "html": html, "headers": headers });
+    std::fs::write(path, fixture.to_string()).expect("write sandbox browser fixture");
 }
 
 async fn readback(

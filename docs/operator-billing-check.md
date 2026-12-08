@@ -21,6 +21,17 @@ Use **separate billing service instances** for the two tiers, with isolated data
 4. Return and run readback again after webhook processing. Compare the same UUID's plan, balance and newest native ledger entries (up to 10) to the baseline. Open Portal, verify the test customer/subscription, cancel the disposable subscription as appropriate, and use Portal's return link. Check native plan again after delivery; end-of-period cancellation need not immediately remove entitlement.
 5. A working round trip proves navigation; session creation or a return URL does **not** prove settlement. A matching plan and ledger delta show what the billing service currently records, not that a specific invoice was paid, that every webhook arrived, or that funds moved. For attribution, separately correlate the test customer/subscription, invoice status, signed event deliveries, and ledger timestamps/types. If they disagree, retain sanitized evidence and investigate; don't grant credits manually. Never capture cookies, keys, or hosted session URLs in evidence.
 
+## Sandbox form release check (mandatory)
+
+Run both before releasing any change to the sandbox page, its headers or its POST guard, and record only what you observe:
+
+```sh
+cargo test --locked --offline -p z-billing-service --features test-auth --test operator_check
+timeout -k 5s 330s /home/boxd/.venv-cloak/bin/python operator-app/e2e/test_sandbox_browser.py
+```
+
+Sandbox responses send `Referrer-Policy: same-origin`. Under `no-referrer`, Chromium sends `Origin: null` on the page's native form POSTs, and the exact-origin guard (correctly) rejects them with 403. `same-origin` sends the origin and referrer on same-origin requests only and no referrer to Stripe or any other origin. The guard is unchanged: missing, `null` and foreign origins remain 403. The Chromium check serves the real rendered page and headers on loopback only, clicks Checkout, Portal and readback, and expects the exact loopback origin and a fixture 200; a `no-referrer` control must send `null` and get 403. A fixture 200 is not Stripe or provider success and proves no payment. Live billing stays disabled (its prototype keeps `no-referrer`).
+
 ## Test rollout and rollback
 
 Keep off on `zpay.zero.tech` until staging acceptance, identity/cookie scoping, HTTPS routing, Stripe-mode isolation, webhook processing and cleanup have been reviewed. A live-mode deployment cannot enable these routes; production charging is outside this check. Disable the flag and redeploy after the window, confirm the routes are gone and clean up the test subscription in Stripe. Disabling the page does not cancel subscriptions or revoke already-issued hosted sessions.

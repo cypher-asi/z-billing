@@ -154,8 +154,10 @@ async fn operator_check_route_contracts() {
         }
     }
 
+    // Exact-origin guard: missing, opaque (`null`, as Chromium sends under
+    // no-referrer) and foreign origins are all rejected for every POST.
     for path in [CHECKOUT, PORTAL, READBACK] {
-        for origin in [None, Some(OTHER_ORIGIN)] {
+        for origin in [None, Some("null"), Some(OTHER_ORIGIN)] {
             let mut req = request(&app, path).add_header("cookie", cookie(ACCOUNT));
             if let Some(origin) = origin {
                 req = req.add_header("origin", origin);
@@ -169,6 +171,14 @@ async fn operator_check_route_contracts() {
     page.assert_status_ok();
     assert!(page.text().contains(ACCOUNT));
     assert!(page.text().contains("zero sign in"));
+    // same-origin lets the page's own form POSTs carry the real Origin.
+    assert_eq!(page.header("referrer-policy"), "same-origin");
+    assert_eq!(page.header("cache-control"), "no-store");
+    assert!(page
+        .header("content-security-policy")
+        .to_str()
+        .unwrap()
+        .contains("form-action 'self' https://checkout.stripe.com https://billing.stripe.com"));
 
     let readback = app
         .post(READBACK)
