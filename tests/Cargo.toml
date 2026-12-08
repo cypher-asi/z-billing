@@ -49,3 +49,8 @@ harness = true
 name = "recovery_enrollment"
 path = "integration/recovery_enrollment.rs"
 harness = true
+
+[[test]]
+name = "cron_cleanup"
+path = "integration/cron_cleanup.rs"
+harness = true

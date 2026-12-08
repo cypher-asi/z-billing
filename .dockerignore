@@ -1,0 +1,12 @@
+target/
+.git/
+.aura/
+.cursor/
+docs/
+data/
+*.db/
+.env
+.env.local
+.session/
+.zid/
+.cargo/config.toml
