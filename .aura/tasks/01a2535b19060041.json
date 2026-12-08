@@ -1,0 +1,30 @@
+{
+  "id": "01a2535b19060041",
+  "title": "Review three new files in this git worktree (the current directory) for one thing above all: any way a secret could rea…",
+  "state": "running",
+  "agent_id": "1d8bbe3e1f4e60495d1a47240047d806b8495218f30645ddd2c8d84e864bac63",
+  "agent_name": "reviewer #88",
+  "assignee": "reviewer",
+  "parent": "01a25350e23a003d",
+  "plan": ".aura/plans/production-inspection-then-automatic-deploys-on_89006734.plan.md",
+  "items": [
+    {
+      "id": "a",
+      "content": "Inspect the workflow and script output paths",
+      "state": "completed"
+    },
+    {
+      "id": "b",
+      "content": "Run and evaluate the supplied test",
+      "state": "completed"
+    },
+    {
+      "id": "c",
+      "content": "Verify findings and report by severity",
+      "state": "completed"
+    }
+  ],
+  "updated_ms": 1796694859085,
+  "created_ms": 1796694808838,
+  "tool_use_id": "toolu_01HtXEYHpkHYFvg6Gq88jizh"
+}
