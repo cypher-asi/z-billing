@@ -10,7 +10,7 @@ index a1613c4..1932f3b 100644
 +      - name: Build and test operator console fixtures
 +        run: |
 +          node operator-app/build.mjs
-+          node --test operator-app/test.mjs operator-app/fixture-access.test.mjs \
++          node --test operator-app/test.mjs operator-app/fixture-access.mjs \
 +            operator-app/billing-scenarios.test.mjs operator-app/operations-scenarios.test.mjs \
 +            operator-app/fixture-server.mjs
 +          python3 operator-app/check-coverage.py
