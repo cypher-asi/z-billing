@@ -1,0 +1,231 @@
+//! Test-mode hosted billing acceptance surface. No browser JS or privileged API proxy.
+use std::sync::Arc;
+
+use super::{accounts, credits, subscriptions};
+use crate::{auth::AuthUser, AppState};
+use axum::{
+    extract::{Extension, FromRequestParts, Query, Request, State},
+    http::{header, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
+    Router,
+};
+use z_billing_core::UserId;
+
+const PAGE: &str = "/operator/billing-check";
+#[derive(Clone)]
+struct Gate {
+    account: UserId,
+    origin: String,
+}
+
+impl Gate {
+    fn configured(state: &AppState) -> Option<Self> {
+        if std::env::var("BILLING_CHECK_ENABLED").as_deref() != Ok("true")
+            || !state
+                .config
+                .stripe_api_key
+                .as_deref()?
+                .starts_with("sk_test_")
+        {
+            return None;
+        }
+        let origin = std::env::var("BILLING_CHECK_ORIGIN").ok()?;
+        let url = reqwest::Url::parse(&origin).ok()?;
+        if url.scheme() != "https" || url.origin().ascii_serialization() != origin {
+            return None;
+        }
+        Some(Self {
+            account: std::env::var("BILLING_CHECK_ACCOUNT_ID")
+                .ok()?
+                .parse()
+                .ok()?,
+            origin,
+        })
+    }
+    fn return_url(&self) -> String {
+        format!("{}{PAGE}", self.origin)
+    }
+}
+
+pub(crate) fn routes(state: &Arc<AppState>) -> Router<Arc<AppState>> {
+    let Some(gate) = Gate::configured(state) else {
+        return Router::new();
+    };
+    Router::new()
+        .route(PAGE, get(page))
+        .route("/operator/billing-check/readback", post(readback))
+        .route("/operator/billing-check/checkout", post(checkout))
+        .route("/operator/billing-check/portal", post(portal))
+        .route_layer(middleware::from_fn_with_state(
+            (Arc::clone(state), gate),
+            protect,
+        ))
+}
+
+async fn protect(
+    State((state, gate)): State<(Arc<AppState>, Gate)>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let result = authorize(&state, &gate, req).await;
+    let mut res = match result {
+        Ok(req) => next.run(req).await,
+        Err(StatusCode::UNAUTHORIZED) => (
+            StatusCode::UNAUTHORIZED,
+            "Use zero sign in with the designated account, then return to this page.",
+        )
+            .into_response(),
+        Err(status) => status.into_response(),
+    };
+    private_headers(&mut res);
+    res
+}
+
+pub(super) fn private_headers(res: &mut Response) {
+    for (name, value) in [("cache-control", "no-store"), ("referrer-policy", "no-referrer"), ("content-security-policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com")] { res.headers_mut().insert(name, HeaderValue::from_static(value)); }
+}
+
+async fn authorize(
+    state: &Arc<AppState>,
+    gate: &Gate,
+    req: Request,
+) -> Result<Request, StatusCode> {
+    let (mut parts, body) = req.into_parts();
+    if parts.method == Method::POST
+        && parts
+            .headers
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            != Some(gate.origin.as_str())
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    // Browser navigation (including the hosted return) uses the existing zero sign in
+    // cookie. Validate it through native auth, exactly as for /v1/accounts/me.
+    if !parts.headers.contains_key(header::AUTHORIZATION) {
+        let mut tokens = parts
+            .headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(';'))
+            .filter_map(|pair| pair.trim().strip_prefix("access_token="));
+        let token = tokens
+            .next()
+            .filter(|v| !v.is_empty())
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        if tokens.next().is_some() {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let value = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| StatusCode::UNAUTHORIZED)?;
+        parts.headers.insert(header::AUTHORIZATION, value);
+    }
+    let auth = AuthUser::from_request_parts(&mut parts, state)
+        .await
+        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    if auth.user_id != gate.account {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    state
+        .store
+        .get_account(&auth.user_id)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    parts.extensions.insert(auth);
+    parts.extensions.insert(gate.clone());
+    Ok(Request::from_parts(parts, body))
+}
+
+async fn page(
+    State(state): State<Arc<AppState>>,
+    Extension(auth): Extension<AuthUser>,
+) -> Result<Html<String>, StatusCode> {
+    let account = accounts::get_account(State(state.clone()), auth)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .0;
+    let checkout = if subscriptions::operator_price(&state).await.is_ok() {
+        "<p>Pro subscription: USD $20.00 every month, renews until cancelled. Review the final terms on Stripe.</p><form method=post action='/operator/billing-check/checkout'><button>Open test Checkout</button></form>"
+    } else {
+        "<p>Checkout unavailable: could not verify test price and monthly terms.</p>"
+    };
+    Ok(Html(format!("<!doctype html><meta charset=utf-8><title>Operator billing check</title><h1>Operator billing check — TEST MODE</h1><p>Disposable account from zero sign in: {}. Do not use a real payment method.</p>{checkout}<form method=post action='{PAGE}/portal'><button>Open test Customer Portal</button></form><p>A hosted return is not proof of payment. Native balance reads may apply due grants.</p><form method=post action='{PAGE}/readback'><button>Read account, balance and recent transactions</button></form>", account.user_id)))
+}
+
+async fn readback(
+    State(state): State<Arc<AppState>>,
+    Extension(auth): Extension<AuthUser>,
+) -> Result<Html<String>, StatusCode> {
+    let balance = credits::get_balance(State(state.clone()), auth.clone())
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .0;
+    let account = accounts::get_account(State(state.clone()), auth.clone())
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .0;
+    let history = credits::list_transactions(
+        State(state),
+        auth,
+        Query(credits::ListTransactionsQuery {
+            limit: 10,
+            offset: 0,
+        }),
+    )
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .0;
+    let mut rows = String::new();
+    for tx in history.transactions {
+        rows.push_str(&format!(
+            "<li>{} · {} · {} cents (balance {} cents)</li>",
+            tx.created_at, tx.transaction_type, tx.amount_cents, tx.balance_after_cents
+        ));
+    }
+    if rows.is_empty() {
+        rows.push_str("<li>No native transactions recorded.</li>");
+    }
+    Ok(Html(format!("<!doctype html><meta charset=utf-8><title>Native billing readback</title><h1>Native readback — TEST MODE</h1><p>Account {} · Plan: {} · Balance: {} cents</p><h2>Latest transactions (up to 10)</h2><ul>{rows}</ul><p>These are native ledger entries, not Stripe receipts.</p><a href='{PAGE}'>Return to billing check</a>",account.user_id,account.plan,balance.balance_cents)))
+}
+
+async fn checkout(
+    State(state): State<Arc<AppState>>,
+    Extension(auth): Extension<AuthUser>,
+    Extension(gate): Extension<Gate>,
+) -> Result<Redirect, StatusCode> {
+    let price = subscriptions::operator_price(&state)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let back = gate.return_url();
+    let session = subscriptions::checkout_for(&state, &auth, "pro", &price, &back, &back)
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    hosted(&session.url, "checkout.stripe.com")
+}
+
+async fn portal(
+    State(state): State<Arc<AppState>>,
+    Extension(auth): Extension<AuthUser>,
+    Extension(gate): Extension<Gate>,
+) -> Result<Redirect, StatusCode> {
+    let session = subscriptions::portal_for(&state, &auth, &gate.return_url())
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    hosted(&session.url, "billing.stripe.com")
+}
+
+pub(super) fn hosted(raw: &str, host: &str) -> Result<Redirect, StatusCode> {
+    let url = reqwest::Url::parse(raw).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if url.scheme() != "https"
+        || url.host_str() != Some(host)
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    Ok(Redirect::to(url.as_str()))
+}
