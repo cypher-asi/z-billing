@@ -116,7 +116,7 @@ class ConsoleBrowser(unittest.TestCase):
         expect(page.get_by_role('heading', name='Workflow catalog')).to_be_visible()
         self.assertEqual(page.evaluate('React.version'), '18.3.1')
         articles = page.get_by_role('article')
-        expect(articles).to_have_count(26)
+        expect(articles).to_have_count(27)
 
         # Reference-only and blocked workflows offer nothing to activate.
         for kind_label in ('Protocol guide', 'Blocked'):
@@ -129,7 +129,7 @@ class ConsoleBrowser(unittest.TestCase):
         search.fill('credits-grant')
         expect(articles).to_have_count(1)
         search.fill('')
-        expect(articles).to_have_count(26)
+        expect(articles).to_have_count(27)
         self.assertEqual(self.posts, [], 'rendering and searching send no actions')
 
         grant = page.locator('article', has=page.locator('code', has_text=re.compile('^credits-grant$')))

@@ -58,6 +58,15 @@ pub struct ServiceConfig {
     /// Stripe webhook secret (optional).
     pub stripe_webhook_secret: Option<String>,
 
+    /// Optional separate Stripe test account for the operator console
+    /// (`STRIPE_TEST_API_KEY`). Never used by live billing; see
+    /// docs/operator-stripe-modes.md.
+    pub stripe_test_api_key: Option<String>,
+
+    /// Webhook signing secret of the test account's endpoint
+    /// (`STRIPE_TEST_WEBHOOK_SECRET`), separate from the live one.
+    pub stripe_test_webhook_secret: Option<String>,
+
     /// Frontend URL for checkout redirects.
     pub frontend_url: String,
 
@@ -145,6 +154,12 @@ impl ServiceConfig {
             lago_organization_id,
             stripe_api_key,
             stripe_webhook_secret,
+            stripe_test_api_key: std::env::var("STRIPE_TEST_API_KEY")
+                .ok()
+                .filter(|s| !s.trim().is_empty()),
+            stripe_test_webhook_secret: std::env::var("STRIPE_TEST_WEBHOOK_SECRET")
+                .ok()
+                .filter(|s| !s.trim().is_empty()),
             frontend_url: std::env::var("FRONTEND_URL")
                 .unwrap_or_else(|_| "http://localhost:3000".into()),
             cors_origins: std::env::var("CORS_ORIGINS")
@@ -289,6 +304,8 @@ impl Default for ServiceConfig {
             lago_organization_id: None,
             stripe_api_key: None,
             stripe_webhook_secret: None,
+            stripe_test_api_key: None,
+            stripe_test_webhook_secret: None,
             frontend_url: "http://localhost:3000".into(),
             cors_origins: vec!["*".into()],
             max_body_bytes: 1024 * 1024,

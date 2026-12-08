@@ -20,13 +20,15 @@ bindings and router-returning functions in `compat/*` and
 
 It prints `<workflows> workflows; <declared> declared ingress method+paths;
 <cataloged> cataloged` and exits nonzero on any mismatch. At this revision:
-26 workflows and 55 declared method+paths, all cataloged.
+27 workflows and 57 declared method+paths, all cataloged.
 
 ## Scope and exclusions
 
 - **Conditionally mounted routes count.** The sandbox billing check
   (`/operator/billing-check*`) is mounted only when its gate is configured; it
-  is ingress whenever that is true.
+  is ingress whenever that is true. The Stripe test-mode webhook (`POST /webhooks/stripe/test`,
+  `handlers/stripe_test.rs`) likewise counts; it is mounted only when
+  `STRIPE_TEST_API_KEY` and `STRIPE_TEST_WEBHOOK_SECRET` are set.
 - **Test-only routes do not count.** `handlers/live.rs` is compiled only in
   unit tests (the live billing release hold); its routes are never mounted.
 - **Outbound calls are not routes.** The zOS entitlement callback and other

@@ -13,6 +13,7 @@ mod live;
 mod live_customer;
 #[cfg(test)]
 mod live_evidence;
+pub(crate) mod stripe_test;
 pub mod subscriptions;
 pub mod usage;
 pub mod webhooks;

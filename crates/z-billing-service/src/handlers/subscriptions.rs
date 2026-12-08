@@ -78,6 +78,26 @@ pub(super) async fn operator_price(state: &AppState) -> Result<String, ApiError>
     Ok(id)
 }
 
+/// Resolve the separate test account's Pro price (`STRIPE_TEST_PRICE_PRO`)
+/// against that account. Must be the same test-mode $20 monthly price.
+pub(super) async fn operator_test_price(state: &AppState) -> Result<String, ApiError> {
+    let id = std::env::var("STRIPE_TEST_PRICE_PRO")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::Internal("STRIPE_TEST_PRICE_PRO is not set".into()))?;
+    let stripe = state
+        .stripe_test
+        .as_ref()
+        .ok_or_else(|| ApiError::Internal("Stripe test mode not configured".into()))?;
+    let price = stripe
+        .get_price(&id)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Stripe test price lookup failed: {e}")))?;
+    validate_operator_price(&id, &price)?;
+    Ok(id)
+}
+
 fn validate_operator_price(id: &str, price: &serde_json::Value) -> Result<(), ApiError> {
     let recurring = &price["recurring"];
     // Stripe may also express the amount as a decimal string in cents.

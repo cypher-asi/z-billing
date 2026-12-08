@@ -78,7 +78,7 @@ curl http://localhost:8080/health
 
 ## API Reference
 
-The [operator billing runbook](docs/operator-billing-check.md) covers the staging-only `/operator/billing-check` and the release hold on `/operator/live-billing`. The live routes are not mounted: release requires authoritative server-side operator permission and verified holder identity from zero sign in through zauth. Passing staging or fixture tests does not prove a live purchase.
+The [operator billing runbook](docs/operator-billing-check.md) covers the staging-only `/operator/billing-check` and the release hold on `/operator/live-billing`. The live routes are not mounted: release requires authoritative server-side operator permission and verified holder identity from zero sign in through zauth. Passing staging or fixture tests does not prove a live purchase. An optional, separate Stripe test account (`STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`, `STRIPE_TEST_PRICE_PRO`) powers the test-mode console and keeps its records apart from live billing: see [Live and Stripe test mode](docs/operator-stripe-modes.md).
 
 The operator console at `/` and `/operator` is a locked React shell in production; review it locally against disposable fixtures with the [console runbook](docs/operator-console-run.md).
 

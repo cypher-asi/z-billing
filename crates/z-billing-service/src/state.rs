@@ -29,6 +29,10 @@ pub struct AppState {
     /// Stripe client for payments (optional).
     pub stripe: Option<Arc<StripeClient>>,
 
+    /// Optional separate Stripe test account for the operator console. Live
+    /// billing never uses it; see docs/operator-stripe-modes.md.
+    pub stripe_test: Option<Arc<StripeClient>>,
+
     /// Broadcast channel for real-time balance updates.
     pub balance_tx: tokio::sync::broadcast::Sender<String>,
 }
@@ -75,6 +79,21 @@ impl AppState {
             tracing::warn!("Stripe not configured - payments will not be available");
         }
 
+        let stripe_test = match stripe_test_client(&config) {
+            Ok(Some(client)) => {
+                tracing::info!(
+                    webhook = client.has_webhook_secret(),
+                    "Stripe test account enabled for the operator console"
+                );
+                Some(Arc::new(client))
+            }
+            Ok(None) => None,
+            Err(reason) => {
+                tracing::error!("{reason}");
+                None
+            }
+        };
+
         let (balance_tx, _) = tokio::sync::broadcast::channel::<String>(256);
 
         Self {
@@ -84,6 +103,7 @@ impl AppState {
             config,
             lago,
             stripe,
+            stripe_test,
             balance_tx,
         }
     }
@@ -98,5 +118,80 @@ impl AppState {
     #[must_use]
     pub fn has_stripe(&self) -> bool {
         self.stripe.is_some()
+    }
+}
+
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|v| !v.is_empty())
+}
+
+/// Build the optional separate Stripe test account from `STRIPE_TEST_API_KEY`
+/// and `STRIPE_TEST_WEBHOOK_SECRET`.
+///
+/// `Ok(None)` when no test key is set: test mode does not appear. A key that is
+/// not a test-mode key, or a test webhook secret equal to the live one, turns
+/// test mode off with a reason that names variables, never values.
+pub(crate) fn stripe_test_client(config: &ServiceConfig) -> Result<Option<StripeClient>, &'static str> {
+    let Some(key) = non_empty(config.stripe_test_api_key.as_deref()) else {
+        return Ok(None);
+    };
+    if !(key.starts_with("sk_test_") || key.starts_with("rk_test_")) {
+        return Err("STRIPE_TEST_API_KEY is not a Stripe test-mode key (sk_test_ or rk_test_); Stripe test mode is off");
+    }
+    let secret = non_empty(config.stripe_test_webhook_secret.as_deref());
+    if secret.is_some() && secret == non_empty(config.stripe_webhook_secret.as_deref()) {
+        return Err("STRIPE_TEST_WEBHOOK_SECRET equals STRIPE_WEBHOOK_SECRET; Stripe test mode is off");
+    }
+    StripeClient::new(key, secret.map(String::from))
+        .map(Some)
+        .map_err(|_| "could not build the Stripe test-mode client; Stripe test mode is off")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(key: Option<&str>, secret: Option<&str>, live_secret: Option<&str>) -> ServiceConfig {
+        ServiceConfig {
+            stripe_api_key: Some("sk_live_fixture".into()),
+            stripe_webhook_secret: live_secret.map(Into::into),
+            stripe_test_api_key: key.map(Into::into),
+            stripe_test_webhook_secret: secret.map(Into::into),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_account_is_absent_without_a_test_key() {
+        for key in [None, Some(""), Some("   ")] {
+            assert!(stripe_test_client(&config(key, Some("whsec_test"), None)).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn test_account_refuses_keys_that_are_not_test_mode() {
+        for key in ["sk_live_fixture", "rk_live_fixture", "pk_test_fixture", "fixture"] {
+            let err = stripe_test_client(&config(Some(key), None, None)).unwrap_err();
+            assert!(err.contains("STRIPE_TEST_API_KEY") && !err.contains(key));
+        }
+    }
+
+    #[test]
+    fn test_account_refuses_the_live_webhook_secret() {
+        let err = stripe_test_client(&config(Some("sk_test_fixture"), Some("whsec_same"), Some("whsec_same")))
+            .unwrap_err();
+        assert!(err.contains("STRIPE_TEST_WEBHOOK_SECRET") && !err.contains("whsec_same"));
+    }
+
+    #[test]
+    fn test_account_accepts_test_keys_with_or_without_a_webhook_secret() {
+        let client = stripe_test_client(&config(Some("sk_test_fixture"), Some("whsec_test"), Some("whsec_live")))
+            .unwrap()
+            .unwrap();
+        assert!(client.has_webhook_secret());
+        let client = stripe_test_client(&config(Some("rk_test_fixture"), None, Some("whsec_live")))
+            .unwrap()
+            .unwrap();
+        assert!(!client.has_webhook_secret());
     }
 }
