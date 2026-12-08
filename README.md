@@ -76,6 +76,8 @@ curl http://localhost:8080/health
 
 ## API Reference
 
+The [operator billing runbook](docs/operator-billing-check.md) covers the staging-only `/operator/billing-check` and the release hold on `/operator/live-billing`. The live routes are not mounted: release requires authoritative server-side operator permission and verified holder identity from zero sign in through zauth. Passing staging or fixture tests does not prove a live purchase.
+
 See [docs/api.md](docs/api.md) for the full API reference.
 See [docs/cost-observability.md](docs/cost-observability.md) for the Mixpanel
 provider-cost and margin metric definitions.

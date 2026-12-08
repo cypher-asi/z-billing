@@ -10,7 +10,7 @@ use axum::{
 pub(crate) mod auth;
 mod autobuy_clock;
 pub(crate) mod credits;
-mod customers;
+pub(crate) mod customers;
 mod order_policy;
 pub(crate) mod orders;
 pub(crate) mod payment_methods;

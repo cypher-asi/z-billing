@@ -1,5 +1,8 @@
 //! Stripe API client implementation.
 
+#[cfg(test)]
+mod live;
+
 use reqwest::Client;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -109,6 +112,20 @@ impl StripeClient {
             .send()
             .await?;
 
+        self.handle_response(response).await
+    }
+
+    /// Retrieve a Stripe Price by its configured ID.
+    pub(crate) async fn get_price(&self, price_id: &str) -> Result<serde_json::Value, StripeError> {
+        if price_id.is_empty() || !price_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(StripeError::Configuration("Invalid Stripe price ID".into()));
+        }
+        let response = self
+            .client
+            .get(format!("{}/prices/{}", Self::BASE_URL, price_id))
+            .basic_auth(&self.api_key, Option::<&str>::None)
+            .send()
+            .await?;
         self.handle_response(response).await
     }
 

@@ -96,7 +96,7 @@ fn parse_cancel(body: &[u8]) -> Result<Cancel, CompatError> {
 }
 
 /// Native accounts only have a ZERO subscription. Never answer a WILDER
-/// request with native ZERO data, even when both products use the same login.
+/// request with native ZERO data, even when both products use zero sign in.
 async fn status(
     State(state): State<Arc<AppState>>,
     owner: Owner,
