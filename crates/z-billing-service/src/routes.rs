@@ -54,6 +54,9 @@ const API_MAX_CONCURRENT_REQUESTS: usize = 50;
 /// ## Webhooks (Signature verification)
 /// - `POST /webhooks/stripe` - Stripe webhooks
 /// - `POST /webhooks/lago` - Lago webhooks
+///
+/// ## Operator console (zero sign in + `OPERATOR_IDENTITY_IDS`)
+/// - `GET /operator/api/session` - Is the caller an authorized operator?
 pub fn create_router(state: AppState) -> Router {
     // Extract config values before moving state
     let cors_origins = state.config.cors_origins.clone();
@@ -106,6 +109,7 @@ pub fn create_router(state: AppState) -> Router {
 
     Router::new()
         .merge(crate::handlers::operator::routes(&state))
+        .merge(crate::handlers::operator_session::routes())
         .merge(crate::compat::orders::routes())
         .merge(crate::compat::scheduler::routes())
         .merge(crate::compat::payment_methods::routes())

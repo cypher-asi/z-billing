@@ -78,7 +78,7 @@ The prebuilt executable also passed `scripts/test-vercel-bridge.py`. Not verifie
 
 `scripts/build-vercel-prebuilt.sh` builds the operator console before `vercel build`: `node build.mjs` in `operator-app/` (plain Node, vendored integrity-checked React, no package manager). It stages only `index.html` and five assets into `vercel-static/operator/`, under one content-addressed version directory, and appends each React license to its bundle.
 
-`vercel.json` serves `GET`/`HEAD` on `/`, `/operator` and `/operator/` as that page (`no-store`) and the fingerprinted assets as immutable files. Every other path, including `/operator/api/*`, goes to `api/billing`, which mounts no operator API, so the shell stays locked in production. The local fixture server is never staged. `tests/operator_packaging.py --static .vercel/output/static` checks the packaged output; CI runs it in the `Check packaged operator shell` step of `.github/workflows/ci.yml`.
+`vercel.json` serves `GET`/`HEAD` on `/`, `/operator` and `/operator/` as that page (`no-store`) and the fingerprinted assets as immutable files. Every other path, including `/operator/api/*`, goes to `api/billing`. Of those it mounts only the session check `GET /operator/api/session` (zero sign in plus the operator grant, see [operator-identity.md](operator-identity.md)); the console client accepts only fixture sessions, so the shell stays locked in production. The local fixture server is never staged. `tests/operator_packaging.py --static .vercel/output/static` checks the packaged output; CI runs it in the `Check packaged operator shell` step of `.github/workflows/ci.yml`.
 
 ## GitHub Actions
 

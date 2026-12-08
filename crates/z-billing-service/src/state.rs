@@ -20,6 +20,9 @@ pub struct AppState {
     /// Issuer-scoped key cache for the separate payments token contract.
     pub(crate) payments_auth: Arc<crate::compat::auth::PaymentsAuth>,
 
+    /// zero sign in token verifier used for operator sessions.
+    pub(crate) zero_sign_in: Arc<crate::zero_sign_in::ZeroSignIn>,
+
     /// Lago client for usage reporting (optional).
     pub lago: Option<Arc<LagoClient>>,
 
@@ -77,6 +80,7 @@ impl AppState {
         Self {
             store,
             payments_auth: Arc::new(crate::compat::auth::PaymentsAuth::new(&config)),
+            zero_sign_in: Arc::new(crate::zero_sign_in::ZeroSignIn::new(&config)),
             config,
             lago,
             stripe,

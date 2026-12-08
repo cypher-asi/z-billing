@@ -2,12 +2,13 @@
 
 ## In production
 
-`/`, `/operator` and `/operator/` serve the React shell, and nothing else of
-the console. The billing service mounts no `/operator/api`, so the shell always
-shows **Console locked**. Unlocking it needs the three integrations in
-[operator-identity.md](operator-identity.md): a billing-specific zero sign in
-session, an authoritative holder-to-account mapping, and a server-side
-operator grant per action. Live billing routes stay unmounted.
+`/`, `/operator` and `/operator/` serve the React shell. The billing service
+mounts one operator endpoint, `GET /operator/api/session`, which checks a zero
+sign in token and the server-side operator grant (`OPERATOR_IDENTITY_IDS`); see
+[operator-identity.md](operator-identity.md) for its answers and the settings
+production still needs. No workflow or action endpoint is mounted, and the
+console client accepts only fixture sessions, so production still shows
+**Console locked**. Live billing routes stay unmounted.
 
 The staging billing check (`/operator/billing-check`, see
 [operator-billing-check.md](operator-billing-check.md)) is a separate,

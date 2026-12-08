@@ -61,6 +61,8 @@ impl TestHarness {
             data_dir: temp_dir.path().to_string_lossy().to_string(),
             auth_base_url: "http://localhost".into(),
             auth_audience: "z-billing".into(),
+            auth_issuer: None,
+            operator_grants: Default::default(),
             auth_cookie_secret: Some(TEST_SECRET.into()),
             service_api_key: Some(service_api_key.clone()),
             payments_internal_token: None,

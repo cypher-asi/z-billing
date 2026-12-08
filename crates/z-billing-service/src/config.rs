@@ -4,6 +4,8 @@ use serde::Deserialize;
 use std::path::Path;
 use z_billing_core::PricingConfig;
 
+use crate::operator_access::OperatorGrants;
+
 /// Service configuration loaded from environment variables.
 #[derive(Debug, Clone)]
 pub struct ServiceConfig {
@@ -19,8 +21,14 @@ pub struct ServiceConfig {
     /// Auth0 / ZID domain for JWKS RS256 validation.
     pub auth_base_url: String,
 
-    /// Expected JWT audience (default: "zpay").
+    /// Expected JWT audience (default: "z-billing").
     pub auth_audience: String,
+
+    /// Expected zero sign in token issuer, from `AUTH_ISSUER` (default: `auth_base_url`).
+    pub auth_issuer: Option<String>,
+
+    /// zero sign in identities granted operator access, from `OPERATOR_IDENTITY_IDS`.
+    pub operator_grants: OperatorGrants,
 
     /// Shared secret for HS256 token validation (same as aura-network/zOS).
     pub auth_cookie_secret: Option<String>,
@@ -118,6 +126,10 @@ impl ServiceConfig {
             auth_base_url: std::env::var("AUTH_BASE_URL")
                 .unwrap_or_else(|_| "https://zid.zero.tech".into()),
             auth_audience: std::env::var("AUTH_AUDIENCE").unwrap_or_else(|_| "z-billing".into()),
+            auth_issuer: std::env::var("AUTH_ISSUER").ok().filter(|s| !s.is_empty()),
+            operator_grants: OperatorGrants::from_env_value(
+                std::env::var("OPERATOR_IDENTITY_IDS").ok().as_deref(),
+            ),
             auth_cookie_secret: std::env::var("AUTH_COOKIE_SECRET")
                 .ok()
                 .filter(|s| !s.is_empty()),
@@ -265,6 +277,8 @@ impl Default for ServiceConfig {
             data_dir: "/data/z-billing".into(),
             auth_base_url: "https://zid.zero.tech".into(),
             auth_audience: "z-billing".into(),
+            auth_issuer: None,
+            operator_grants: OperatorGrants::default(),
             auth_cookie_secret: None,
             service_api_key: None,
             payments_internal_token: None,

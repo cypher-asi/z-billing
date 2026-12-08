@@ -1,63 +1,136 @@
-# What zero sign in establishes for operator billing
+# How operators are authorized
 
-**Decision: production operator actions stay locked.** zero sign in proves a
-holder's identity to its own verifier. It does not establish which billing
-account that identity owns, and it grants no operator permission. The
-production shell therefore mounts no operator API, and the live billing routes
-stay unmounted.
+The operator console at `https://zpay.zero.tech/operator` asks the billing
+service `GET /operator/api/session` before it shows anything. zpay answers it
+from two independent checks:
 
-## Upstream evidence (source read at pinned revisions, no live calls)
+1. **Identity: zero sign in.** The caller presents a zero sign in access token,
+   and zpay verifies it.
+2. **Permission: the operator grant.** The verified identity must be listed in
+   zpay's own `OPERATOR_IDENTITY_IDS` for this environment.
 
-- **zauth**
-  [`74fc51d`](https://github.com/cypher-asi/zauth/tree/74fc51d4057b1d4560aea3e5c69bd7084ad83bfe),
-  the service behind zero sign in. `crates/zid-sessions/src/service/tokens.rs`
-  and `types.rs` sign **EdDSA (Ed25519)** access tokens with a `kid`. Claims:
-  `iss`, `sub` (the identity UUID), array `aud`, `iat`, `nbf`, `exp`, `jti`,
-  `machine_id`, `namespace_id`, `session_id`, `scope`, `capabilities`,
-  `revocation_epoch`. `nbf = iat`; the default lifetime is 900 seconds.
-  `crates/zid-server/src/config.rs` defaults the audience to **`zero-vault`**,
-  not a billing audience. Session introspection checks the token and session
-  state; `active: true` is not an authorization decision for billing.
-- **zid**
-  [`0306b58`](https://github.com/cypher-asi/zid/tree/0306b58522edc741119690490d10105472d97cdc),
-  which zauth wraps. Its machine certificates and capabilities are device
-  cryptography rights, not billing roles. zero sign in uses zauth; there is no
-  separate zid login.
-- **zOS**
-  [`9d22474`](https://github.com/cypher-asi/zos/tree/9d2247473ea188740cce3d8d6eaa751de2ef4c04).
-  `crates/zos-auth` gets `user_id` from the bearer-authenticated
-  `/api/users/current` response. That is a remote lookup, not an offline token
-  contract, and nothing shows it equals the zauth `sub`.
+Signing in never makes someone an operator by itself, and nothing in the token
+(`scope`, `capabilities`), the account's plan or the browser can grant it.
 
-## What zpay verifies today
+## Session check answers
 
-- `crates/z-billing-service/src/auth.rs` accepts RS256 JWTs from the configured
-  JWKS, or a designated HS256 shared-secret token, and maps `id`/`sub` to a
-  native `UserId`. `src/compat/auth.rs` accepts the compatibility `id`. Neither
-  is the zauth Ed25519 verifier, and neither checks an operator claim.
-- `X-Admin-Key` is a shared service secret. `X-Admin-Id` and
-  `X-Service-Name` are caller-supplied audit labels, not permissions.
-- `src/console_identity.rs` (unit tests only, never mounted) verifies a token
-  shaped like zauth's against the public RFC 8032 test key, a fixed clock and a
-  sample non-billing audience. It resolves `(issuer, namespace, subject)` through
-  an independent fixture table to exactly one native account and Stripe
-  customer, and denies missing, duplicate or conflicting bindings. It returns a
-  holder record, never a permission. Run
-  `cargo test --offline --locked -p z-billing-service --lib console_identity`.
+| Status | Body | Meaning |
+|---|---|---|
+| 200 | `{"mode":"live","identityVerified":true,"operatorAuthorized":true,"identityId":"<uuid>"}` | Verified zero sign in session holding the operator grant |
+| 401 | `{"error":"not_signed_in","identityVerified":false,"operatorAuthorized":false}` | No token, or a token that is malformed, forged, expired, revoked, or for another issuer or audience |
+| 403 | `{"error":"not_an_operator","identityVerified":true,"operatorAuthorized":false}` | Signed in, but the identity is not in `OPERATOR_IDENTITY_IDS` |
+| 503 | `{"error":"sign_in_unavailable","identityVerified":false,"operatorAuthorized":false}` | zero sign in keys or introspection could not be reached; nothing is authorized |
 
-## Required before release
+Every answer is `Cache-Control: no-store`. The route is always mounted
+(`crates/z-billing-service/src/handlers/operator_session.rs`). The `Operator`
+extractor in `src/operator_access.rs` does both checks, so any later
+`/operator/api/*` route takes it as an argument and gets the same answers.
 
-1. **A billing-specific session.** An agreed issuer, a billing audience (never
-   accept `zero-vault` tokens), trusted key rotation, revocation and freshness
-   checks, and a cookie scoped to the billing origin with CSRF protection.
-2. **An authoritative holder mapping.** An owned record from
-   `(issuer, namespace, subject)` to one existing native account and its
-   customer in the intended Stripe account and mode, unique in both directions.
-   Matching by email or UUID coincidence is not acceptable.
-3. **A server-side operator grant.** Checked for every action and target,
-   scoped to environment, revocable, and denied when missing, expired or
-   unavailable. Neither identity, Pro status, machine capabilities nor a UI
-   flag is this grant.
+## How a token is verified
 
-The fixture console models these checks with local credentials only; see
-[operator-console-run.md](operator-console-run.md).
+zero sign in is served by zauth, which wraps zid. `src/zero_sign_in.rs`
+verifies its access tokens the way zauth issues them (read at zauth
+[`9fbd871`](https://github.com/cypher-asi/zauth/tree/9fbd8717a60b4cb4b3c2e90921fe02704319fd28)):
+
+- **Where the token comes from:** exactly one `Authorization: Bearer` header,
+  or else exactly one non-empty `access_token` cookie. The console sends
+  cookies only. Two tokens, or an empty one, count as not signed in.
+- **Signature:** `EdDSA` (Ed25519) only, with a `kid` found in
+  `AUTH_BASE_URL/.well-known/jwks.json` (`kty: OKP`, `crv: Ed25519`). Keys
+  are cached for an hour and refreshed on an unknown `kid`, at most five
+  fetches a minute.
+- **Issuer:** `iss` must equal `AUTH_ISSUER`, or `AUTH_BASE_URL` without a
+  trailing slash when `AUTH_ISSUER` is unset.
+- **Audience:** the `aud` array must contain `AUTH_AUDIENCE` (default
+  `z-billing`) and must not contain `zero-vault`, zauth's default audience. If
+  `AUTH_AUDIENCE` is itself `zero-vault`, every token is refused.
+- **Freshness:** `iat <= nbf < exp`, a lifetime (`exp - iat`) of at most 900
+  seconds, `nbf` no more than 30 seconds in the future, and `exp` still ahead.
+- **Shape:** every zauth claim is present; `sub`, `session_id`, `machine_id`
+  and `namespace_id` are UUIDs; `jti` is not empty.
+- **Revocation:** after the local checks pass, zpay calls
+  `POST AUTH_BASE_URL/v1/auth/introspect` with the token. The session must be
+  `active` and belong to the token's `sub`. A 401 or 403 from zauth means not
+  signed in; any other failure means unavailable.
+
+The verified identity is the token `sub`, the zero sign in identity UUID.
+
+**Not accepted for operators:** zOS self-signed HS256 tokens (the
+`AUTH_COOKIE_SECRET` path). They carry no audience, live for a year and are
+signed with a secret other services share, so they cannot prove an operator
+session. Legacy RS256 tokens are not accepted either. Both still work on the
+routes that accepted them before; this change does not touch those routes.
+
+## How the operator grant works
+
+`OPERATOR_IDENTITY_IDS` is a comma-separated list of zero sign in identity
+UUIDs, set per environment on the billing service:
+
+```
+OPERATOR_IDENTITY_IDS=3f1c...-....,9a2b...-....
+```
+
+- Unset or empty: nobody is an operator; every signed-in caller gets 403.
+- Any entry that is not a UUID: the whole list is refused and logged, and
+  nobody is an operator, so a typo can never widen access.
+- Revoking: remove the identity and redeploy. Revoking the person's zero sign
+  in session also locks them out at the next check, because every check
+  introspects the session.
+- Scope: the grant is read from the environment the service runs in, so
+  production, preview and local runs each have their own list.
+
+## Environment variables
+
+| Variable | Needed | Default | Purpose |
+|---|---|---|---|
+| `AUTH_BASE_URL` | Yes, for production | `https://zid.zero.tech` | Where zero sign in (zauth) serves `/.well-known/jwks.json` and `/v1/auth/introspect` |
+| `AUTH_ISSUER` | Only if zauth's `JWT_ISSUER` differs from `AUTH_BASE_URL` | `AUTH_BASE_URL` | Expected `iss` |
+| `AUTH_AUDIENCE` | Only if not `z-billing` | `z-billing` | Expected entry in `aud`; must match zauth's `JWT_AUDIENCE`; never `zero-vault` |
+| `OPERATOR_IDENTITY_IDS` | Yes | none (nobody) | Operator grant: zero sign in identity UUIDs |
+| `AUTH_COOKIE_SECRET` | No | none | Not used for operator sessions; only for the existing zOS HS256 routes |
+
+## What production still needs
+
+Nothing here changes production settings. Until these are in place, the
+production session check answers 401 (no token reaches zpay) or 503 (the
+default `AUTH_BASE_URL` does not resolve), and the console stays locked.
+
+1. **A reachable zero sign in deployment.** Neither `zid.zero.tech` nor
+   `auth.zero.tech` resolves today. Set `AUTH_BASE_URL` (and `AUTH_ISSUER` if
+   it differs) to the zauth deployment that signs operators in.
+2. **A billing audience.** That deployment must issue tokens whose `aud` is
+   `AUTH_AUDIENCE` (`z-billing` by default). zauth issues one audience per
+   server (`JWT_AUDIENCE`, default `zero-vault`), and `zero-vault` tokens are
+   refused here.
+3. **Token lifetime of 900 seconds or less** (zauth's default
+   `ACCESS_TOKEN_EXPIRY_SECONDS`).
+4. **The token must reach zpay.zero.tech** as an `access_token` cookie or a
+   bearer header. zpay has no sign-in page or redirect flow of its own yet;
+   the console only sends same-origin cookies.
+5. **`OPERATOR_IDENTITY_IDS`** with the identity UUIDs of the people who should
+   operate billing.
+6. **The console client.** `operator-app/src/assets/api.js` accepts only
+   `mode: "fixture"` sessions and needs a `/operator/api/workflows` catalog;
+   it has to accept `mode: "live"` and a live catalog before an authorized
+   operator sees more than the locked page.
+
+## Still out of scope
+
+- **Holder mapping.** An operator's identity is not mapped to a billing account
+  or Stripe customer. `src/console_identity.rs` (unit tests only) models that
+  mapping; nothing mounted uses it.
+- **Per-action grants.** The grant is one console-wide permission. Actions that
+  need narrower rights must check them themselves.
+
+## Upstream evidence (source read, no live calls to zauth)
+
+- **zauth** `crates/zid-sessions/src/service/tokens.rs` signs EdDSA tokens with
+  a `kid` and verifies with issuer and audience; `crates/zid-sessions/src/types.rs`
+  defines the claims; `crates/zid-server/src/config.rs` defaults `JWT_ISSUER`
+  to `https://zid.zero.tech` and `JWT_AUDIENCE` to `zero-vault`;
+  `crates/zid-server/src/api/sessions.rs` serves the JWKS (`OKP`/`Ed25519`) and
+  introspection, which requires the token itself as the bearer.
+- **zid** is wrapped by zauth; its machine capabilities are device rights, not
+  billing roles. There is no separate zid login.
+- **zOS** `crates/zos-auth` signs users in at `zosapi.zero.tech`, a different
+  token contract from zauth's.

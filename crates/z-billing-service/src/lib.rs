@@ -33,9 +33,11 @@ pub mod error;
 pub mod handlers;
 pub mod lago;
 pub mod mixpanel;
+pub mod operator_access;
 pub mod routes;
 pub mod state;
 pub mod stripe;
+pub mod zero_sign_in;
 
 pub use config::ServiceConfig;
 pub use error::ApiError;

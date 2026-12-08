@@ -28,4 +28,5 @@ integrity mismatch.
 
 The fixture server and browser tests are described in
 [docs/operator-console-run.md](../docs/operator-console-run.md). Production
-serves only the locked shell; it has no `/operator/api` endpoints.
+serves the shell and only the `/operator/api/session` check (see
+[docs/operator-identity.md](../docs/operator-identity.md)), so it stays locked.

@@ -46,9 +46,11 @@ curl http://localhost:8080/health
 |---|---|---|
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
 | `LISTEN_ADDR` | No | Bind address (default: `0.0.0.0:8080`, Render uses `0.0.0.0:10000`) |
-| `AUTH_BASE_URL` | No | Auth0/ZID domain for JWKS (default: `https://zid.zero.tech`) |
-| `AUTH_AUDIENCE` | No | JWT audience (default: `z-billing`) |
-| `AUTH_COOKIE_SECRET` | No | Shared secret for HS256 token validation (same as aura-network) |
+| `AUTH_BASE_URL` | No | zero sign in (zauth) base URL: JWKS and session introspection; also the legacy RS256 JWKS (default: `https://zid.zero.tech`) |
+| `AUTH_ISSUER` | No | Expected zero sign in token issuer (default: `AUTH_BASE_URL`) |
+| `AUTH_AUDIENCE` | No | JWT audience (default: `z-billing`); never `zero-vault` |
+| `OPERATOR_IDENTITY_IDS` | No | Comma-separated zero sign in identity UUIDs allowed to use the operator console (default: nobody). See [docs/operator-identity.md](docs/operator-identity.md) |
+| `AUTH_COOKIE_SECRET` | No | Shared secret for HS256 token validation (same as aura-network); not accepted for operator sessions |
 | `ZPAY_API_KEY` | Yes | Service-to-service auth key, the shared secret callers such as aura-router send in `X-API-Key`. The deprecated name `SERVICE_API_KEY` is read when `ZPAY_API_KEY` is unset or empty |
 | `ADMIN_API_KEY` | No | Admin key for manual credit operations |
 | `STRIPE_API_KEY` | No | Stripe secret key for payment processing |
