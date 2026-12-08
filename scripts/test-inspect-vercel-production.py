@@ -68,6 +68,7 @@ class Stub:
         self.restricted_token = False
         self.silent_log = False
         self.alias = SERVING
+        self.production_target = True
         self.requests.clear()
 
     def project(self):
@@ -82,7 +83,7 @@ class Stub:
             'protectionBypass': {PLANTED['bypass']: {'scope': 'automation-bypass'}},
             'env': [{'key': 'STRIPE_API_KEY', 'value': PLANTED['stripe'], 'type': 'encrypted'}],
             'targets': {'production': {'id': SERVING, 'readyState': 'READY', 'createdAt': 1796650000000,
-                                       'meta': {'githubCommitSha': 'a' * 40}}},
+                                       'meta': {'githubCommitSha': 'a' * 40}}} if self.production_target else {},
         }
 
     def deployments(self):
@@ -298,7 +299,7 @@ def check(name, result, status, present=(), absent=()):
 
 def cases(tmp, port, url, sql, pg):
     STUB.database_url = url
-    check('healthy database, failing function', inspect(tmp, port, pg), 0, present=(
+    check('healthy database, failing function', inspect(tmp, port, pg), 1, present=(
         '`VERCEL_TOKEN`: accepted', '`VERCEL_ORG_ID`: a team this token can read',
         '`VERCEL_PROJECT_ID`: found, project name: zpay', 'Root Directory: repository root',
         'Build command override: set (not shown)', 'Ignored Build Step command: exit 0 (never build)',
@@ -327,14 +328,16 @@ def cases(tmp, port, url, sql, pg):
         '3 variables; 2 are read by the code', '`STRIPE_API_KEY`: sensitive, production',
         '**Preview deployments use the same `DATABASE_URL` variable as Production**',
         'Expected from `crates/z-billing-store/migrations`: versions 1-7, 9-12, 14-16 (14 files)',
+        'Read through the Production `DATABASE_URL` returned by the Vercel API.',
         'Connected read-only (`transaction_read_only` on)',
         'Applied successfully: versions 1-7, 9-12, 14-16 (14)', '**All 14 expected migrations are applied.**',
-        'Every section was read and all expected migrations are applied.',
-    ), absent=('SOMETHING_ELSE', 'Missing'))
+        'Blocks a release: `GET /health` on the production host did not answer 200 with status ok (3 of 3 requests).',
+    ), absent=('SOMETHING_ELSE', 'Missing', 'Could not read', 'Every section was read'))
 
     STUB.health = 200
-    check('healthy function', inspect(tmp, port, pg), 0, present=(
-        '`GET /health` on the production host answered 200, status ok',))
+    check('healthy function', inspect(tmp, port, pg), 0, absent=('Blocks a release', 'Warning'), present=(
+        '`GET /health` on the production host answered 200, status ok',
+        'Every section was read and all expected migrations are applied.'))
     STUB.restricted_token = True
     check('restricted token', inspect(tmp, port, pg), 0, absent=('not accepted', 'not usable', 'Blocks a release'), present=(
         '`VERCEL_TOKEN`: accepted for this project, and restricted: `GET /v2/user` answered 404 (not_found)',
@@ -347,8 +350,48 @@ def cases(tmp, port, url, sql, pg):
         'the stream stayed silent for 2 seconds',))
     STUB.silent_log = False
     STUB.health_status, STUB.ignore_command = PLANTED['health-status'], PLANTED['ignore-command']
-    check('unlisted values are not echoed', inspect(tmp, port, pg), 0, present=(
-        'answered 200, status not ok', 'Ignored Build Step command: a custom command (not shown)'))
+    check('unlisted values are not echoed', inspect(tmp, port, pg), 1, present=(
+        'answered 200, status not ok', 'Ignored Build Step command: a custom command (not shown)',
+        'Blocks a release: `GET /health` on the production host did not answer 200 with status ok'))
+    STUB.health_status, STUB.ignore_command = 'ok', 'exit 0'
+
+    STUB.production_target, STUB.alias = False, None
+    check('no deployment serves the domain', inspect(tmp, port, pg), 1, present=(
+        'Project has no current production deployment.', '**No deployment serves the production domain.**',
+        'Runtime log not read: no deployment was identified for the domain.',
+        'Blocks a release: no deployment was found serving the production domain.'))
+    STUB.production_target, STUB.alias = True, SERVING
+
+    STUB.database_type, STUB.database_targets = 'sensitive', ['production']
+    check('sensitive DATABASE_URL, no INSPECT_DATABASE_URL', inspect(tmp, port, pg), 0,
+          absent=('Could not read', 'Blocks a release', 'Connected read-only', 'Every section was read'), present=(
+              'stored as type sensitive', 'Sensitive variables are write-only, so no token can read it; that is expected.',
+              'Set the GitHub secret `INSPECT_DATABASE_URL`', 'Preview deployments have no `DATABASE_URL`',
+              '**Not checked:** Production\'s `DATABASE_URL` is a sensitive variable',
+              '- Warning: database not checked (sensitive variable).',
+              'Every check that could run passed; the warnings above name what was not checked.'))
+    check('sensitive DATABASE_URL, INSPECT_DATABASE_URL set', inspect(tmp, port, pg, INSPECT_DATABASE_URL=url), 0,
+          absent=('Could not read', 'Blocks a release', 'Warning', 'Not checked'), present=(
+              'The migration check uses the `INSPECT_DATABASE_URL` secret instead.',
+              'Read through the GitHub secret `INSPECT_DATABASE_URL`.',
+              'Connected read-only (`transaction_read_only` on)', '**All 14 expected migrations are applied.**',
+              'Every section was read and all expected migrations are applied.'))
+    check('INSPECT_DATABASE_URL that is not a URL', inspect(tmp, port, pg, INSPECT_DATABASE_URL=PASSWORD), 1, present=(
+        '`INSPECT_DATABASE_URL` is set but is not a PostgreSQL URL with a host and a user',
+        'Could not read: database (`INSPECT_DATABASE_URL` is not a usable PostgreSQL URL).'))
+    STUB.database_type, STUB.database_targets = 'encrypted', ['production', 'preview']
+    check('INSPECT_DATABASE_URL preferred, missing migrations fail',
+          inspect(tmp, port, pg, INSPECT_DATABASE_URL=url.replace('/postgres?', '/template1?')), 1, present=(
+              'Read through the GitHub secret `INSPECT_DATABASE_URL`.',
+              'Worth a look: `INSPECT_DATABASE_URL` does not name the database Production\'s `DATABASE_URL` names.',
+              '**Missing migrations: versions 1-7, 9-12, 14-16**',
+              'Blocks a release: the production database is missing migrations 1-7, 9-12, 14-16.'),
+          absent=('Warning', 'Could not read'))
+    STUB.database_url = None
+    check('encrypted DATABASE_URL without a usable value', inspect(tmp, port, pg), 1, absent=('Warning',), present=(
+        'stored as type encrypted and Vercel did not return a usable PostgreSQL URL',
+        'Could not read: database (Production DATABASE_URL is not readable through the Vercel API).'))
+    STUB.database_url = url
 
     sql('DELETE FROM _sqlx_migrations WHERE version = 16')
     sql('ALTER TABLE wilder_packs_autobuy_runs DROP COLUMN wild_spent')
@@ -374,10 +417,11 @@ def cases(tmp, port, url, sql, pg):
         'Could not read: database (the read-only query did not complete).'))
 
     STUB.database_type, STUB.database_targets = 'sensitive', ['production']
-    check('write-only DATABASE_URL', inspect(tmp, port, pg), 1, present=(
-        'stored as type sensitive', 'Preview deployments have no `DATABASE_URL`',
-        '**Not read:** no usable production database URL',
-        'Could not read: database (Production DATABASE_URL is not readable through the Vercel API).'))
+    check('sensitive DATABASE_URL, INSPECT_DATABASE_URL unreachable',
+          inspect(tmp, port, pg, INSPECT_DATABASE_URL=STUB.database_url), 1, absent=('Warning',), present=(
+              'stored as type sensitive', 'The migration check uses the `INSPECT_DATABASE_URL` secret instead.',
+              '**Not read:** the read-only query failed: the named database does not exist',
+              'Could not read: database (the read-only query did not complete).'))
 
     STUB.root_directory = 'crates/z-billing-service'
     check('subdirectory Root Directory', inspect(tmp, port, pg), 1, present=(
