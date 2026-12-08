@@ -45,6 +45,71 @@ code {
   margin: 0 0 1rem;
 }
 
+.notice-live {
+  border-left-color: #b91c1c;
+  background: #fde8e8;
+  color: #7f1d1d;
+  font-weight: 600;
+}
+
+.mode-banner {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border: 2px solid currentColor;
+}
+
+.mode-live {
+  background: #b91c1c;
+  border-color: #7f1d1d;
+  color: #ffffff;
+  font-size: 1.15rem;
+}
+
+.mode-fixture {
+  background: #e8eefc;
+  color: #1e3a8a;
+}
+
+.catalog-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.sign-in {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+  margin-top: 1rem;
+}
+
+.sign-in-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: #7f1d1d;
+}
+
+.result-link,
+.result-note {
+  margin: 0;
+}
+
+.result-note {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+a:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -76,6 +141,7 @@ code {
 }
 
 input[type="search"],
+input[type="password"],
 select {
   font: inherit;
   padding: 0.35rem 0.5rem;

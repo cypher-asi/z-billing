@@ -57,8 +57,8 @@ curl http://localhost:8080/health
 | `STRIPE_WEBHOOK_SECRET` | No | Stripe webhook signing secret |
 | `LAGO_API_URL` | No | Lago API endpoint for usage reporting |
 | `LAGO_API_KEY` | No | Lago API key |
-| `FRONTEND_URL` | No | Checkout redirect URL (default: `http://localhost:3000`) |
-| `CORS_ORIGINS` | No | Comma-separated allowed origins (default: `*`) |
+| `FRONTEND_URL` | For checkout | Checkout and Portal return base (`https`; no default: checkout routes answer 503 when unset) |
+| `CORS_ORIGINS` | No | Comma-separated exact allowed origins (default: none, no cross-origin access; `*` is ignored) |
 | `MAX_BODY_BYTES` | No | Max request body size (default: 1MB) |
 | `REQUEST_TIMEOUT_SECONDS` | No | Request timeout (default: 30) |
 | `MIXPANEL_PROJECT_TOKEN` | No | Mixpanel project token for server-side billing analytics |
@@ -78,9 +78,7 @@ curl http://localhost:8080/health
 
 ## API Reference
 
-The [operator billing runbook](docs/operator-billing-check.md) covers the staging-only `/operator/billing-check` and the release hold on `/operator/live-billing`. The live routes are not mounted: release requires authoritative server-side operator permission and verified holder identity from zero sign in through zauth. Passing staging or fixture tests does not prove a live purchase. An optional, separate Stripe test account (`STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`, `STRIPE_TEST_PRICE_PRO`) powers the test-mode console and keeps its records apart from live billing: see [Live and Stripe test mode](docs/operator-stripe-modes.md).
-
-The operator console at `/` and `/operator` is a locked React shell in production; review it locally against disposable fixtures with the [console runbook](docs/operator-console-run.md).
+The operator console at `/` and `/operator` works against production for authorized operators: zero sign in plus `OPERATOR_IDENTITY_IDS`. Its live API (`/operator/api/workflows`, `/operator/api/actions/:id`) starts live-mode Stripe Checkout and Customer Portal sessions for the operator's own account; see [the live console](docs/operator-console-live.md) and [how operators are authorized](docs/operator-identity.md). The [operator billing runbook](docs/operator-billing-check.md) covers the staging-only `/operator/billing-check`. An optional, separate Stripe test account (`STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`, `STRIPE_TEST_PRICE_PRO`) powers that test-mode page and keeps its records apart from live billing: see [Live and Stripe test mode](docs/operator-stripe-modes.md). Review the console locally against disposable fixtures with the [console runbook](docs/operator-console-run.md).
 
 See [docs/api.md](docs/api.md) for the full API reference.
 See [docs/cost-observability.md](docs/cost-observability.md) for the Mixpanel

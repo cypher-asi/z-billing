@@ -4,26 +4,28 @@
 use std::sync::Arc;
 
 use axum_test::{TestResponse, TestServer};
-use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
+use z_billing_service::operator_access::OperatorGrants;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::PgStore;
 
 const ORIGIN: &str = "https://staging.example.test";
-const SIGNING: &str = "stripe-test-mode-signing-secret-only";
+#[path = "support/zauth.rs"]
+mod zauth;
 const TEST_WHSEC: &str = "whsec_test_fixture";
 const LIVE_WHSEC: &str = "whsec_live_fixture";
 
-fn server(db: &PgPool, account: &str) -> TestServer {
+fn server(db: &PgPool, zauth: &str) -> TestServer {
     std::env::set_var("BILLING_CHECK_ENABLED", "true");
-    std::env::set_var("BILLING_CHECK_ACCOUNT_ID", account);
     std::env::set_var("BILLING_CHECK_ORIGIN", ORIGIN);
     let config = ServiceConfig {
         cors_origins: vec![ORIGIN.into()],
-        auth_cookie_secret: Some(SIGNING.into()),
-        auth_base_url: "http://127.0.0.1:1".into(),
+        // The operator check (zero sign in + OPERATOR_IDENTITY_IDS) gates the page.
+        auth_base_url: zauth.into(),
+        auth_audience: zauth::AUDIENCE.into(),
+        operator_grants: OperatorGrants::from_env_value(Some(zauth::OPERATOR)),
         stripe_api_key: Some("sk_live_fixture".into()),
         stripe_webhook_secret: Some(LIVE_WHSEC.into()),
         stripe_test_api_key: Some("sk_test_fixture".into()),
@@ -43,11 +45,8 @@ async fn deliver(app: &TestServer, path: &str, secret: &str, event: &Value) -> T
         .await
 }
 
-fn bearer(account: &str) -> String {
-    let mut header = Header::new(Algorithm::HS256);
-    header.kid = Some("jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP".into());
-    let token = encode(&header, &json!({ "id": account }), &EncodingKey::from_secret(SIGNING.as_bytes())).unwrap();
-    format!("Bearer {token}")
+fn bearer(zauth: &str) -> String {
+    format!("Bearer {}", zauth::token(zauth, zauth::OPERATOR))
 }
 
 fn checkout_completed(id: &str, user: &str, livemode: bool) -> Value {
@@ -82,15 +81,17 @@ async fn test_mode_records_stay_apart_from_live_billing() {
     let db = PgPoolOptions::new().max_connections(8).connect_with(options.database(&name)).await.unwrap();
     sqlx::migrate!("../z-billing-store/migrations").run(&db).await.unwrap();
 
-    let user = uuid::Uuid::new_v4();
+    // The page acts on the operator's own account: the zero sign in identity.
+    let user: uuid::Uuid = zauth::OPERATOR.parse().unwrap();
     let account = user.to_string();
+    let zauth = zauth::zauth().await;
     sqlx::query("INSERT INTO accounts(user_id, stripe_customer_id) VALUES ($1, 'cus_live_fixture')")
         .bind(user)
         .execute(&db)
         .await
         .unwrap();
     let before = live_tables(&db).await;
-    let app = server(&db, &account);
+    let app = server(&db, &zauth.uri());
 
     // Recorded once, tagged livemode=false; a replay is acknowledged, not duplicated.
     let event = checkout_completed("evt_test_one", &account, false);
@@ -128,7 +129,7 @@ async fn test_mode_records_stay_apart_from_live_billing() {
     // The test-mode readback shows only the test record, labelled as test mode.
     let response = app
         .post("/operator/billing-check/readback")
-        .add_header("authorization", bearer(&account))
+        .add_header("authorization", bearer(&zauth.uri()))
         .add_header("origin", ORIGIN)
         .await;
     response.assert_status_ok();

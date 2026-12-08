@@ -20,11 +20,20 @@ explains how the two are kept apart and how to turn test mode on.
 - **The mode is always shown.** Every response from the console's billing-check
   surface carries the header `x-zpay-stripe-mode: test` and opens with a
   "Mode: TEST" banner that names the test account in use. The page has no live
-  mode. Live operator actions are on the release hold in
-  [operator-identity.md](operator-identity.md) and
-  [operator-billing-check.md](operator-billing-check.md), so a test action can't
-  be mistaken for a live one, or the reverse. The React console shell makes no
-  Stripe calls.
+  mode. The live console API (`/operator/api/workflows` and
+  `/operator/api/actions/:id`, [operator-console-live.md](operator-console-live.md))
+  answers with `x-zpay-stripe-mode: live` and the console shows "Mode: LIVE",
+  so a test action can't be mistaken for a live one, or the reverse.
+- **Live console actions never use the test account.** They require
+  `STRIPE_API_KEY` to be a live-mode key (`sk_live_`/`rk_live_`) and refuse
+  with 503 otherwise, even when a test account is configured. Every Stripe
+  object they accept must say `livemode: true`. A sandbox deployment (test key
+  in `STRIPE_API_KEY`) therefore has no live actions.
+- **One rule for who is an operator.** The test-mode page and the live console
+  both use the `Operator` check: a zero sign in session whose identity is in
+  `OPERATOR_IDENTITY_IDS` ([operator-identity.md](operator-identity.md)).
+  `AUTH_COOKIE_SECRET` (zOS HS256) sessions and `BILLING_CHECK_ACCOUNT_ID` no
+  longer open the page. The page acts on the operator's own account.
 - **Test-mode data is kept apart from live data.** Records from the test account
   go only to `stripe_test_events` and `stripe_test_customers`. Both are tagged
   with Stripe's `livemode`, and the database refuses any row where it isn't
@@ -42,7 +51,8 @@ explains how the two are kept apart and how to turn test mode on.
 | Webhook secret | `STRIPE_WEBHOOK_SECRET` | `STRIPE_TEST_WEBHOOK_SECRET` (must differ) |
 | Pro price | `STRIPE_PRICE_PRO` | `STRIPE_TEST_PRICE_PRO` (checked at Stripe: active, `livemode: false`, USD 20.00 monthly) |
 | Data | live billing tables | `stripe_test_events`, `stripe_test_customers` (`livemode = false`) |
-| Console surface | none (release hold) | `/operator/billing-check`, labelled Mode: TEST |
+| Console surface | `/operator/api/workflows`, `/operator/api/actions/:id`, labelled Mode: LIVE | `/operator/billing-check`, labelled Mode: TEST |
+| Who may use it | `Operator` check | `Operator` check |
 
 - `POST /webhooks/stripe/test` is mounted only when both the test key and the
   test webhook secret are set. It checks the signature with the test secret and
@@ -53,9 +63,9 @@ explains how the two are kept apart and how to turn test mode on.
   retries the delivery.
 - A test event sent to the live `/webhooks/stripe` fails its signature check,
   because the secrets differ, so test events can't reach live billing.
-- With the separate test account, `/operator/billing-check` (still gated by
-  `BILLING_CHECK_ENABLED`, `BILLING_CHECK_ACCOUNT_ID` and
-  `BILLING_CHECK_ORIGIN`) uses only the test client:
+- With the separate test account, `/operator/billing-check` (mounted by
+  `BILLING_CHECK_ENABLED` and `BILLING_CHECK_ORIGIN`, opened only by the
+  `Operator` check) uses only the test client:
   - **Checkout** uses `STRIPE_TEST_PRICE_PRO` and the holder's test customer.
   - **Portal** opens for that test customer.
   - **Readback** lists only test-mode records.
@@ -77,9 +87,9 @@ explains how the two are kept apart and how to turn test mode on.
    - `STRIPE_TEST_API_KEY`
    - `STRIPE_TEST_WEBHOOK_SECRET`
    - `STRIPE_TEST_PRICE_PRO`
-   - to show the page: `BILLING_CHECK_ENABLED`, `BILLING_CHECK_ACCOUNT_ID` and
-     `BILLING_CHECK_ORIGIN`, plus a working zero sign in session
-     (`AUTH_COOKIE_SECRET` or the JWKS settings).
+   - to show the page: `BILLING_CHECK_ENABLED` and `BILLING_CHECK_ORIGIN`,
+     plus working zero sign in settings and the operator in
+     `OPERATOR_IDENTITY_IDS` ([operator-identity.md](operator-identity.md)).
 
    Redeploy. To turn test mode off, remove `STRIPE_TEST_API_KEY`.
 
@@ -90,7 +100,9 @@ explains how the two are kept apart and how to turn test mode on.
 - `cargo test --workspace --test stripe_test_mode`, no database, covering:
   - live only: no test routes, `/health` and `/webhooks/stripe` unchanged
   - misconfigured test keys
-  - live plus test account: TEST MODE banner and header, checkout refused
+  - live plus test account: TEST MODE banner and header, the operator check
+    (401 without a session, 403 for a non-operator, an `AUTH_COOKIE_SECRET`
+    token refused), checkout refused
     without a test price, the test webhook's signature and livemode guards,
     and a test-signed event refused by the live endpoint
   - test key without a webhook secret
@@ -99,3 +111,6 @@ explains how the two are kept apart and how to turn test mode on.
   `stripe_test_mode_postgres`: test events are stored once with
   `livemode = false`, every live table is unchanged, the readback shows only
   test records, and the database refuses live-mode rows.
+- `cargo test -p z-billing-service --test operator_console`: live console
+  actions refuse test keys and the test account (503, no Stripe request), and
+  refuse test-mode sessions, customers and prices from Stripe.

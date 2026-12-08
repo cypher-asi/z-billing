@@ -52,6 +52,10 @@ pub enum ApiError {
     /// External service error.
     #[error("external service error: {0}")]
     ExternalService(String),
+
+    /// A required setting is missing, so the request is refused (HTTP 503).
+    #[error("unavailable: {0}")]
+    Unavailable(String),
 }
 
 /// JSON error response body.
@@ -111,6 +115,12 @@ impl IntoResponse for ApiError {
             Self::ExternalService(msg) => (
                 StatusCode::BAD_GATEWAY,
                 "external_service_error",
+                msg.clone(),
+                None,
+            ),
+            Self::Unavailable(msg) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
                 msg.clone(),
                 None,
             ),

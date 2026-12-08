@@ -232,11 +232,9 @@ pub async fn purchase_credits(
     );
 
     // Create Stripe checkout session
-    let success_url = format!(
-        "{}/checkout/success",
-        state.config.frontend_url
-    );
-    let cancel_url = format!("{}/checkout/cancelled", state.config.frontend_url);
+    let base = super::subscriptions::return_base(&state)?;
+    let success_url = format!("{base}/checkout/success");
+    let cancel_url = format!("{base}/checkout/cancelled");
 
     let session = stripe
         .create_checkout_session(

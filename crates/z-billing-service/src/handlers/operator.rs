@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use super::{accounts, credits, stripe_test, subscriptions};
-use crate::{auth::AuthUser, AppState};
+use crate::{auth::AuthUser, operator_access::Operator, AppState};
 use axum::{
     extract::{Extension, FromRequestParts, Query, Request, State},
     http::{header, HeaderValue, Method, StatusCode},
@@ -31,7 +31,6 @@ enum TestAccount {
 
 #[derive(Clone)]
 struct Gate {
-    account: UserId,
     origin: String,
     test: TestAccount,
 }
@@ -58,14 +57,7 @@ impl Gate {
         if url.scheme() != "https" || url.origin().ascii_serialization() != origin {
             return None;
         }
-        Some(Self {
-            account: std::env::var("BILLING_CHECK_ACCOUNT_ID")
-                .ok()?
-                .parse()
-                .ok()?,
-            origin,
-            test,
-        })
+        Some(Self { origin, test })
     }
     fn return_url(&self) -> String {
         format!("{}{PAGE}", self.origin)
@@ -92,15 +84,9 @@ async fn protect(
     req: Request,
     next: Next,
 ) -> Response {
-    let result = authorize(&state, &gate, req).await;
-    let mut res = match result {
+    let mut res = match authorize(&state, &gate, req).await {
         Ok(req) => next.run(req).await,
-        Err(StatusCode::UNAUTHORIZED) => (
-            StatusCode::UNAUTHORIZED,
-            "Use zero sign in with the designated account, then return to this page.",
-        )
-            .into_response(),
-        Err(status) => status.into_response(),
+        Err(refused) => refused,
     };
     sandbox_headers(&mut res);
     res
@@ -114,7 +100,6 @@ pub(super) fn private_headers(res: &mut Response) {
 /// Under `no-referrer` Chromium sends `Origin: null` on this page's native form POSTs,
 /// which the exact-origin guard rejects. `same-origin` sends the real origin (and
 /// referrer) on same-origin requests only, and nothing to Stripe or other origins.
-/// The live prototype keeps `no-referrer` via `private_headers`.
 fn sandbox_headers(res: &mut Response) {
     private_headers(res);
     res.headers_mut().insert(
@@ -125,11 +110,15 @@ fn sandbox_headers(res: &mut Response) {
     res.headers_mut().insert(stripe_test::MODE_HEADER, HeaderValue::from_static("test"));
 }
 
+/// The one operator rule (docs/operator-identity.md): a verified zero sign in
+/// session whose identity is in `OPERATOR_IDENTITY_IDS`, from the `Operator`
+/// check, with its 401/403/503 answers. The page acts on the operator's own
+/// account (the identity UUID).
 async fn authorize(
     state: &Arc<AppState>,
     gate: &Gate,
     req: Request,
-) -> Result<Request, StatusCode> {
+) -> Result<Request, Response> {
     let (mut parts, body) = req.into_parts();
     // Exactly one Origin header, equal to the configured origin. A missing,
     // opaque (`null`), foreign or repeated Origin is refused.
@@ -140,42 +129,25 @@ async fn authorize(
             _ => None,
         };
         if single != Some(gate.origin.as_str()) {
-            return Err(StatusCode::FORBIDDEN);
+            return Err(StatusCode::FORBIDDEN.into_response());
         }
     }
-    // Browser navigation (including the hosted return) uses the existing zero sign in
-    // cookie. Validate it through native auth, exactly as for /v1/accounts/me.
-    if !parts.headers.contains_key(header::AUTHORIZATION) {
-        let mut tokens = parts
-            .headers
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .flat_map(|v| v.split(';'))
-            .filter_map(|pair| pair.trim().strip_prefix("access_token="));
-        let token = tokens
-            .next()
-            .filter(|v| !v.is_empty())
-            .ok_or(StatusCode::UNAUTHORIZED)?;
-        if tokens.next().is_some() {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        let value = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| StatusCode::UNAUTHORIZED)?;
-        parts.headers.insert(header::AUTHORIZATION, value);
-    }
-    let auth = AuthUser::from_request_parts(&mut parts, state)
+    let operator = Operator::from_request_parts(&mut parts, state)
         .await
-        .map_err(|_| StatusCode::UNAUTHORIZED)?;
-    if auth.user_id != gate.account {
-        return Err(StatusCode::FORBIDDEN);
+        .map_err(IntoResponse::into_response)?;
+    let user_id = UserId::from_uuid(operator.identity_id);
+    if gate.test == TestAccount::Sandbox {
+        // Sandbox reads and writes the native account, which must already exist.
+        state
+            .store
+            .get_account(&user_id)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE.into_response())?
+            .ok_or_else(|| StatusCode::NOT_FOUND.into_response())?;
     }
-    state
-        .store
-        .get_account(&auth.user_id)
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    parts.extensions.insert(auth);
+    parts.extensions.insert(AuthUser {
+        user_id,
+        subject: operator.identity_id.to_string(),
+    });
     parts.extensions.insert(gate.clone());
     Ok(Request::from_parts(parts, body))
 }
@@ -217,7 +189,7 @@ fn render_page(user_id: &str, price_verified: bool, test: TestAccount) -> Html<S
     } else {
         "<p>Checkout unavailable: could not verify test price and monthly terms.</p>"
     };
-    Html(format!("<!doctype html><meta charset=utf-8><title>Operator billing check</title><h1>Operator billing check — TEST MODE</h1>{banner}<p>Disposable account from zero sign in: {user_id}. Do not use a real payment method.</p>{checkout}<form method=post action='{PAGE}/portal'><button>Open test Customer Portal</button></form><p>A hosted return is not proof of payment. {reads}</p><form method=post action='{PAGE}/readback'><button>Read account, balance and recent transactions</button></form>"))
+    Html(format!("<!doctype html><meta charset=utf-8><title>Operator billing check</title><h1>Operator billing check — TEST MODE</h1>{banner}<p>Operator account from zero sign in: {user_id}. Test mode: use only Stripe test cards.</p>{checkout}<form method=post action='{PAGE}/portal'><button>Open test Customer Portal</button></form><p>A hosted return is not proof of payment. {reads}</p><form method=post action='{PAGE}/readback'><button>Read account, balance and recent transactions</button></form>"))
 }
 
 /// Builds the real verified-price page and sandbox headers. With
