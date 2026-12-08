@@ -34,6 +34,12 @@ Rules this script keeps, because the repository and its run logs are public:
 Exit status: 0 when every section could be read and all expected migrations
 are applied; 1 otherwise. The report goes to stdout and, under GitHub Actions,
 to the job summary. Tested by scripts/test-inspect-vercel-production.py.
+
+With `--confirm-release https://<deployment>.vercel.app` (and GITHUB_SHA set)
+it does one thing instead, for the release job in .github/workflows/ci.yml:
+it checks, with the same GET-only client and output rules, that the new
+deployment is READY, was built from that commit and is the one the production
+host points at. Exit status 0 only then.
 """
 import collections
 import datetime
@@ -1061,14 +1067,64 @@ def section(name, function, *args):
         return None
 
 
+def confirm_release(api, project, production_url, deployment_url, sha, wait):
+    """After a deploy: is the new deployment READY, this commit, and serving the production host?
+
+    Read-only, like the rest of this script. Used by `deploy-production` in
+    .github/workflows/ci.yml. Returns the exit status.
+    """
+    out('## Release check')
+    host = urlsplit(production_url).hostname or ''
+    deployment_host = urlsplit(deployment_url).hostname or ''
+    protect(deployment_host)
+    deadline = time.monotonic() + wait
+    while True:
+        detail = api.get('/v13/deployments/{deployment}', deployment=deployment_host)
+        alias = api.get('/v4/aliases/{host}', host=host)
+        identifier = detail.data.get('id')
+        state = word(detail.data.get('readyState'), STATES, unset='unknown')
+        serving = alias.data.get('deploymentId') or as_dict(alias.data.get('deployment')).get('id')
+        problems = []
+        if not detail.ok or not isinstance(identifier, str) or detail.data.get('projectId') not in (None, project['id']):
+            problems.append(f'the new deployment could not be read ({failed(detail)})')
+        else:
+            if state != 'READY':
+                problems.append(f'the new deployment is {state}, not READY')
+            if detail.data.get('target') != 'production':
+                problems.append('the new deployment does not target Production')
+            if commit_of(detail.data)[0] != sha:
+                problems.append(f'the new deployment records commit `{commit(commit_of(detail.data)[0])}`, '
+                                f'not this run\'s `{commit(sha)}`')
+            if not alias.ok:
+                problems.append(f'the production host\'s alias could not be read ({failed(alias)})')
+            elif serving != identifier:
+                problems.append(f'the production host still points at deployment {short(serving)}, not the new '
+                                f'{short(identifier)}. Vercel did not assign the production domain: after an '
+                                'Instant Rollback it stops doing so until a deployment is promoted (see '
+                                'docs/vercel-rust-preview.md, "Getting back to the last good deployment")')
+        if not problems:
+            out(f'- The production host is aliased to the new deployment {short(identifier)}: READY, '
+                f'target production, commit `{commit(sha)}`.')
+            return 0
+        if state in ('ERROR', 'CANCELED') or time.monotonic() >= deadline:
+            for problem in problems:
+                out(f'- **Not confirmed:** {problem}.')
+            return 1
+        time.sleep(min(10, max(1, wait / 6)))
+
+
 def main():
     sys.excepthook = crashed
     threading.excepthook = lambda args: crashed(args.exc_type, args.exc_value, args.exc_traceback)
-    out('# Vercel production inspection (read-only)')
-    out()
-    out(f'Run at {datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%MZ")}. '
-        'GET requests to the Vercel API and one read-only database transaction; nothing was changed.')
-    out()
+    confirming = len(sys.argv) == 3 and sys.argv[1] == '--confirm-release'
+    if len(sys.argv) > 1 and not confirming:
+        sys.exit('usage: inspect-vercel-production.py [--confirm-release https://<deployment>.vercel.app]')
+    if not confirming:
+        out('# Vercel production inspection (read-only)')
+        out()
+        out(f'Run at {datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%MZ")}. '
+            'GET requests to the Vercel API and one read-only database transaction; nothing was changed.')
+        out()
     base = os.environ.get('VERCEL_API_BASE') or 'https://api.vercel.com'
     loopback = r'http://127\.0\.0\.1:\d{1,5}'
     if base != 'https://api.vercel.com' and not re.fullmatch(loopback, base):
@@ -1093,6 +1149,12 @@ def main():
         out()
         out('**Result: stopped.** A credential above does not work, so nothing else could be read.')
         sys.exit(1)
+    if confirming:
+        sha = os.environ.get('GITHUB_SHA', '')
+        if not re.fullmatch(r'https://[A-Za-z0-9-]+\.vercel\.app', sys.argv[2]) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+            out('- `--confirm-release` needs a `https://<deployment>.vercel.app` URL and `GITHUB_SHA`.')
+            sys.exit(1)
+        sys.exit(confirm_release(api, project, production_url, sys.argv[2], sha, seconds * 4))
     # Variables come first so the database URL's parts are registered with `scrub`
     # before anything else from outside is reported.
     database_url = section('environment variables', report_variables, api, project['id'])

@@ -40,7 +40,7 @@ PASSWORD, DB_USER_NOTE = canary('pw'), canary('dbuser')
 PLANTED = {
     'token': TOKEN, 'org': ORG, 'project': PROJECT, 'password': PASSWORD,
     'email': canary('mail') + '@example.com', 'hook': canary('hook'), 'bypass': canary('bypass'),
-    'stripe': canary('sk_live_'), 'deployment-url': canary('zpay-') + '.vercel.app',
+    'stripe': canary('sk_live_'), 'deployment-url': canary('zpay-') + '-team.vercel.app',
     'log-user': DB_USER_NOTE, 'log-line': canary('unrecognised'), 'env-id': canary('env'),
     'commit-message': canary('message'), 'build-command': canary('tool --token '),
     'domain': canary('internal-') + '.example.com', 'branch': canary('feature/'), 'level': canary('level'),
@@ -66,6 +66,7 @@ class Stub:
         self.ignore_command = 'exit 0'
         self.health_status = 'ok'
         self.restricted_token = False
+        self.alias = SERVING
         self.requests.clear()
 
     def project(self):
@@ -177,9 +178,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == ['v7', 'deployments']:
             return self.reply(200, STUB.deployments())
         if path[:2] == ['v4', 'aliases']:
-            return self.reply(200, {'deploymentId': SERVING, 'projectId': PROJECT, 'alias': path[2]})
+            return self.reply(200, {'deploymentId': STUB.alias, 'projectId': PROJECT, 'alias': path[2]})
         if path[:2] == ['v13', 'deployments']:
             return self.reply(200, {'id': SERVING, 'readyState': 'READY', 'target': 'production', 'source': 'git',
+                                    'projectId': PROJECT,
                                     'createdAt': 1796650000000, 'url': PLANTED['deployment-url'],
                                     'env': ['SERVICE_API_KEY', 'SOMETHING_ELSE', PLANTED['log-line']],
                                     'projectSettings': {'rootDirectory': None},
@@ -255,7 +257,7 @@ def postgres(tmp):
         server.wait(30)
 
 
-def inspect(tmp, port, pg, **overrides):
+def inspect(tmp, port, pg, *arguments, **overrides):
     """Run the script; return (exit status, everything it wrote anywhere)."""
     summary = tmp / 'summary.md'
     summary.write_text('')
@@ -263,8 +265,8 @@ def inspect(tmp, port, pg, **overrides):
            'VERCEL_API_BASE': f'http://127.0.0.1:{port}', 'VERCEL_PRODUCTION_URL': f'http://127.0.0.1:{port}',
            'VERCEL_TOKEN': TOKEN, 'VERCEL_ORG_ID': ORG, 'VERCEL_PROJECT_ID': PROJECT, 'INSPECT_LOG_SECONDS': '2'}
     env.update(overrides)
-    done = subprocess.run([sys.executable, str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120,
-                          cwd=tmp, check=False)
+    done = subprocess.run([sys.executable, str(SCRIPT), *arguments], env=env, capture_output=True, text=True,
+                          timeout=120, cwd=tmp, check=False)
     output = done.stdout + done.stderr + summary.read_text()
     for name, value in PLANTED.items():
         if value in output:
@@ -389,6 +391,18 @@ def cases(tmp, port, url, sql, pg):
     check('secret pasted with a line break', inspect(tmp, port, pg, VERCEL_PROJECT_ID=PROJECT + '\n'), 1, present=(
         '`VERCEL_PROJECT_ID` has leading or trailing whitespace', '`VERCEL_PROJECT_ID`: found',
         'Blocks a release: `VERCEL_PROJECT_ID` has leading or trailing whitespace'))
+    release = ('--confirm-release', 'https://' + PLANTED['deployment-url'])
+    STUB.reset()
+    check('release confirmed', inspect(tmp, port, pg, *release, GITHUB_SHA='a' * 40), 0, absent=later, present=(
+        'The production host is aliased to the new deployment dpl_SERVINGa: READY, target production, commit `aaaaaaa`',))
+    check('release of another commit', inspect(tmp, port, pg, *release, GITHUB_SHA='d' * 40), 1, present=(
+        "**Not confirmed:** the new deployment records commit `aaaaaaa`, not this run's `ddddddd`",))
+    STUB.alias = 'dpl_ERRORxyz' + 'e5F6' * 6
+    check('domain not assigned', inspect(tmp, port, pg, *release, GITHUB_SHA='a' * 40), 1, present=(
+        '**Not confirmed:** the production host still points at deployment dpl_ERRORxyz, not the new dpl_SERVINGa',
+        'Instant Rollback'))
+    check('release check without a deployment URL', inspect(tmp, port, pg, '--confirm-release', 'https://example.com',
+                                                           GITHUB_SHA='a' * 40), 1, absent=later)
     check('non-loopback API base is refused',
           inspect(tmp, port, pg, VERCEL_API_BASE='http://example.invalid'), 1, absent=('## Credentials',))
 
