@@ -3,7 +3,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
-use zid_server::{config::Config, create_router, state::AppState};
+use zid_server::{
+    config::Config, create_router, spawn_cleanup_task, state::AppState, CRON_SECRET_ENV,
+};
 
 struct CliArgs {
     generate_key: bool,
@@ -35,6 +37,10 @@ ENVIRONMENT VARIABLES:
     SERVICE_MASTER_KEY            64-char hex key (required in prod)
     BIND_ADDRESS                  Listen address (default: 127.0.0.1:9999)
     DATABASE_PATH                 RocksDB path (default: ./data/zid.db)
+    CRON_SECRET                   When set, cleanup runs only on GET /cron/cleanup
+    INTEGRATIONS_ENABLED          true/false (default: false when VERCEL is set)
+    CLIENT_IP_HEADER              Header with the client IP, or none
+                                  (default: x-vercel-forwarded-for when VERCEL is set)
     RUST_LOG                      Log level (default: zid_server=debug)
 
 EXAMPLES:
@@ -87,6 +93,7 @@ async fn main() -> Result<()> {
     tracing::info!("Starting zid server on {}", bind_address);
 
     let state = Arc::new(AppState::new(config).await?);
+    start_cleanup(&state);
     let app = create_router(state);
 
     let listener = tokio::net::TcpListener::bind(&bind_address).await?;
@@ -100,6 +107,19 @@ async fn main() -> Result<()> {
     .await?;
 
     Ok(())
+}
+
+/// Run cleanup in-process unless a scheduler owns it.
+///
+/// With `CRON_SECRET` set (Vercel), instances are short-lived and the cron job
+/// calls `GET /cron/cleanup`; a timer loop per instance would only burn CPU.
+fn start_cleanup(state: &AppState) {
+    let cron_owns_cleanup = std::env::var(CRON_SECRET_ENV).is_ok_and(|s| !s.is_empty());
+    if cron_owns_cleanup {
+        tracing::info!("{CRON_SECRET_ENV} set: cleanup runs on GET /cron/cleanup");
+    } else {
+        spawn_cleanup_task(state);
+    }
 }
 
 async fn shutdown_signal() {

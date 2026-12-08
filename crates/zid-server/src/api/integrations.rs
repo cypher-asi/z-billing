@@ -17,7 +17,23 @@ use zid_integrations::{
     Integrations, RegisterServiceRequest as CoreRegisterServiceRequest, WebhookConfig,
 };
 
-use crate::{error::ApiError, state::AppState};
+use crate::{deployment::DeploymentConfig, error::ApiError, state::AppState};
+
+// ============================================================================
+// Deployment switch
+// ============================================================================
+
+/// Refuse integrations requests where their header-based client-cert auth
+/// cannot be trusted (on Vercel by default; see `crate::deployment`).
+fn ensure_integrations_enabled(deployment: &DeploymentConfig) -> Result<(), ApiError> {
+    if deployment.integrations_enabled {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound(
+            "Integrations are disabled on this deployment (INTEGRATIONS_ENABLED=false)".to_string(),
+        ))
+    }
+}
 
 // ============================================================================
 // Authentication Helper
@@ -152,6 +168,8 @@ pub async fn register_service(
     headers: HeaderMap,
     Json(req): Json<RegisterServiceRequest>,
 ) -> Result<Json<RegisterServiceResponse>, ApiError> {
+    ensure_integrations_enabled(&state.config.deployment)?;
+
     // SECURITY: Extract and validate client certificate from mTLS connection
     // This prevents attackers from providing arbitrary fingerprints in the request body
     let cert_fingerprint = extract_and_validate_client_cert(&headers).await?;
@@ -224,6 +242,8 @@ pub async fn event_stream(
     headers: HeaderMap,
     axum::extract::Query(params): axum::extract::Query<EventStreamParams>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    ensure_integrations_enabled(&state.config.deployment)?;
+
     // SECURITY: Validate mTLS client certificate
     let cert_fingerprint = extract_and_validate_client_cert(&headers).await?;
 
@@ -316,4 +336,24 @@ fn parse_scopes(scope_strings: &[String]) -> Result<Vec<zid_integrations::Scope>
     }
 
     Ok(scopes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{http::StatusCode, response::IntoResponse};
+
+    #[test]
+    fn disabled_integrations_return_not_found() {
+        let disabled = DeploymentConfig {
+            integrations_enabled: false,
+            client_ip_header: None,
+        };
+        let response = ensure_integrations_enabled(&disabled)
+            .expect_err("disabled must refuse")
+            .into_response();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        assert!(ensure_integrations_enabled(&DeploymentConfig::self_hosted()).is_ok());
+    }
 }

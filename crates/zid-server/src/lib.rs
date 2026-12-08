@@ -1,4 +1,5 @@
 pub mod config;
+pub mod deployment;
 pub mod state;
 
 mod api;
@@ -225,6 +226,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             post(api::integrations::register_service),
         )
         .route("/v1/events/stream", get(api::integrations::event_stream))
+        // Scheduled maintenance (Vercel Cron, see vercel.json)
+        .route("/cron/cleanup", get(api::cron::cleanup))
         // Middleware (order matters: last added = first executed)
         .layer(TraceLayer::new_for_http().make_span_with(DefaultMakeSpan::default()))
         .layer(build_cors_layer(&state.config.cors_allowed_origins))
@@ -237,6 +240,26 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             crate::middleware::request_id_middleware,
         ))
         .with_state(state)
+}
+
+/// Name of the environment variable that switches cleanup to the cron endpoint.
+pub use api::cron::CRON_SECRET_ENV;
+
+/// Start the in-process loop that removes expired nonces, challenges and
+/// OAuth/OPAQUE login states, preventing unbounded growth of replay data.
+///
+/// Long-lived processes (self-hosted server, desktop app) call this once.
+/// Serverless deployments skip it and rely on `GET /cron/cleanup` instead.
+pub fn spawn_cleanup_task(state: &AppState) {
+    // Detached on purpose: the loop lives as long as the runtime.
+    drop(zid_methods::start_cleanup_task(
+        state.auth_service.clone(),
+        zid_methods::DEFAULT_CLEANUP_INTERVAL_SECS,
+    ));
+    tracing::info!(
+        interval_secs = zid_methods::DEFAULT_CLEANUP_INTERVAL_SECS,
+        "Started background cleanup task"
+    );
 }
 
 /// Start the identity server as an embedded service within the current process.
@@ -283,6 +306,7 @@ pub fn embedded_config(
         oauth_epic: None,
         cors_allowed_origins: vec![],
         trusted_proxies: vec![],
+        deployment: deployment::DeploymentConfig::self_hosted(),
     }
 }
 
@@ -290,6 +314,7 @@ pub fn embedded_config(
 pub async fn serve(listener: tokio::net::TcpListener, config: Config) -> anyhow::Result<()> {
     let bind_address = listener.local_addr()?;
     let state = Arc::new(AppState::new(config).await?);
+    spawn_cleanup_task(&state);
     let app = create_router(state);
 
     tracing::info!("Identity server listening on {}", bind_address);

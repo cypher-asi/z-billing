@@ -124,8 +124,6 @@ impl AppState {
 
         let integrations_service = Arc::new(IntegrationsService::new(storage.clone()));
 
-        start_cleanup(&auth_service);
-
         Ok(AppState {
             config,
             storage,
@@ -146,19 +144,4 @@ async fn init_policy_engine(storage: &Arc<AnyStorage>) -> Arc<PolicyEngine> {
         tracing::warn!(error = %e, "Failed to initialize policy engine, continuing with fresh state");
     }
     policy_engine
-}
-
-/// Periodic removal of expired nonces, challenges, OAuth states and OPAQUE
-/// login states, which prevents unbounded growth of replay-prevention data.
-fn start_cleanup(
-    auth_service: &Arc<AuthMethodsService<IdentityService, PolicyEngine, AnyStorage>>,
-) {
-    let _cleanup_handle = zid_methods::start_cleanup_task(
-        auth_service.clone(),
-        zid_methods::DEFAULT_CLEANUP_INTERVAL_SECS,
-    );
-    tracing::info!(
-        interval_secs = zid_methods::DEFAULT_CLEANUP_INTERVAL_SECS,
-        "Started background cleanup task"
-    );
 }

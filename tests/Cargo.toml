@@ -66,3 +66,8 @@ harness = true
 name = "opaque_login_state"
 path = "integration/opaque_login_state.rs"
 harness = true
+
+[[test]]
+name = "cron_cleanup"
+path = "integration/cron_cleanup.rs"
+harness = true

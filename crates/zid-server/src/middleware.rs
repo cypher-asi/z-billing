@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use zid_policy::PolicyEngine;
 
-use crate::request_context::extract_client_ip;
+use crate::request_context::ClientIpSource;
 use crate::state::AppState;
 use crate::validation::validate_request_id;
 
@@ -48,7 +48,7 @@ pub async fn request_id_middleware(
 
     // Extract request metadata for logging
     let direct_ip = direct_ip_from_request(&req);
-    let ip_address = extract_client_ip(req.headers(), direct_ip, &state.config.trusted_proxies);
+    let ip_address = ClientIpSource::from_config(&state.config).resolve(req.headers(), direct_ip);
 
     let user_agent = req
         .headers()
@@ -94,7 +94,7 @@ pub async fn rate_limit_middleware(
     next: Next,
 ) -> Result<Response<Body>, StatusCode> {
     let direct_ip = direct_ip_from_request(&req);
-    let ip_address = extract_client_ip(req.headers(), direct_ip, &state.config.trusted_proxies);
+    let ip_address = ClientIpSource::from_config(&state.config).resolve(req.headers(), direct_ip);
 
     // Check IP-based rate limit using the policy engine
     match state.policy_engine.check_ip_rate_limit(ip_address.as_str()) {
