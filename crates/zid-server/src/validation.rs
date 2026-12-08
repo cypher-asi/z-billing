@@ -222,12 +222,11 @@ mod tests {
         // Common weak passwords
         let weak_passwords = vec!["password", "12345678", "qwertyui", "aaaaaaaa"];
 
-        for password in weak_passwords {
+        for (i, password) in weak_passwords.into_iter().enumerate() {
             let result = validate_password_strength(password, None);
             assert!(
                 result.is_err(),
-                "Expected {} to be rejected as weak",
-                password
+                "Expected weak password #{i} to be rejected"
             );
         }
     }
@@ -241,12 +240,11 @@ mod tests {
             "MyP@ssw0rd!2024#Secure",
         ];
 
-        for password in strong_passwords {
+        for (i, password) in strong_passwords.into_iter().enumerate() {
             let result = validate_password_strength(password, None);
             assert!(
                 result.is_ok(),
-                "Expected {} to be accepted as strong",
-                password
+                "Expected strong password #{i} to be accepted"
             );
         }
     }

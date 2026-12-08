@@ -195,16 +195,12 @@ pub fn decrypt_device_root(
     Ok(NeuralKey::from_bytes(&bytes))
 }
 
+/// A fresh random Argon2id salt from the thread-local CSPRNG.
 pub fn generate_salt() -> [u8; 32] {
-    let mut salt = [0u8; 32];
-    use rand::RngCore;
-    rand::thread_rng().fill_bytes(&mut salt);
-    salt
+    rand::random()
 }
 
+/// A fresh random XChaCha20-Poly1305 nonce from the thread-local CSPRNG.
 pub fn generate_nonce() -> [u8; 24] {
-    let mut nonce = [0u8; 24];
-    use rand::RngCore;
-    rand::thread_rng().fill_bytes(&mut nonce);
-    nonce
+    rand::random()
 }
