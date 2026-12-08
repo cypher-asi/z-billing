@@ -65,6 +65,7 @@ class Stub:
         self.health = 500
         self.ignore_command = 'exit 0'
         self.health_status = 'ok'
+        self.restricted_token = False
         self.requests.clear()
 
     def project(self):
@@ -117,6 +118,10 @@ class Stub:
              'message': f'{PLANTED["log-line"]} {PLANTED["log-type"]}(x) kind: {PLANTED["log-type"]} '
                         f'code: "{PASSWORD[:5].upper()}" signal: {PLANTED["log-user"]} '
                         f'panicked at /home/{PLANTED["log-user"]}/src/main.rs:10:5'},
+            {'level': 'info', 'responseStatusCode': 500, 'source': 'serverless',
+             'message': 'INFO Starting zpay Service\nINFO Service configuration loaded \x1b[2mdatabase\x1b[0m'
+                        '\x1b[2m=\x1b[0m"rocksdb"\nError: "DATABASE_URL is required (RocksDB backend not compiled)"'
+                        '\nNode.js process exited with exit status: 1. os error 111'},
             {'level': 'error', 'message': 'thread main panicked at api/billing.rs:17:10: exit status 101',
              'responseStatusCode': 500, 'source': 'serverless'},
             {'level': 'info', 'message': '', 'source': 'delimiter'},
@@ -159,8 +164,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Authorization') != f'Bearer {TOKEN}':
             return self.reply(403, {'error': {'code': 'forbidden', 'message': 'Not authorized', 'invalidToken': True}})
         if path == ['v2', 'user']:
+            if STUB.restricted_token:
+                return self.reply(404, {'error': {'code': 'not_found'}})
             return self.reply(200, {'user': {'id': 'usr_owner123', 'email': PLANTED['email']}})
         if path[:2] == ['v2', 'teams']:
+            if STUB.restricted_token:
+                return self.reply(403, {'error': {'code': 'team_unauthorized'}})
             ok = path[2:] == [ORG]
             return self.reply(200 if ok else 404, {'id': ORG} if ok else {'error': {'code': 'not_found'}})
         if query.get('teamId') != [ORG]:
@@ -172,7 +181,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path[:2] == ['v13', 'deployments']:
             return self.reply(200, {'id': SERVING, 'readyState': 'READY', 'target': 'production', 'source': 'git',
                                     'createdAt': 1796650000000, 'url': PLANTED['deployment-url'],
-                                    'env': ['SERVICE_API_KEY'], 'projectSettings': {'rootDirectory': None},
+                                    'env': ['SERVICE_API_KEY', 'SOMETHING_ELSE', PLANTED['log-line']],
+                                    'projectSettings': {'rootDirectory': None},
                                     'meta': {'githubCommitSha': 'a' * 40, 'githubCommitRef': 'main'}})
         if path[:2] in (['v9', 'projects'], ['v10', 'projects'], ['v1', 'projects']) and path[2:3] != [PROJECT]:
             return self.reply(404, {'error': {'code': 'not_found', 'message': f'Project not found in {ORG}'}})
@@ -295,10 +305,13 @@ def cases(tmp, port, url, sql, pg):
         'The project has 2 domains (names not shown); 1 unverified, 1 redirecting',
         'host is a domain of this project: verified yes, redirects elsewhere no',
         'host is aliased to deployment dpl_SERVINGa, which belongs to this project',
-        '**does not have** `DATABASE_URL`',
+        'It was created with 3 environment variable names, 1 of them among the project\'s 3 today. '
+        'Has: `SERVICE_API_KEY`. Does not have: `DATABASE_URL`, `STRIPE_API_KEY`, `STRIPE_WEBHOOK_SECRET`.',
         '`GET /health` on the production host answered 500, `x-vercel-error: FUNCTION_INVOCATION_FAILED`',
-        'Runtime log of the serving deployment: 4 lines in 2 seconds (error 3, other 1)',
-        'Recognised cause: **`DATABASE_URL` is not set for the function** (x1)',
+        'Runtime log of the serving deployment: 5 lines in 2 seconds (error 3, info 1, other 1)',
+        'Recognised cause: **`DATABASE_URL` is not set for the function** (x2)',
+        'stage: service binary started (x1)', 'stage: configuration loaded without `DATABASE_URL` (x1)',
+        'os error 111 (x1)',
         'Recognised cause: **PostgreSQL rejected the user or password** (x1)',
         'Recognised cause: **the function panicked** (x2)',
         'Rust type PgDatabaseError (x1)', 'SQLSTATE 28P01 (x1)', 'panic at api/billing.rs:17 (x1)',
@@ -314,6 +327,14 @@ def cases(tmp, port, url, sql, pg):
     STUB.health = 200
     check('healthy function', inspect(tmp, port, pg), 0, present=(
         '`GET /health` on the production host answered 200, status ok',))
+    STUB.restricted_token = True
+    check('restricted token', inspect(tmp, port, pg), 0, absent=('not accepted', 'not usable', 'Blocks a release'), present=(
+        '`VERCEL_TOKEN`: accepted for this project, and restricted: `GET /v2/user` answered 404 (not_found)',
+        '`VERCEL_ORG_ID`: confirmed, it is the owner of the project. The token may not read the team record itself '
+        '(`GET /v2/teams/{team}` answered 403 (team_unauthorized))',
+        '`VERCEL_PROJECT_ID`: found, project name: zpay; its owner matches `VERCEL_ORG_ID`.',
+        'Worth a look: `VERCEL_TOKEN` is a restricted token'))
+    STUB.restricted_token = False
     STUB.health_status, STUB.ignore_command = PLANTED['health-status'], PLANTED['ignore-command']
     check('unlisted values are not echoed', inspect(tmp, port, pg), 0, present=(
         'answered 200, status not ok', 'Ignored Build Step command: a custom command (not shown)'))

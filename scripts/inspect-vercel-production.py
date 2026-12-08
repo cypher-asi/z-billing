@@ -72,12 +72,16 @@ EDGE_ERRORS = (
     'DEPLOYMENT_DISABLED', 'DEPLOYMENT_PAUSED', 'DEPLOYMENT_BLOCKED', 'DEPLOYMENT_DELETED', 'NOT_FOUND',
     'RESOURCE_NOT_FOUND', 'ROUTER_CANNOT_MATCH', 'DNS_HOSTNAME_NOT_FOUND', 'INTERNAL_SERVER_ERROR',
     'MIDDLEWARE_INVOCATION_FAILED', 'INVALID_REQUEST_METHOD', 'BODY_NOT_A_STRING_FROM_FUNCTION')
+FRAMEWORKS = ('axum', 'actix-web', 'rocket', 'rust', 'hono', 'express', 'fastify', 'nextjs', 'vite', 'services')
 STATES = ('BUILDING', 'ERROR', 'INITIALIZING', 'QUEUED', 'READY', 'CANCELED', 'BLOCKED', 'DELETED')
 SUBSTATES = ('STAGED', 'PROMOTED', 'ROLLING')
 SOURCES = ('git', 'cli', 'redeploy', 'import', 'api-trigger-git-deploy', 'v0-web', 'clone/repo', 'import/repo')
 VARIABLE_TYPES = ('plain', 'encrypted', 'sensitive', 'secret', 'system')
 TARGETS = ('production', 'preview', 'development')
 
+STARTUP_VARIABLES = ('DATABASE_URL', 'SERVICE_API_KEY', 'STRIPE_API_KEY', 'STRIPE_WEBHOOK_SECRET')
+
+_project_variables = set()   # names of the project's variables, for comparing with a deployment's
 _secrets = set()
 _blocking = []   # findings that make a release unsafe
 _unread = []     # sections that could not be read
@@ -229,34 +233,46 @@ def setting(name):
 
 
 def check_credentials(api, org_id, project_id):
-    """Test each secret on its own so a failure names the one that is wrong."""
+    """Test each secret on its own so a failure names the one that is wrong.
+
+    A restricted token may read the project but neither its own user nor the
+    team record. That is a working token: the project's owner then confirms
+    `VERCEL_ORG_ID`, and the Vercel CLI's `deploy` command has a fallback for
+    the refused team lookup (403 `team_unauthorized`).
+    """
     out('## Credentials')
     user = api.get('/v2/user')
-    user_id = None
+    user_id = as_dict(user.data.get('user')).get('id') if user.ok else None
+    protect(user_id)
+    team = api.get('/v2/teams/{team}', team=org_id) if org_id.startswith('team_') else None
+    project = api.get('/v9/projects/{project}', {'rollbackInfo': 'true'}, project=project_id)
+    readable = project.ok and isinstance(project.data.get('id'), str)
+    owned = readable and project.data.get('accountId') == org_id
     if user.ok:
-        user_id = as_dict(user.data.get('user')).get('id')
-        protect(user_id)
         out('- `VERCEL_TOKEN`: accepted.')
+    elif readable:
+        out(f'- `VERCEL_TOKEN`: accepted for this project, and restricted: {failed(user)}, so it cannot '
+            'read its own user. Whether it may create a deployment cannot be tested without deploying.')
+        _notes.append('`VERCEL_TOKEN` is a restricted token; only a deploy shows whether it may deploy')
     else:
         out(f'- `VERCEL_TOKEN`: **not accepted**: {failed(user)}.')
         if user.status in (0, 401) or 'invalidToken' in user.code:
             return None
-    if org_id.startswith('team_'):
-        team = api.get('/v2/teams/{team}', team=org_id)
-        if team.ok:
-            out('- `VERCEL_ORG_ID`: a team this token can read.')
-        else:
-            out(f'- `VERCEL_ORG_ID`: **not usable**: {failed(team)}. Either the ID is not '
-                'this team\'s ID or the token is not scoped to the team.')
-            _blocking.append('`VERCEL_ORG_ID` could not be confirmed')
-    elif user_id and org_id == user_id:
+    if team is not None and team.ok:
+        out('- `VERCEL_ORG_ID`: a team this token can read.')
+    elif team is None and user_id and org_id == user_id:
         out('- `VERCEL_ORG_ID`: the token owner\'s personal account (not a team).')
+    elif owned:
+        out('- `VERCEL_ORG_ID`: confirmed, it is the owner of the project.'
+            + (f' The token may not read the team record itself ({failed(team)}); the Vercel CLI\'s '
+               '`deploy` command works without that lookup.' if team is not None else ''))
+    elif team is not None:
+        out(f'- `VERCEL_ORG_ID`: **not usable**: {failed(team)}. Either the ID is not '
+            'this team\'s ID or the token is not scoped to the team.')
     else:
         out('- `VERCEL_ORG_ID`: **suspect**: it has no `team_` prefix and is not the '
             'token owner\'s account ID.')
-        _blocking.append('`VERCEL_ORG_ID` could not be confirmed')
-    project = api.get('/v9/projects/{project}', {'rollbackInfo': 'true'}, project=project_id)
-    if not project.ok or not isinstance(project.data.get('id'), str):
+    if not readable:
         out(f'- `VERCEL_PROJECT_ID`: **not usable**: {failed(project)}. With a valid token '
             'and team, 404 means no such project in that team; 403 means the token may not read it.')
         return None
@@ -264,11 +280,11 @@ def check_credentials(api, org_id, project_id):
     protect(project.data.get('accountId'))
     note = '' if project_id.startswith('prj_') else \
         ' The value is not a `prj_` ID; the API resolved it as a project name.'
-    owner = 'matches' if project.data.get('accountId') == org_id else '**does not match**'
-    if project.data.get('accountId') != org_id:
+    if not owned:
         _blocking.append('the project\'s owner is not the account in `VERCEL_ORG_ID`')
     name = word(project.data.get('name'), PROJECT_NAMES, 'a name this script does not list (not shown)')
-    out(f'- `VERCEL_PROJECT_ID`: found, project name: {name}; its owner {owner} `VERCEL_ORG_ID`.{note}')
+    out(f'- `VERCEL_PROJECT_ID`: found, project name: {name}; its owner '
+        f'{"matches" if owned else "**does not match**"} `VERCEL_ORG_ID`.{note}')
     return project.data
 
 
@@ -310,8 +326,9 @@ def report_settings(project):
     at_root = root in ROOT_DIRECTORIES
     link = as_dict(project.get('link'))
     out(f'- Root Directory: {root_directory(root)}')
-    node = word(project.get('nodeVersion'), ('18.x', '20.x', '22.x', '24.x'))
-    out(f'- Framework preset: {"none" if project.get("framework") is None else "set"}; Node.js {node}')
+    node = project.get('nodeVersion')
+    node = node if isinstance(node, str) and re.fullmatch(r'[1-3][0-9]\.x', node) else 'other'
+    out(f'- Framework preset: {word(project.get("framework"), FRAMEWORKS, "another preset", "none")}; Node.js {node}')
     for label, key in (('Build command', 'buildCommand'), ('Install command', 'installCommand'),
                        ('Output directory', 'outputDirectory')):
         out(f'- {label} override: {"not set" if project.get(key) in (None, "") else "set (not shown)"}')
@@ -519,9 +536,16 @@ def report_domain(api, project, production_url, deployments):
     if 'rootDirectory' in settings:
         out(f'- Root Directory when it was built: {root_directory(settings.get("rootDirectory"))}')
     names = data.get('env')
-    if isinstance(names, list):
-        has = 'has' if 'DATABASE_URL' in names else '**does not have**'
-        out(f'- It was created with {len(names)} environment variables and {has} `DATABASE_URL`.')
+    if isinstance(names, list) and all(isinstance(name, str) for name in names):
+        # Printed names are this script's own constants, never the response's text.
+        has = [name for name in STARTUP_VARIABLES if name in names]
+        lacks = [name for name in STARTUP_VARIABLES if name not in names]
+        out(f'- It was created with {len(names)} environment variable names, {len(_project_variables & set(names))} '
+            f'of them among the project\'s {len(_project_variables)} today. Has: '
+            + (', '.join(f'`{name}`' for name in has) or 'none of the names checked')
+            + '. Does not have: ' + (', '.join(f'`{name}`' for name in lacks) or 'none') + '.')
+    else:
+        out('- The record does not list its environment variable names in a form this script reads.')
     newer = [d for d in deployments if d.get('target') == 'production' and created_of(d) > created_of(data)]
     if newer:
         out(f'- {len(newer)} newer Production deployment(s) exist that do not serve the domain.')
@@ -541,7 +565,11 @@ def get_health(production_url):
 # Signatures of known failures in a function log line. Lines are matched, never
 # printed, and only these fixed labels reach the report.
 CAUSES = (
-    (r'requires DATABASE_URL', '`DATABASE_URL` is not set for the function'),
+    (r'requires DATABASE_URL|DATABASE_URL is required', '`DATABASE_URL` is not set for the function'),
+    (r'error returned from database', 'the database returned an error'),
+    (r'error communicating with database', 'the connection to the database broke'),
+    (r'while executing migration|previously applied but|VersionMismatch|VersionMissing',
+     'a migration failed or does not match its record'),
     (r'cannot reach PostgreSQL', 'the function could not connect to PostgreSQL at startup'),
     (r'password authentication failed|28P01', 'PostgreSQL rejected the user or password'),
     (r'PoolTimedOut|pool timed out|timed out|TimedOut', 'a connection or request timed out'),
@@ -576,15 +604,31 @@ RUST_NAMES = frozenset((
     'ConnectionReset', 'ConnectionAborted', 'TimedOut', 'NotFound', 'PermissionDenied', 'AddrInUse',
     'BrokenPipe', 'UnexpectedEof', 'InvalidInput', 'InvalidData', 'InvalidCertificate', 'UnknownIssuer',
     'NotValidForName', 'HandshakeFailure', 'AlertReceived'))
+# Progress messages of the service binary (crates/z-billing-service/src/main.rs), which
+# older deployments ran as the function: they show how far startup got.
+STAGES = (
+    (r'Starting zpay Service', 'stage: service binary started'),
+    (r'database="?postgresql', 'stage: configuration loaded with `DATABASE_URL` set'),
+    (r'database="?rocksdb', 'stage: configuration loaded without `DATABASE_URL`'),
+    (r'Connecting to PostgreSQL', 'stage: connecting to PostgreSQL'),
+    (r'Running database migrations', 'stage: running migrations at startup'),
+    (r'Migrations complete', 'stage: migrations complete'),
+    (r'Router configured', 'stage: router configured'),
+    (r'Starting HTTP server', 'stage: starting its own HTTP server'),
+)
 SQLSTATES = frozenset(('08001', '08004', '08006', '08P01', '28000', '28P01', '3D000', '3F000', '42501',
                        '42P01', '42703', '53300', '57P01', '57P03', 'XX000'))
 
 
 def classify(message):
     """Return (cause labels, detail labels) for one log line; both are fixed strings."""
+    message = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', message)   # tracing colours its output
     causes = [label for pattern, label in CAUSES if re.search(pattern, message, re.IGNORECASE)]
     words = set(re.findall(r'[A-Za-z0-9]+', message))
-    details = [f'Rust type {name}' for name in sorted(RUST_NAMES & words)]
+    details = [label for pattern, label in STAGES if re.search(pattern, message)]
+    details += [f'Rust type {name}' for name in sorted(RUST_NAMES & words)]
+    for number in set(re.findall(r'\bos error ([0-9]{1,3})\b', message)):
+        details.append(f'os error {int(number)}')
     details += [f'SQLSTATE {code}' for code in sorted(SQLSTATES & words)]
     for status in re.findall(r'\bexit status ([0-9]{1,3})\b', message):
         if int(status) <= 255:
@@ -624,10 +668,10 @@ def tail_runtime_logs(api, project_id, deployment_id, seconds, poke):
     thread = threading.Thread(target=reader, daemon=True)
     started = time.monotonic()
     thread.start()
-    time.sleep(seconds * 0.15)
-    pokes = [poke()]
-    time.sleep(seconds * 0.25)
-    pokes.append(poke())
+    pokes = []
+    for _ in range(3):
+        time.sleep(seconds * 0.15)
+        pokes.append(poke())
     thread.join(max(0.0, seconds - (time.monotonic() - started)))
     conn = state['conn']
     if thread.is_alive() and conn is not None and conn.sock is not None:
@@ -735,6 +779,7 @@ def report_variables(api, project_id):
         _unread.append('environment variables')
         return None
     entries = [e for e in as_list(listing.data.get('envs')) if isinstance(e, dict) and isinstance(e.get('key'), str)]
+    _project_variables.update(e['key'] for e in entries)
     # Names are printed from this list, built from the repository's code, not from the response.
     known = sorted(code_variables() | set(DATABASE_NAMES))
     shown = [(name, e) for name in known for e in entries if e['key'] == name]
@@ -1039,9 +1084,9 @@ def main():
         out('- `VERCEL_PRODUCTION_URL` must be `https://<host>` with no path.')
         sys.exit(1)
     try:
-        seconds = min(60, max(1, int(os.environ.get('INSPECT_LOG_SECONDS', '25'))))
+        seconds = min(60, max(1, int(os.environ.get('INSPECT_LOG_SECONDS', '40'))))
     except ValueError:
-        seconds = 25
+        seconds = 40
     api = Api(base, token, org_id)
     project = check_credentials(api, org_id, project_id)
     if project is None:
