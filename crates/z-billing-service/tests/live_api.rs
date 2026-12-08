@@ -13,6 +13,16 @@ fn get_base_url() -> String {
     std::env::var("Z_BILLING_URL").unwrap_or_else(|_| "http://localhost:8081".to_string())
 }
 
+/// The service key: `ZPAY_API_KEY`, else the older `Z_BILLING_SERVICE_KEY`,
+/// else the local test key. An empty value counts as unset.
+fn get_service_api_key() -> String {
+    ["ZPAY_API_KEY", "Z_BILLING_SERVICE_KEY"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .unwrap_or_else(|| "test-service-key".to_string())
+}
+
 fn generate_test_user_id() -> String {
     Uuid::new_v4().to_string()
 }
@@ -210,8 +220,7 @@ async fn live_usage_flow() {
     let base_url = get_base_url();
     let user_id = generate_test_user_id();
     let auth = user_auth_header(&user_id);
-    let service_api_key =
-        std::env::var("Z_BILLING_SERVICE_KEY").unwrap_or_else(|_| "test-service-key".to_string());
+    let service_api_key = get_service_api_key();
 
     // 1. Create account and fund it
     client
@@ -332,8 +341,7 @@ async fn live_batch_usage() {
     let base_url = get_base_url();
     let user_id = generate_test_user_id();
     let auth = user_auth_header(&user_id);
-    let service_api_key =
-        std::env::var("Z_BILLING_SERVICE_KEY").unwrap_or_else(|_| "test-service-key".to_string());
+    let service_api_key = get_service_api_key();
 
     // Setup account
     client
@@ -424,8 +432,7 @@ async fn live_full_e2e_flow() {
     let base_url = get_base_url();
     let user_id = generate_test_user_id();
     let auth = user_auth_header(&user_id);
-    let service_api_key =
-        std::env::var("Z_BILLING_SERVICE_KEY").unwrap_or_else(|_| "test-service-key".to_string());
+    let service_api_key = get_service_api_key();
 
     println!("=== zpay E2E Test ===");
     println!("Base URL: {base_url}");

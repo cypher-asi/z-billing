@@ -25,7 +25,8 @@ pub struct ServiceConfig {
     /// Shared secret for HS256 token validation (same as aura-network/zOS).
     pub auth_cookie_secret: Option<String>,
 
-    /// Service API key for service-to-service auth.
+    /// Service API key for service-to-service auth, read from `ZPAY_API_KEY`
+    /// (or the deprecated `SERVICE_API_KEY` when that is unset or empty).
     pub service_api_key: Option<String>,
 
     /// Dedicated credential for the payments internal API; not the usage service key.
@@ -120,7 +121,10 @@ impl ServiceConfig {
             auth_cookie_secret: std::env::var("AUTH_COOKIE_SECRET")
                 .ok()
                 .filter(|s| !s.is_empty()),
-            service_api_key: std::env::var("SERVICE_API_KEY").ok().filter(|s| !s.is_empty()),
+            service_api_key: first_non_empty(
+                std::env::var("ZPAY_API_KEY").ok(),
+                std::env::var("SERVICE_API_KEY").ok(),
+            ),
             payments_internal_token: std::env::var("PAYMENTS_INTERNAL_TOKEN").ok().filter(|s| !s.is_empty()).or_else(|| std::env::var("INTERNAL_SERVICE_TOKEN").ok().filter(|s| !s.is_empty())),
             admin_api_key: std::env::var("ADMIN_API_KEY").ok().filter(|s| !s.is_empty()),
             lago_api_url,
@@ -158,6 +162,14 @@ impl ServiceConfig {
                 .filter(|s| !s.is_empty()),
         }
     }
+}
+
+/// Return the preferred value, or the fallback when the preferred one is
+/// unset or empty. An empty value counts as unset for both.
+fn first_non_empty(preferred: Option<String>, fallback: Option<String>) -> Option<String> {
+    preferred
+        .filter(|value| !value.is_empty())
+        .or_else(|| fallback.filter(|value| !value.is_empty()))
 }
 
 /// Load Lago secrets from file or environment.
@@ -272,6 +284,34 @@ impl Default for ServiceConfig {
             zos_api_internal_token: None,
             mixpanel_token: None,
             anthropic_admin_api_key: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_non_empty;
+
+    #[test]
+    fn first_non_empty_prefers_the_first_value_and_treats_empty_as_unset() {
+        let cases = [
+            (Some("new"), Some("old"), Some("new")),
+            (Some("new"), None, Some("new")),
+            (Some("new"), Some(""), Some("new")),
+            (None, Some("old"), Some("old")),
+            (Some(""), Some("old"), Some("old")),
+            (None, None, None),
+            (Some(""), Some(""), None),
+            (None, Some(""), None),
+        ];
+
+        for (preferred, fallback, expected) in cases {
+            let chosen = first_non_empty(preferred.map(String::from), fallback.map(String::from));
+            assert_eq!(
+                chosen.as_deref(),
+                expected,
+                "preferred {preferred:?}, fallback {fallback:?}"
+            );
         }
     }
 }
