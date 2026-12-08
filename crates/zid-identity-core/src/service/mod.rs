@@ -9,6 +9,8 @@ mod upgrade;
 
 #[cfg(test)]
 mod namespace_tests;
+#[cfg(test)]
+mod test_support;
 
 // Re-export managed identity types
 pub use managed::{CreateManagedIdentityRequest, CreateManagedIdentityResponse};
@@ -98,32 +100,24 @@ where
     /// Verify approval signatures for a ceremony
     pub(super) fn verify_approval_signatures(
         &self,
+        purpose: zid_crypto::SignaturePurpose,
         message: &[u8],
         approvals: &[Approval],
         active_machines: &[MachineKey],
     ) -> Result<()> {
-        use zid_crypto::{HybridSignature, MachinePublicKey};
-
         for approval in approvals {
             let machine = active_machines
                 .iter()
                 .find(|m| m.machine_id == approval.machine_id)
                 .ok_or(IdentityCoreError::InvalidApprovingMachine)?;
 
-            let mpk = MachinePublicKey::from_components(
-                machine.signing_public_key,
-                machine.encryption_public_key,
-                &machine.pq_signing_public_key,
-                &machine.pq_encryption_public_key,
-                machine.capabilities,
-                machine.epoch,
+            zid_crypto::verify_machine_signature(
+                &machine.public_key,
+                purpose,
+                message,
+                &approval.signature,
             )
             .map_err(|_| IdentityCoreError::InvalidApprovalSignature)?;
-
-            let sig = HybridSignature::from_bytes(&approval.signature)
-                .map_err(|_| IdentityCoreError::InvalidApprovalSignature)?;
-            mpk.verify(message, &sig)
-                .map_err(|_| IdentityCoreError::InvalidApprovalSignature)?;
 
             const APPROVAL_EXPIRY_SECONDS: u64 = 900;
             let current_time = current_timestamp();
@@ -167,10 +161,6 @@ where
 
     async fn get_identity(&self, identity_id: Uuid) -> Result<Identity> {
         self.get_identity_internal(identity_id).await
-    }
-
-    async fn get_identity_by_did(&self, did: &str) -> Result<Identity> {
-        self.get_identity_by_did_internal(did).await
     }
 
     async fn disable_identity(&self, identity_id: Uuid) -> Result<()> {
@@ -364,10 +354,6 @@ where
 mod tests {
     use super::*;
     use crate::traits::mocks::MockEventPublisher;
-    use zid_crypto::{
-        canonicalize_identity_creation_message, derive_identity_signing_keypair,
-        generate_neural_key, MachineKeyCapabilities,
-    };
     use zid_policy::PolicyEngineImpl;
     use zid_storage::RocksDbStorage;
 
@@ -378,53 +364,27 @@ mod tests {
         let events = Arc::new(MockEventPublisher);
         let service = IdentityCoreService::new(policy, events, storage);
 
-        let neural_key = generate_neural_key();
-        let identity_id = Uuid::new_v4();
-        let (identity_signing_public_key, identity_signing_key) =
-            derive_identity_signing_keypair(&neural_key, &identity_id).unwrap();
-
-        let machine_id = Uuid::new_v4();
-        let machine_key = MachineKey {
-            machine_id,
-            identity_id,
-            namespace_id: identity_id,
-            signing_public_key: [1u8; 32],
-            encryption_public_key: [2u8; 32],
-            capabilities: MachineKeyCapabilities::FULL_DEVICE,
-            epoch: 0,
-            created_at: current_timestamp(),
-            expires_at: None,
-            last_used_at: None,
-            device_name: "test-device".to_string(),
-            device_platform: "test".to_string(),
-            revoked: false,
-            revoked_at: None,
-            pq_signing_public_key: vec![0u8; 1952],
-            pq_encryption_public_key: vec![0u8; 1184],
-        };
-
-        let message = canonicalize_identity_creation_message(
-            &identity_id,
-            &identity_signing_public_key,
-            &machine_id,
-            &machine_key.signing_public_key,
-            &machine_key.encryption_public_key,
-            machine_key.created_at,
-        );
-
-        let signature = identity_signing_key.sign(&message);
-
-        let request = CreateIdentityRequest {
-            identity_id,
-            identity_signing_public_key,
-            machine_key,
-            authorization_signature: signature.to_bytes().to_vec(),
-            namespace_name: Some("test-namespace".to_string()),
-            created_at: current_timestamp(),
-        };
+        let request = test_support::create_identity_request();
+        let identity_id = request.identity_id;
 
         let identity = service.create_identity(request).await.unwrap();
         assert_eq!(identity.identity_id, identity_id);
         assert_eq!(identity.status, IdentityStatus::Active);
+    }
+
+    #[tokio::test]
+    async fn create_identity_rejects_a_signature_for_another_machine() {
+        let storage: Arc<RocksDbStorage> = Arc::new(RocksDbStorage::open_test().unwrap());
+        let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
+        let service = IdentityCoreService::new(policy, Arc::new(MockEventPublisher), storage);
+
+        let mut request = test_support::create_identity_request();
+        let other = test_support::machine_key(request.identity_id, request.machine_key.machine_id);
+        request.machine_key.public_key = other.public_key;
+
+        assert!(matches!(
+            service.create_identity(request).await,
+            Err(IdentityCoreError::InvalidAuthorizationSignature)
+        ));
     }
 }

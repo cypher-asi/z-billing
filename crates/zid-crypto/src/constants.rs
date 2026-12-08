@@ -5,19 +5,16 @@
 //!
 //! All constants are normative and MUST NOT be changed without updating the spec.
 
-/// Size of Ed25519 public keys in bytes
-pub const PUBLIC_KEY_SIZE: usize = 32;
+/// Size of an encoded zid signature: algorithm tag (1) + ML-DSA-87 signature
+pub const SIGNATURE_SIZE: usize = 1 + zid::ML_DSA_87_SIGNATURE_LEN;
 
-/// Size of Ed25519 signatures in bytes
-pub const SIGNATURE_SIZE: usize = 64;
+/// Size of an encoded identity verifying key (version byte + ML-DSA-87 key)
+pub const IDENTITY_VERIFYING_KEY_SIZE: usize = zid::IdentityVerifyingKey::ENCODED_LEN;
 
-/// Size of PQ-hybrid signatures in bytes (Ed25519 64 + ML-DSA-65 3309)
-pub const HYBRID_SIGNATURE_SIZE: usize = 3_373;
+/// Size of an encoded machine public key (ML-DSA-87 + ML-KEM-1024 keys)
+pub const MACHINE_PUBLIC_KEY_SIZE: usize = zid::MachinePublicKey::ENCODED_LEN;
 
-/// Size of serialized IdentityVerifyingKey (Ed25519 32 + ML-DSA-65 1952)
-pub const IDENTITY_VERIFYING_KEY_SIZE: usize = 1_984;
-
-/// Size of Ed25519 public keys in bytes (for wallet verification and machine Ed25519 component)
+/// Size of Ed25519 public keys in bytes (external wallet signatures)
 pub const ED25519_PUBLIC_KEY_SIZE: usize = 32;
 
 /// Size of Ed25519 signatures in bytes (for wallet verification)
@@ -55,20 +52,6 @@ pub const SHAMIR_THRESHOLD: usize = 3;
 
 /// Shamir secret sharing total shares
 pub const SHAMIR_TOTAL_SHARES: usize = 5;
-
-// =============================================================================
-// Post-Quantum Public Key Sizes
-//
-// Used by the server for validating PQ public key lengths on enrollment.
-// The `zid` crate handles PQ key generation internally but does not export
-// these size constants.
-// =============================================================================
-
-/// ML-DSA-65 public key size in bytes (NIST FIPS 204)
-pub const ML_DSA_65_PUBLIC_KEY_SIZE: usize = 1952;
-
-/// ML-KEM-768 public key size in bytes (NIST FIPS 203)
-pub const ML_KEM_768_PUBLIC_KEY_SIZE: usize = 1184;
 
 // =============================================================================
 // Domain Separation Strings (as specified in cryptographic-constants.md § 11)
@@ -142,8 +125,9 @@ mod tests {
 
     #[test]
     fn test_constants_are_correct_sizes() {
-        assert_eq!(PUBLIC_KEY_SIZE, 32);
-        assert_eq!(SIGNATURE_SIZE, 64);
+        assert_eq!(SIGNATURE_SIZE, 4_628);
+        assert_eq!(IDENTITY_VERIFYING_KEY_SIZE, 2_593);
+        assert_eq!(ED25519_PUBLIC_KEY_SIZE, 32);
         assert_eq!(NONCE_SIZE, 24);
         assert_eq!(TAG_SIZE, 16);
     }

@@ -61,7 +61,7 @@ pub fn validate_email(email: &str) -> Result<String, ApiError> {
 /// # Arguments
 /// * `password` - Password to validate
 /// * `user_inputs` - Optional list of user-specific words to check against
-///                   (e.g., email username, display name)
+///   (e.g., email username, display name)
 ///
 /// # Returns
 /// Ok(()) if password meets strength requirements, Err(ApiError) with feedback if not

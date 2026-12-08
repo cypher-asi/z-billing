@@ -2,26 +2,22 @@ use egui::{RichText, Ui};
 
 use crate::components::tokens::{colors, font_size, spacing};
 use crate::components::{buttons, domain, feedback, inputs, labels, layout};
-use crate::error::AppError;
-use crate::infra::crypto_adapter;
+use crate::service::onboarding;
 use crate::state::*;
 
 pub fn render(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Handle) {
-    match &state.current_page {
-        Page::Onboarding(step) => match step {
-            OnboardingStep::Welcome => render_welcome(ui, state),
-            OnboardingStep::CreateIdentity(step) => {
-                render_create(ui, state, step.clone(), rt);
-            }
-            OnboardingStep::RecoverIdentity(step) => {
-                render_recover(ui, state, step.clone(), rt);
-            }
-            OnboardingStep::Login(step) => {
-                render_login(ui, state, step.clone(), rt);
-            }
-        },
-        _ => {}
-    }
+    if let Page::Onboarding(step) = &state.current_page { match step {
+        OnboardingStep::Welcome => render_welcome(ui, state),
+        OnboardingStep::CreateIdentity(step) => {
+            render_create(ui, state, step.clone(), rt);
+        }
+        OnboardingStep::RecoverIdentity(step) => {
+            render_recover(ui, state, step.clone(), rt);
+        }
+        OnboardingStep::Login(step) => {
+            render_login(ui, state, step.clone(), rt);
+        }
+    } }
 }
 
 fn render_welcome(ui: &mut Ui, state: &mut AppState) {
@@ -87,10 +83,8 @@ fn render_welcome_profile_selector(ui: &mut Ui, state: &mut AppState) {
             switched_to
         });
 
-        if let Some(inner) = response.inner {
-            if let Some(name) = inner {
-                let _ = state.tx.send(AppMessage::ProfileSwitched(name));
-            }
+        if let Some(Some(name)) = response.inner {
+            let _ = state.tx.send(AppMessage::ProfileSwitched(name));
         }
     });
 
@@ -131,26 +125,11 @@ fn render_passphrase_entry(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtim
     inputs::text_input_password(ui, &mut state.login_passphrase, "Passphrase");
     ui.add_space(spacing::LG);
 
-    let has_stored_machine_key = {
-        let cred_path = state.storage.credentials_path();
-        state
-            .storage
-            .read_json::<StoredCredentials>(&cred_path)
-            .map(|c| !c.encrypted_machine_signing_seed.is_empty())
-            .unwrap_or(false)
-    };
-
-    if !has_stored_machine_key {
-        labels::hint_label(ui, "Enter one of your three recovery shards (hex)");
-        inputs::hex_input(ui, &mut state.login_user_shard_hex, "Recovery shard hex");
-    }
-
     ui.add_space(spacing::XL);
     render_login_help(ui, state);
     ui.add_space(spacing::XL);
 
-    let can_login = !state.login_passphrase.is_empty()
-        && (has_stored_machine_key || !state.login_user_shard_hex.is_empty());
+    let can_login = !state.login_passphrase.is_empty();
 
     ui.horizontal(|ui| {
         if buttons::std_button(ui, "Recover Identity") {
@@ -160,7 +139,7 @@ fn render_passphrase_entry(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtim
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if buttons::action_button(ui, "Login", can_login) {
-                start_login(state, rt, has_stored_machine_key);
+                start_login(state, rt);
             }
         });
     });
@@ -192,11 +171,9 @@ fn render_profile_switcher(ui: &mut Ui, state: &mut AppState) {
                 switched_to
             });
 
-        if let Some(inner) = response.inner {
-            if let Some(name) = inner {
-                selected = name.clone();
-                let _ = state.tx.send(AppMessage::ProfileSwitched(name));
-            }
+        if let Some(Some(name)) = response.inner {
+            selected = name.clone();
+            let _ = state.tx.send(AppMessage::ProfileSwitched(name));
         }
 
         let _ = selected;
@@ -222,9 +199,8 @@ fn render_login_help(ui: &mut Ui, state: &AppState) {
     });
 }
 
-fn start_login(state: &mut AppState, rt: &tokio::runtime::Handle, has_stored_machine_key: bool) {
+fn start_login(state: &mut AppState, rt: &tokio::runtime::Handle) {
     let passphrase = state.login_passphrase.clone();
-    let user_shard_hex = state.login_user_shard_hex.clone();
     let tx = state.tx.clone();
     let client = state.http_client.clone();
 
@@ -240,20 +216,9 @@ fn start_login(state: &mut AppState, rt: &tokio::runtime::Handle, has_stored_mac
     state.current_page = Page::Onboarding(OnboardingStep::Login(LoginStep::Authenticating));
 
     rt.spawn(async move {
-        let login_result = if has_stored_machine_key {
-            login_with_machine_seed(&client, &passphrase, &creds).await
-        } else {
-            login_with_shard(&client, &passphrase, &user_shard_hex, &creds).await
-        };
-
-        match login_result {
+        match onboarding::login(&client, &passphrase, &creds).await {
             Ok((session, identity)) => {
-                let stored_session = StoredSession {
-                    access_token: session.access_token.clone(),
-                    refresh_token: session.refresh_token.clone(),
-                    session_id: session.session_id,
-                    expires_at: session.expires_at.clone(),
-                };
+                let stored_session = onboarding::stored_session(&session);
                 let _ = tx.send(AppMessage::LoginSuccess {
                     session,
                     identity,
@@ -268,96 +233,6 @@ fn start_login(state: &mut AppState, rt: &tokio::runtime::Handle, has_stored_mac
             }
         }
     });
-}
-
-async fn login_with_machine_seed(
-    client: &crate::infra::http_client::HttpClient,
-    passphrase: &str,
-    creds: &StoredCredentials,
-) -> Result<(crate::service::session::SessionTokens, IdentityViewModel), AppError> {
-    let kek = crypto_adapter::derive_kek(passphrase, &creds.kek_salt)?;
-    let nonce: [u8; 24] = creds
-        .machine_key_nonce
-        .as_slice()
-        .try_into()
-        .map_err(|_| AppError::StorageError("Invalid nonce length".into()))?;
-    let seed_bytes = crypto_adapter::decrypt_machine_seed(
-        &kek,
-        &creds.encrypted_machine_signing_seed,
-        &nonce,
-        &creds.identity_id,
-    )?;
-    let signing_key = if seed_bytes.len() == 64 {
-        let ed_seed: [u8; 32] = seed_bytes[..32].try_into()
-            .map_err(|_| AppError::CryptoError("Invalid seed length".into()))?;
-        let pq_seed: [u8; 32] = seed_bytes[32..].try_into()
-            .map_err(|_| AppError::CryptoError("Invalid seed length".into()))?;
-        zid_crypto::IdentitySigningKey::from_seeds(ed_seed, pq_seed)
-    } else if seed_bytes.len() == 32 {
-        let ed_seed: [u8; 32] = seed_bytes.try_into()
-            .map_err(|_| AppError::CryptoError("Invalid seed length".into()))?;
-        zid_crypto::IdentitySigningKey::from_seeds(ed_seed, [0u8; 32])
-    } else {
-        return Err(AppError::CryptoError("Invalid seed length".into()));
-    };
-
-    let session =
-        crate::service::session::login_machine(client, &creds.machine_id, &signing_key).await?;
-
-    let mut auth_client = client.clone();
-    auth_client.set_access_token(Some(session.access_token.clone()));
-    let identity = crate::service::identity::get_current(&auth_client).await?;
-
-    Ok((session, identity))
-}
-
-async fn login_with_shard(
-    client: &crate::infra::http_client::HttpClient,
-    passphrase: &str,
-    user_shard_hex: &str,
-    creds: &StoredCredentials,
-) -> Result<(crate::service::session::SessionTokens, IdentityViewModel), AppError> {
-    let user_share = zid_crypto::ShamirShare::from_hex(user_shard_hex)
-        .map_err(|e| AppError::InvalidInput(format!("Invalid shard: {e:?}")))?;
-
-    let nonce: [u8; 24] = creds
-        .shards_nonce
-        .as_slice()
-        .try_into()
-        .map_err(|_| AppError::StorageError("Invalid nonce".into()))?;
-    let commitment: [u8; 32] = creds
-        .neural_key_commitment
-        .as_slice()
-        .try_into()
-        .map_err(|_| AppError::StorageError("Invalid commitment".into()))?;
-
-    let (share_0, share_1) = crate::service::key_shard::decrypt_device_shards(
-        &creds.encrypted_shard_1,
-        &creds.encrypted_shard_2,
-        &nonce,
-        &creds.kek_salt,
-        &creds.identity_id,
-        passphrase,
-    )?;
-
-    let neural_key =
-        crate::service::key_shard::combine(&[share_0, share_1, user_share], &commitment)?;
-
-    let keys = crate::service::key_shard::derive_keys(
-        &neural_key,
-        &creds.identity_id,
-        &creds.machine_id,
-        0,
-    )?;
-
-    let session =
-        crate::service::session::login_machine(client, &creds.machine_id, &keys.isk_keypair).await?;
-
-    let mut auth_client = client.clone();
-    auth_client.set_access_token(Some(session.access_token.clone()));
-    let identity = crate::service::identity::get_current(&auth_client).await?;
-
-    Ok((session, identity))
 }
 
 fn render_authenticating(ui: &mut Ui) {
@@ -421,82 +296,15 @@ fn render_create_passphrase(ui: &mut Ui, state: &mut AppState, rt: &tokio::runti
                 ));
 
                 rt.spawn(async move {
-                    match crate::service::identity::create_self_sovereign(
-                        &client,
-                        &passphrase,
-                        "Desktop App",
-                        &std::env::consts::OS,
-                    )
-                    .await
-                    {
-                        Ok(result) => {
-                            let user_shard_hexes: Vec<String> = result
-                                .shard_set
-                                .user_shards
-                                .iter()
-                                .map(|s| hex::encode(s.to_bytes()))
-                                .collect();
-
-                            let stored_creds = StoredCredentials {
-                                encrypted_shard_1: result.shard_set.device_shard_1_encrypted,
-                                encrypted_shard_2: result.shard_set.device_shard_2_encrypted,
-                                shards_nonce: result.shard_set.nonce.to_vec(),
-                                kek_salt: result.shard_set.salt.to_vec(),
-                                encrypted_machine_signing_seed: result.encrypted_machine_seed,
-                                machine_key_nonce: result.machine_key_nonce.to_vec(),
-                                neural_key_commitment: result
-                                    .shard_set
-                                    .neural_key_commitment
-                                    .to_vec(),
-                                identity_id: result.response.identity_id,
-                                machine_id: result.response.machine_id,
-                                identity_signing_public_key: hex::encode(result.isk_public),
-                                machine_signing_public_key: result.machine_signing_pub,
-                                machine_encryption_public_key: result.machine_encryption_pub,
-                                device_name: "Desktop App".into(),
-                                device_platform: std::env::consts::OS.into(),
-                            };
-
-                            let session_tokens =
-                                crate::service::session::login_machine_after_create(
-                                    &client,
-                                    &result.response.machine_id,
-                                    &passphrase,
-                                    &stored_creds,
-                                )
-                                .await;
-
-                            match session_tokens {
-                                Ok(session) => {
-                                    let stored_session = StoredSession {
-                                        access_token: session.access_token.clone(),
-                                        refresh_token: session.refresh_token.clone(),
-                                        session_id: session.session_id,
-                                        expires_at: session.expires_at.clone(),
-                                    };
-
-                                    let identity = IdentityViewModel {
-                                        identity_id: result.response.identity_id,
-                                        did: String::new(),
-                                        tier: "SelfSovereign".into(),
-                                        status: "Active".into(),
-                                        created_at: result.response.created_at,
-                                        frozen: false,
-                                        freeze_reason: None,
-                                    };
-
-                                    let _ = tx.send(AppMessage::IdentityCreated {
-                                        identity,
-                                        session,
-                                        user_shard_hexes,
-                                        stored_credentials: stored_creds,
-                                        stored_session,
-                                    });
-                                }
-                                Err(e) => {
-                                    let _ = tx.send(AppMessage::Error(e));
-                                }
-                            }
+                    match onboarding::create_identity(&client, &passphrase).await {
+                        Ok(outcome) => {
+                            let _ = tx.send(AppMessage::IdentityCreated {
+                                identity: outcome.identity,
+                                session: outcome.session,
+                                user_shard_hexes: outcome.user_shard_hexes,
+                                stored_credentials: outcome.stored_credentials,
+                                stored_session: outcome.stored_session,
+                            });
                         }
                         Err(e) => {
                             let _ = tx.send(AppMessage::Error(e));
@@ -599,11 +407,10 @@ fn render_enter_shards(ui: &mut Ui, state: &mut AppState) {
         ui.add_space(spacing::SM);
     }
 
-    if state.recovery_shard_inputs.len() < 5 {
-        if buttons::std_button(ui, "+ Add another shard") {
+    if state.recovery_shard_inputs.len() < 5
+        && buttons::std_button(ui, "+ Add another shard") {
             state.recovery_shard_inputs.push(String::new());
         }
-    }
 
     let valid_count = state
         .recovery_shard_inputs
@@ -677,149 +484,15 @@ fn start_recovery(state: &mut AppState, rt: &tokio::runtime::Handle) {
     ));
 
     rt.spawn(async move {
-        let shares: Vec<zid_crypto::ShamirShare> = match shard_hexes
-            .iter()
-            .map(|h| {
-                zid_crypto::ShamirShare::from_hex(h.trim())
-                    .map_err(|e| AppError::InvalidInput(format!("Invalid shard: {e:?}")))
-            })
-            .collect::<Result<Vec<_>, _>>()
-        {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = tx.send(AppMessage::Error(e));
-                let _ = tx.send(AppMessage::Navigate(Page::Onboarding(
-                    OnboardingStep::RecoverIdentity(RecoverStep::EnterShards),
-                )));
-                return;
-            }
-        };
-
-        let neural_key_bytes: [u8; 32] = match zid_crypto::shamir_combine(&shares) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                let _ = tx.send(AppMessage::Error(AppError::ShardCombineFailed));
-                let _ = tx.send(AppMessage::Navigate(Page::Onboarding(
-                    OnboardingStep::RecoverIdentity(RecoverStep::EnterShards),
-                )));
-                return;
-            }
-        };
-        let neural_key = zid_crypto::NeuralKey::from_bytes(neural_key_bytes);
-
-        let identity_id = uuid::Uuid::new_v4();
-
-        match crate::service::ceremonies::recover(
-            &client,
-            &neural_key,
-            &identity_id,
-            "Desktop App",
-            std::env::consts::OS,
-        )
-        .await
-        {
-            Ok(response) => {
-                let shard_set = match crate::service::key_shard::split_and_encrypt(
-                    &neural_key,
-                    &response.identity_id,
-                    &passphrase,
-                ) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        let _ = tx.send(AppMessage::Error(e));
-                        return;
-                    }
-                };
-
-                let keys = match crate::service::key_shard::derive_keys(
-                    &neural_key,
-                    &response.identity_id,
-                    &response.machine_id,
-                    0,
-                ) {
-                    Ok(k) => k,
-                    Err(e) => {
-                        let _ = tx.send(AppMessage::Error(e));
-                        return;
-                    }
-                };
-
-                let (enc_seed, mk_nonce) =
-                    match crate::service::key_shard::encrypt_machine_seed_for_storage(
-                        &keys.machine_keypair,
-                        &passphrase,
-                        &shard_set.salt,
-                        &response.identity_id,
-                    ) {
-                        Ok(r) => r,
-                        Err(e) => {
-                            let _ = tx.send(AppMessage::Error(e));
-                            return;
-                        }
-                    };
-
-                let user_shard_hexes: Vec<String> = shard_set
-                    .user_shards
-                    .iter()
-                    .map(|s| hex::encode(s.to_bytes()))
-                    .collect();
-
-                let pk = crypto_adapter::extract_machine_public_keys(&keys.machine_keypair);
-
-                let stored_creds = StoredCredentials {
-                    encrypted_shard_1: shard_set.device_shard_1_encrypted,
-                    encrypted_shard_2: shard_set.device_shard_2_encrypted,
-                    shards_nonce: shard_set.nonce.to_vec(),
-                    kek_salt: shard_set.salt.to_vec(),
-                    encrypted_machine_signing_seed: enc_seed,
-                    machine_key_nonce: mk_nonce.to_vec(),
-                    neural_key_commitment: shard_set.neural_key_commitment.to_vec(),
-                    identity_id: response.identity_id,
-                    machine_id: response.machine_id,
-                    identity_signing_public_key: hex::encode(keys.isk_public),
-                    machine_signing_public_key: hex::encode(pk.signing),
-                    machine_encryption_public_key: hex::encode(pk.encryption),
-                    device_name: "Desktop App".into(),
-                    device_platform: std::env::consts::OS.into(),
-                };
-
-                match crate::service::session::login_machine(
-                    &client,
-                    &response.machine_id,
-                    &keys.isk_keypair,
-                )
-                .await
-                {
-                    Ok(session) => {
-                        let stored_session = StoredSession {
-                            access_token: session.access_token.clone(),
-                            refresh_token: session.refresh_token.clone(),
-                            session_id: session.session_id,
-                            expires_at: session.expires_at.clone(),
-                        };
-
-                        let identity = IdentityViewModel {
-                            identity_id: response.identity_id,
-                            did: String::new(),
-                            tier: "SelfSovereign".into(),
-                            status: "Active".into(),
-                            created_at: response.created_at,
-                            frozen: false,
-                            freeze_reason: None,
-                        };
-
-                        let _ = tx.send(AppMessage::RecoveryComplete {
-                            identity,
-                            session,
-                            user_shard_hexes,
-                            stored_credentials: stored_creds,
-                            stored_session,
-                        });
-                    }
-                    Err(e) => {
-                        let _ = tx.send(AppMessage::Error(e));
-                    }
-                }
+        match onboarding::recover_identity(&client, &shard_hexes, &passphrase).await {
+            Ok(outcome) => {
+                let _ = tx.send(AppMessage::RecoveryComplete {
+                    identity: outcome.identity,
+                    session: outcome.session,
+                    user_shard_hexes: outcome.user_shard_hexes,
+                    stored_credentials: outcome.stored_credentials,
+                    stored_session: outcome.stored_session,
+                });
             }
             Err(e) => {
                 let _ = tx.send(AppMessage::Error(e));

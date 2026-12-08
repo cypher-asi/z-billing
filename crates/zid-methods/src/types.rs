@@ -16,7 +16,7 @@ pub struct ChallengeResponse {
     /// Machine ID (for machine auth)
     pub machine_id: Uuid,
 
-    /// Ed25519 signature of canonical challenge
+    /// Machine signature (zid ML-DSA-87, machine-challenge purpose) of the canonical challenge
     pub signature: Vec<u8>,
 
 }

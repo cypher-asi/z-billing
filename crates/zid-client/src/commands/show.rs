@@ -28,14 +28,6 @@ fn print_credentials(credentials: &crate::types::ClientCredentials) {
         credentials.identity_signing_public_key
     );
     println!(
-        "  Machine Signing Key: {}",
-        credentials.machine_signing_public_key
-    );
-    println!(
-        "  Machine Encryption Key: {}",
-        credentials.machine_encryption_public_key
-    );
-    println!(
         "  Neural Key Storage: {}",
         "2+1 Neural Shard Split (2 shards encrypted on device)".cyan()
     );
@@ -48,7 +40,7 @@ fn print_session_if_exists() {
         println!("  Expires At: {}", session.expires_at);
         println!(
             "  Access Token: {}...",
-            &session.access_token[..30].dimmed()
+            session.access_token[..30].dimmed()
         );
     } else {
         println!("\n{}", "No active session found".yellow());

@@ -177,9 +177,9 @@ impl ZeroIdApp {
                 ui.visuals_mut().widgets.active = ui.visuals().widgets.hovered;
                 ui.visuals_mut().selection.bg_fill = egui::Color32::TRANSPARENT;
                 ui.visuals_mut().selection.stroke =
-                    egui::Stroke::new(1.0, egui::Color32::WHITE);
+                    egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
                 ui.visuals_mut().widgets.active.fg_stroke =
-                    egui::Stroke::new(1.0, egui::Color32::WHITE);
+                    egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
 
                 ui.horizontal(content);
 
@@ -285,7 +285,7 @@ impl ZeroIdApp {
             fg.rect_stroke(
                 ctx.viewport_rect(),
                 0.0,
-                egui::Stroke::new(1.0, colors::BORDER),
+                egui::Stroke::new(1.0_f32, colors::BORDER),
                 egui::StrokeKind::Outside,
             );
         }
@@ -413,7 +413,7 @@ fn render_nav_panel(ctx: &egui::Context, state: &mut AppState) {
             ui.painter().rect_stroke(
                 panel_rect,
                 0.0,
-                egui::Stroke::new(1.0, colors::BORDER),
+                egui::Stroke::new(1.0_f32, colors::BORDER),
                 egui::StrokeKind::Outside,
             );
 
@@ -483,23 +483,13 @@ fn render_nav_panel(ctx: &egui::Context, state: &mut AppState) {
                 ui.add_space(spacing::XL);
 
                 if let Some(identity) = &state.identity {
-                    let did_short = if identity.did.len() > 20 {
-                        format!(
-                            "{}...{}",
-                            &identity.did[..10],
-                            &identity.did[identity.did.len() - 6..]
-                        )
-                    } else if identity.did.is_empty() {
-                        format!("{}", &identity.identity_id.to_string()[..8])
-                    } else {
-                        identity.did.clone()
-                    };
+                    let id_short = identity.identity_id.simple().to_string()[..8].to_string();
 
                     ui.horizontal(|ui| {
                         ui.add_space(spacing::LG);
                         ui.vertical(|ui| {
                             ui.label(
-                                egui::RichText::new(did_short)
+                                egui::RichText::new(id_short)
                                     .size(font_size::SMALL)
                                     .color(colors::TEXT_MUTED),
                             );

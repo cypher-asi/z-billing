@@ -44,7 +44,6 @@ chrono.workspace = true
 hex.workspace = true
 base64.workspace = true
 rand.workspace = true
-urlencoding = "2.1"
 
 # Validation
 validator.workspace = true

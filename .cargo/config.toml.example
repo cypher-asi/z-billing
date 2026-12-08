@@ -1,0 +1,11 @@
+# Local zid override (like `npm link`). Opt-in and gitignored, so CI and
+# prod always build zid from the git rev pinned in Cargo.toml.
+#
+#   cp .cargo/config.toml.example .cargo/config.toml
+#
+# Adjust the path if your zid checkout is not a sibling of zauth. The local
+# crate's version must match the pinned one for the patch to apply.
+# Do not commit Cargo.lock changes made while the override is on.
+
+[patch."https://github.com/cypher-asi/zid"]
+zid = { path = "../zid" }

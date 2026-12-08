@@ -200,26 +200,24 @@ where
         ikm.extend_from_slice(&*self.service_master_key);
         ikm.extend_from_slice(identity_id.as_bytes());
 
-        let vm_seed = hkdf_derive_32(&ikm, b"cypher:auth:virtual-machine-seed:v1")?;
-        let nk = zid::NeuralKey::from_bytes(vm_seed);
-        let keypair = zid::derive_machine_keypair(
+        let vm_seed = zeroize::Zeroizing::new(hkdf_derive_32(
+            &ikm,
+            b"cypher:auth:virtual-machine-seed:v1",
+        )?);
+        let nk = zid_crypto::NeuralKey::from_bytes(&vm_seed);
+        let keypair = zid_crypto::derive_machine_keypair(
             &nk,
-            zid::IdentityId::from(identity_id),
-            zid::MachineId::from(machine_id),
+            &identity_id,
+            &machine_id,
             0,
             MachineKeyCapabilities::AUTHENTICATE,
-        )
-        .map_err(|e| AuthMethodsError::Crypto(
-            zid_crypto::CryptoError::InvalidInput(format!("VM key derivation failed: {e}"))
-        ))?;
+        )?;
 
-        let pk = keypair.public_key();
         Ok(MachineKey {
             machine_id,
             identity_id,
             namespace_id: identity_id,
-            signing_public_key: pk.ed25519_bytes(),
-            encryption_public_key: pk.x25519_bytes(),
+            public_key: keypair.public_key().to_bytes(),
             capabilities: MachineKeyCapabilities::AUTHENTICATE,
             epoch: 0,
             created_at: current_timestamp(),
@@ -229,8 +227,6 @@ where
             device_platform: "web".to_string(),
             revoked: false,
             revoked_at: None,
-            pq_signing_public_key: pk.ml_dsa_bytes(),
-            pq_encryption_public_key: pk.ml_kem_bytes(),
         })
     }
 }

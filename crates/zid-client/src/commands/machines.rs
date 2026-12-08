@@ -7,12 +7,12 @@ use colored::*;
 use uuid::Uuid;
 use zid_crypto::{
     canonicalize_enrollment_message, derive_identity_signing_keypair, derive_machine_keypair,
-    MachineKeyCapabilities, NeuralKey,
+    sign_as_identity, MachineKeyPair, NeuralKey, SignaturePurpose,
 };
 
 use super::create_http_client;
 use crate::storage::{
-    load_and_reconstruct_neural_key, load_credentials, load_session, prompt_neural_shard,
+    device_machine_capabilities, load_and_reconstruct_neural_key, load_credentials, load_session, prompt_neural_shard,
     prompt_passphrase,
 };
 use crate::types::{EnrollMachineResponse, ListMachinesResponse};
@@ -32,7 +32,7 @@ pub async fn enroll_machine(server: &str, device_name: &str, device_platform: &s
     );
     let passphrase = prompt_passphrase("Enter passphrase: ")?;
     let user_shard = prompt_neural_shard()?;
-    let (neural_key, _) = load_and_reconstruct_neural_key(&passphrase, &user_shard)?;
+    let (neural_key, _) = load_and_reconstruct_neural_key(&passphrase, user_shard)?;
     println!("{}", "✓ Neural Key reconstructed in memory".green());
 
     let new_keypair =
@@ -95,33 +95,34 @@ fn derive_new_machine_keypair(
     neural_key: &NeuralKey,
     identity_id: &Uuid,
     machine_id: &Uuid,
-) -> Result<zid_crypto::MachineKeyPair> {
+) -> Result<MachineKeyPair> {
     println!("\n{}", "Step 3: Deriving new machine keys...".yellow());
-
     let keypair = derive_machine_keypair(
         neural_key,
         identity_id,
         machine_id,
         0,
-        MachineKeyCapabilities::AUTHENTICATE
-            | MachineKeyCapabilities::SIGN
-            | MachineKeyCapabilities::ENCRYPT,
+        device_machine_capabilities(),
     )?;
-
-    let pk = keypair.public_key();
-    println!("  Signing Public Key: {}", hex::encode(pk.ed25519_bytes()));
-    println!("  Encryption Public Key: {}", hex::encode(pk.x25519_bytes()));
-    println!("  PQ Signing Key: {} bytes", pk.ml_dsa_bytes().len());
-    println!("  PQ Encryption Key: {} bytes", pk.ml_kem_bytes().len());
+    println!(
+        "  Machine Public Key: {} bytes",
+        keypair.public_key().to_bytes().len()
+    );
     Ok(keypair)
+}
+
+/// An enrollment signed by the identity key, with the timestamp it covers.
+struct EnrollmentAuthorization {
+    signature: Vec<u8>,
+    created_at: u64,
 }
 
 fn create_enrollment_signature(
     neural_key: &NeuralKey,
     identity_id: &Uuid,
     machine_id: &Uuid,
-    keypair: &zid_crypto::MachineKeyPair,
-) -> Result<Vec<u8>> {
+    keypair: &MachineKeyPair,
+) -> Result<EnrollmentAuthorization> {
     println!(
         "\n{}",
         "Step 4: Creating authorization signature...".yellow()
@@ -129,24 +130,23 @@ fn create_enrollment_signature(
 
     let (_, identity_signing_keypair) = derive_identity_signing_keypair(neural_key, identity_id)?;
     let created_at = chrono::Utc::now().timestamp() as u64;
-    let namespace_id = identity_id;
-    let pk = keypair.public_key();
-
     let message = canonicalize_enrollment_message(
         machine_id,
-        namespace_id,
-        &pk.ed25519_bytes(),
-        &pk.x25519_bytes(),
-        (MachineKeyCapabilities::AUTHENTICATE
-            | MachineKeyCapabilities::SIGN
-            | MachineKeyCapabilities::ENCRYPT)
-            .bits(),
+        identity_id,
+        &keypair.public_key().to_bytes(),
+        device_machine_capabilities().bits(),
         created_at,
     );
-
-    let signature = identity_signing_keypair.sign(&message);
+    let signature = sign_as_identity(
+        &identity_signing_keypair,
+        SignaturePurpose::MachineEnrollment,
+        &message,
+    )?;
     println!("{}", "✓ Authorization signature created".green());
-    Ok(signature.to_bytes().to_vec())
+    Ok(EnrollmentAuthorization {
+        signature,
+        created_at,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -155,25 +155,22 @@ async fn send_enrollment_request(
     access_token: &str,
     machine_id: &Uuid,
     namespace_id: &Uuid,
-    keypair: &zid_crypto::MachineKeyPair,
-    auth_signature: &[u8],
+    keypair: &MachineKeyPair,
+    authorization: &EnrollmentAuthorization,
     device_name: &str,
     device_platform: &str,
 ) -> Result<EnrollMachineResponse> {
     println!("\n{}", "Step 5: Sending enrollment request...".yellow());
 
-    let pk = keypair.public_key();
     let request_body = serde_json::json!({
         "machine_id": machine_id,
         "namespace_id": namespace_id,
-        "signing_public_key": hex::encode(pk.ed25519_bytes()),
-        "encryption_public_key": hex::encode(pk.x25519_bytes()),
+        "public_key": hex::encode(keypair.public_key().to_bytes()),
         "capabilities": ["AUTHENTICATE", "SIGN", "ENCRYPT"],
         "device_name": device_name,
         "device_platform": device_platform,
-        "authorization_signature": hex::encode(auth_signature),
-        "pq_signing_public_key": hex::encode(pk.ml_dsa_bytes()),
-        "pq_encryption_public_key": hex::encode(pk.ml_kem_bytes())
+        "authorization_signature": hex::encode(&authorization.signature),
+        "created_at": authorization.created_at,
     });
 
     let client = create_http_client()?;
@@ -203,7 +200,7 @@ fn print_enrollment_success(
     println!("\n{}", "Enrollment Details:".bold());
     println!("  Machine ID: {}", response.machine_id);
     println!("  Namespace ID: {}", response.namespace_id);
-    println!("  Key Scheme: PQ-Hybrid");
+    println!("  Key Scheme: ML-DSA-87 + ML-KEM-1024");
     println!("  Enrolled At: {}", response.enrolled_at);
     println!("  Device Name: {}", device_name);
     println!("  Device Platform: {}", device_platform);

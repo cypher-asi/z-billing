@@ -4,6 +4,7 @@ use crate::{errors::*, traits::IdentityCore, types::*};
 use std::collections::HashSet;
 use tracing::info;
 use uuid::Uuid;
+use zid_crypto::SignaturePurpose;
 use zid_policy::PolicyEngine;
 use zid_storage::{
     traits::BatchExt, Storage, CF_IDENTITIES, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY,
@@ -41,7 +42,12 @@ where
         }
 
         let message = Self::build_freeze_message(identity_id, &reason, &approvals);
-        self.verify_approval_signatures(&message, &approvals, &active_machines)?;
+        self.verify_approval_signatures(
+            SignaturePurpose::FreezeApproval,
+            &message,
+            &approvals,
+            &active_machines,
+        )?;
 
         self.persist_freeze(identity_id, identity, &reason).await
     }
@@ -78,7 +84,12 @@ where
             message.extend_from_slice(&first_approval.timestamp.to_be_bytes());
         }
 
-        self.verify_approval_signatures(&message, &approvals, &active_machines)?;
+        self.verify_approval_signatures(
+            SignaturePurpose::UnfreezeApproval,
+            &message,
+            &approvals,
+            &active_machines,
+        )?;
 
         // Unfreeze
         let mut updated_identity = identity;
@@ -188,7 +199,12 @@ where
                 message.extend_from_slice(&first_approval.timestamp.to_be_bytes());
             }
 
-            self.verify_approval_signatures(&message, &approvals, &active_machines)?;
+            self.verify_approval_signatures(
+                SignaturePurpose::RecoveryApproval,
+                &message,
+                &approvals,
+                &active_machines,
+            )?;
         }
 
         // Enroll recovery machine
@@ -384,7 +400,12 @@ where
             message.extend_from_slice(&first_approval.timestamp.to_be_bytes());
         }
 
-        self.verify_approval_signatures(&message, approvals, active_machines)?;
+        self.verify_approval_signatures(
+            SignaturePurpose::RotationApproval,
+            &message,
+            approvals,
+            active_machines,
+        )?;
         Ok(())
     }
 

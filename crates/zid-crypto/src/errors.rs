@@ -71,6 +71,10 @@ pub enum CryptoError {
     #[error("Serialization error: {0}")]
     SerializationError(String),
 
+    /// Signing with a zid key failed
+    #[error("Signing failed: {0}")]
+    SigningFailed(String),
+
     /// Deserialization error
     #[error("Deserialization error: {0}")]
     DeserializationError(String),

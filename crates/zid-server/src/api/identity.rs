@@ -5,7 +5,6 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
-use zid_crypto::MachineKeyCapabilities;
 use zid_identity_core::{
     CreateIdentityRequest as CoreCreateIdentityRequest, FreezeReason, IdentityCore,
     IdentityStatus, MachineKey, RotationRequest,
@@ -18,8 +17,8 @@ use crate::{
 };
 
 use super::helpers::{
-    format_timestamp_rfc3339, parse_approvals, parse_capabilities, parse_hex_32,
-    parse_hex_hybrid_signature, parse_hex_verifying_key, parse_pq_keys, require_self_sovereign,
+    format_timestamp_rfc3339, parse_approvals, parse_capabilities, parse_hex_machine_public_key,
+    parse_hex_signature, parse_hex_verifying_key, require_self_sovereign,
 };
 
 // ============================================================================
@@ -39,21 +38,37 @@ pub struct CreateIdentityRequest {
 #[derive(Debug, Deserialize)]
 pub struct MachineKeyRequest {
     pub machine_id: Uuid,
-    pub signing_public_key: String,    // hex
-    pub encryption_public_key: String, // hex
+    /// Encoded zid machine public key (hex)
+    pub public_key: String,
     pub capabilities: Vec<String>,
     pub device_name: String,
     pub device_platform: String,
-    /// ML-DSA-65 public key (hex, 3904 chars)
-    pub pq_signing_public_key: String,
-    /// ML-KEM-768 public key (hex, 2368 chars)
-    pub pq_encryption_public_key: String,
+}
+
+impl MachineKeyRequest {
+    /// Build the machine record this request describes.
+    fn to_machine_key(&self, identity_id: Uuid, created_at: u64) -> Result<MachineKey, ApiError> {
+        Ok(MachineKey {
+            machine_id: self.machine_id,
+            identity_id,
+            namespace_id: identity_id, // Personal namespace
+            public_key: parse_hex_machine_public_key(&self.public_key)?,
+            capabilities: parse_capabilities(&self.capabilities)?,
+            epoch: 0,
+            created_at,
+            expires_at: None,
+            last_used_at: None,
+            device_name: self.device_name.clone(),
+            device_platform: self.device_platform.clone(),
+            revoked: false,
+            revoked_at: None,
+        })
+    }
 }
 
 #[derive(Debug, Serialize)]
 pub struct CreateIdentityResponse {
     pub identity_id: Uuid,
-    pub did: String,
     pub machine_id: Uuid,
     pub namespace_id: Uuid,
     pub created_at: String,
@@ -62,7 +77,6 @@ pub struct CreateIdentityResponse {
 #[derive(Debug, Serialize)]
 pub struct GetIdentityResponse {
     pub identity_id: Uuid,
-    pub did: String,
     pub identity_signing_public_key: String,
     pub status: String,
     pub created_at: String,
@@ -88,6 +102,8 @@ pub struct UnfreezeCeremonyRequest {
 #[derive(Debug, Deserialize)]
 pub struct RecoveryCeremonyRequest {
     pub new_identity_signing_public_key: String, // hex
+    /// The machine being recovered onto
+    pub machine_key: MachineKeyRequest,
     #[serde(default)]
     pub approver_machine_ids: Vec<Uuid>,
     #[serde(default)]
@@ -120,40 +136,10 @@ pub async fn create_identity(
     State(state): State<Arc<AppState>>,
     JsonWithErrors(req): JsonWithErrors<CreateIdentityRequest>,
 ) -> Result<Json<CreateIdentityResponse>, ApiError> {
-    // Parse hex strings
     let identity_signing_public_key = parse_hex_verifying_key(&req.identity_signing_public_key)?;
-    let authorization_signature = parse_hex_hybrid_signature(&req.authorization_signature)?;
-    let signing_public_key = parse_hex_32(&req.machine_key.signing_public_key)?;
-    let encryption_public_key = parse_hex_32(&req.machine_key.encryption_public_key)?;
-
-    // Parse capabilities
-    let capabilities = parse_capabilities(&req.machine_key.capabilities)?;
-
-    // Parse PQ keys (always required)
-    let (pq_signing_public_key, pq_encryption_public_key) = parse_pq_keys(
-        &req.machine_key.pq_signing_public_key,
-        &req.machine_key.pq_encryption_public_key,
-    )?;
-
-    // Create machine key
-    let machine_key = MachineKey {
-        machine_id: req.machine_key.machine_id,
-        identity_id: req.identity_id,
-        namespace_id: req.identity_id, // Personal namespace
-        signing_public_key,
-        encryption_public_key,
-        capabilities,
-        epoch: 0,
-        created_at: req.created_at, // Use client-provided timestamp
-        expires_at: None,
-        last_used_at: None,
-        device_name: req.machine_key.device_name.clone(),
-        device_platform: req.machine_key.device_platform.clone(),
-        revoked: false,
-        revoked_at: None,
-        pq_signing_public_key,
-        pq_encryption_public_key,
-    };
+    let authorization_signature = parse_hex_signature(&req.authorization_signature)?;
+    // The client-provided timestamp is part of the signed message.
+    let machine_key = req.machine_key.to_machine_key(req.identity_id, req.created_at)?;
 
     // Create identity request
     let create_request = CoreCreateIdentityRequest {
@@ -177,7 +163,6 @@ pub async fn create_identity(
 
     Ok(Json(CreateIdentityResponse {
         identity_id: identity.identity_id,
-        did: identity.did,
         machine_id: req.machine_key.machine_id,
         namespace_id,
         created_at: format_timestamp_rfc3339(identity.created_at)?,
@@ -221,49 +206,6 @@ async fn get_identity_inner(
 
     Ok(Json(GetIdentityResponse {
         identity_id: identity.identity_id,
-        did: identity.did,
-        identity_signing_public_key: hex::encode(identity.identity_signing_public_key),
-        status: status_str.to_string(),
-        created_at: format_timestamp_rfc3339(identity.created_at)?,
-    }))
-}
-
-/// GET /v1/identity/did/:did
-///
-/// Retrieve an identity by its DID (Decentralized Identifier).
-/// The DID must be URL-encoded when passed in the path.
-pub async fn get_identity_by_did(
-    State(state): State<Arc<AppState>>,
-    Path(did): Path<String>,
-) -> Result<Json<GetIdentityResponse>, ApiError> {
-    // URL decode the DID (colons are often encoded)
-    let did = urlencoding::decode(&did)
-        .map_err(|_| ApiError::InvalidRequest("Invalid DID encoding".to_string()))?
-        .into_owned();
-
-    // Validate DID format
-    if !did.starts_with("did:key:") {
-        return Err(ApiError::InvalidRequest(
-            "Invalid DID format: must start with 'did:key:'".to_string(),
-        ));
-    }
-
-    let identity = state
-        .identity_service
-        .get_identity_by_did(&did)
-        .await
-        .map_svc_err()?;
-
-    let status_str = match identity.status {
-        IdentityStatus::Active => "active",
-        IdentityStatus::Disabled => "disabled",
-        IdentityStatus::Frozen => "frozen",
-        IdentityStatus::Deleted => "deleted",
-    };
-
-    Ok(Json(GetIdentityResponse {
-        identity_id: identity.identity_id,
-        did: identity.did,
         identity_signing_public_key: hex::encode(identity.identity_signing_public_key),
         status: status_str.to_string(),
         created_at: format_timestamp_rfc3339(identity.created_at)?,
@@ -384,25 +326,9 @@ pub async fn recovery_ceremony(
     // Parse approvals
     let approvals = parse_approvals(&req.approver_machine_ids, &req.approval_signatures)?;
 
-    // Create a recovery machine key (placeholder - should come from request)
-    let recovery_machine_key = MachineKey {
-        machine_id: Uuid::new_v4(),
-        identity_id,
-        namespace_id: identity_id,
-        signing_public_key: [0u8; 32], // TODO: placeholder until recovery includes machine keys
-        encryption_public_key: [0u8; 32],
-        capabilities: MachineKeyCapabilities::FULL_DEVICE,
-        epoch: 1,
-        created_at: chrono::Utc::now().timestamp() as u64,
-        expires_at: None,
-        last_used_at: None,
-        device_name: "Recovery Device".to_string(),
-        device_platform: "unknown".to_string(),
-        pq_signing_public_key: vec![],
-        pq_encryption_public_key: vec![],
-        revoked: false,
-        revoked_at: None,
-    };
+    let recovery_machine_key = req
+        .machine_key
+        .to_machine_key(identity_id, chrono::Utc::now().timestamp() as u64)?;
 
     // Execute recovery ceremony
     state
@@ -436,8 +362,8 @@ pub async fn rotation_ceremony(
 
     let new_identity_signing_public_key = parse_hex_verifying_key(&req.new_identity_signing_public_key)?;
 
-    // Parse rotation signature (hybrid signature from current identity signing key)
-    let rotation_signature_bytes = parse_hex_hybrid_signature(&req.rotation_signature)?;
+    // Rotation signature from the current identity signing key
+    let rotation_signature_bytes = parse_hex_signature(&req.rotation_signature)?;
 
     verify_rotation_signature(
         identity_id,
@@ -481,10 +407,11 @@ fn verify_rotation_signature(
     message.extend_from_slice(identity_id.as_bytes());
     message.extend_from_slice(new_identity_signing_public_key);
 
-    let vk = zid_crypto::IdentityVerifyingKey::from_bytes(identity_signing_public_key)
-        .map_err(|_| ApiError::InvalidSignature)?;
-    let sig = zid_crypto::HybridSignature::from_bytes(rotation_signature)
-        .map_err(|_| ApiError::InvalidSignature)?;
-    vk.verify(&message, &sig)
-        .map_err(|_| ApiError::InvalidSignature)
+    zid_crypto::verify_identity_signature(
+        identity_signing_public_key,
+        zid_crypto::SignaturePurpose::IdentityRotation,
+        &message,
+        rotation_signature,
+    )
+    .map_err(|_| ApiError::InvalidSignature)
 }

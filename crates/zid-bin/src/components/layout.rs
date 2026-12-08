@@ -111,7 +111,7 @@ pub fn card_frame() -> egui::Frame {
         .fill(colors::SURFACE_DARK)
         .inner_margin(egui::Margin::same(spacing::LG as i8))
         .corner_radius(0.0)
-        .stroke(egui::Stroke::new(1.0, colors::BORDER))
+        .stroke(egui::Stroke::new(1.0_f32, colors::BORDER))
 }
 
 pub fn auth_screen_panel(ui: &mut Ui, max_width: f32, content: impl FnOnce(&mut Ui)) {
@@ -128,7 +128,7 @@ pub fn warning_frame(ui: &mut Ui, text: &str) {
         .fill(color.linear_multiply(0.08))
         .inner_margin(egui::Margin::same(spacing::LG as i8))
         .corner_radius(0.0)
-        .stroke(egui::Stroke::new(1.0, color.linear_multiply(0.3)));
+        .stroke(egui::Stroke::new(1.0_f32, color.linear_multiply(0.3)));
     frame.show(ui, |ui| {
         ui.label(RichText::new(text).color(color).size(font_size::BODY));
     });
@@ -140,7 +140,7 @@ pub fn danger_frame(ui: &mut Ui, text: &str) {
         .fill(color.linear_multiply(0.08))
         .inner_margin(egui::Margin::same(spacing::LG as i8))
         .corner_radius(0.0)
-        .stroke(egui::Stroke::new(1.0, color.linear_multiply(0.3)));
+        .stroke(egui::Stroke::new(1.0_f32, color.linear_multiply(0.3)));
     frame.show(ui, |ui| {
         ui.label(RichText::new(text).color(color).size(font_size::BODY));
     });
@@ -151,7 +151,7 @@ pub fn frozen_banner(ui: &mut Ui, reason: &str) {
         .fill(super::tokens::DANGER.linear_multiply(0.1))
         .inner_margin(egui::Margin::symmetric(spacing::XL as i8, spacing::MD as i8))
         .corner_radius(0.0)
-        .stroke(egui::Stroke::new(1.0, super::tokens::DANGER));
+        .stroke(egui::Stroke::new(1.0_f32, super::tokens::DANGER));
 
     frame.show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -261,7 +261,7 @@ pub fn toast_area(ctx: &egui::Context, toasts: &[crate::state::ToastMessage]) {
                     .fill(colors::SURFACE_DARK)
                     .inner_margin(egui::Margin::symmetric(spacing::LG as i8, spacing::MD as i8))
                     .corner_radius(0.0)
-                    .stroke(egui::Stroke::new(1.0, color.linear_multiply(0.5)));
+                    .stroke(egui::Stroke::new(1.0_f32, color.linear_multiply(0.5)));
                 frame.show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("●").color(color).size(font_size::SMALL));

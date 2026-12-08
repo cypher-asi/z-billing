@@ -2,48 +2,39 @@
 //!
 //! Cryptographic primitives for the zero-auth identity system.
 //!
-//! PQ-Hybrid key generation and derivation (Ed25519 + ML-DSA-65 signing,
-//! X25519 + ML-KEM-768 encryption) are provided by the `zid` crate and
-//! re-exported here. This crate adds server-specific functionality:
+//! Identity and machine keys come from the `zid` crate (post-quantum only:
+//! ML-DSA-87 signing, ML-KEM-1024 encapsulation) and are re-exported here.
+//! This crate adds zauth's signing purposes and canonical messages,
 //! XChaCha20-Poly1305 encryption, Argon2id password hashing, BLAKE3 hashing,
-//! Ed25519 signature utilities, managed identity derivation, and JWT
-//! key derivation.
+//! external wallet (Ed25519) signature checks, managed identity derivation
+//! and JWT key derivation.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(clippy::all)]
 
 pub mod constants;
+pub mod contexts;
 pub mod derivation;
 pub mod encryption;
 pub mod errors;
 pub mod hashing;
 pub mod keys;
+pub mod messages;
 pub mod opaque;
 pub mod signatures;
 pub mod utils;
 
 pub use constants::*;
+pub use contexts::*;
 pub use derivation::*;
 pub use encryption::*;
 pub use errors::CryptoError;
 pub use hashing::*;
 pub use keys::*;
+pub use messages::*;
 pub use opaque::*;
 pub use signatures::*;
 pub use utils::*;
 
-// Re-export zid DID functions
-pub use zid::{did_key_to_ed25519, ed25519_to_did_key, verify_did_ed25519};
-
-// Re-export zid Shamir / identity-generation API
-pub use zid::{
-    ShamirShare, shamir_split, shamir_combine,
-    IdentityBundle, IdentityInfo,
-    generate_identity, verify_shares,
-    sign_with_shares, derive_machine_keypair_from_shares,
-};
-
-// Re-export zid KEM types
-pub use zid::{SharedSecret, EncapBundle};
-
+pub use zid::{shamir_combine, shamir_split, ShamirShare};

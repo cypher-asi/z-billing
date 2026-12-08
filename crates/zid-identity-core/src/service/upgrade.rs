@@ -11,7 +11,7 @@
 use crate::{errors::*, traits::EventPublisher, types::*};
 use tracing::info;
 use uuid::Uuid;
-use zid_crypto::{current_timestamp, HybridSignature, IdentityVerifyingKey};
+use zid_crypto::{current_timestamp, verify_identity_signature, SignaturePurpose};
 use zid_policy::PolicyEngine;
 use zid_storage::{Storage, CF_IDENTITIES};
 
@@ -109,12 +109,8 @@ where
             .await?;
 
         info!(
-            "Identity upgraded to self-sovereign: {} (new ISK prefix: {:02x}{:02x}{:02x}{:02x}...)",
-            request.identity_id,
-            request.new_identity_signing_public_key[0],
-            request.new_identity_signing_public_key[1],
-            request.new_identity_signing_public_key[2],
-            request.new_identity_signing_public_key[3]
+            "Identity upgraded to self-sovereign: {}",
+            request.identity_id
         );
 
         Ok(UpgradeIdentityResponse {
@@ -170,20 +166,19 @@ where
         identity: &Identity,
         request: &UpgradeIdentityRequest,
     ) -> Result<()> {
-        let mut message = Vec::with_capacity(7 + 16 + request.new_identity_signing_public_key.len() + 32);
-        message.extend_from_slice(b"upgrade");
-        message.extend_from_slice(request.identity_id.as_bytes());
-        message.extend_from_slice(&request.new_identity_signing_public_key);
-        message.extend_from_slice(&request.neural_key_commitment);
+        let message = zid_crypto::canonicalize_upgrade_message(
+            &request.identity_id,
+            &request.new_identity_signing_public_key,
+            &request.neural_key_commitment,
+        );
 
-        let vk = IdentityVerifyingKey::from_bytes(&identity.identity_signing_public_key)
-            .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)?;
-        let sig = HybridSignature::from_bytes(&request.upgrade_signature)
-            .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)?;
-        vk.verify(&message, &sig)
-            .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)?;
-
-        Ok(())
+        verify_identity_signature(
+            &identity.identity_signing_public_key,
+            SignaturePurpose::IdentityUpgrade,
+            &message,
+            &request.upgrade_signature,
+        )
+        .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)
     }
 
     /// Persist the upgrade
@@ -208,37 +203,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn create_test_managed_identity(identity_id: Uuid, isk_public: Vec<u8>) -> Identity {
-        Identity {
-            identity_id,
-            did: String::new(),
-            identity_signing_public_key: isk_public,
-            status: IdentityStatus::Active,
-            tier: IdentityTier::Managed,
-            neural_key_commitment: None,
-            created_at: 1000,
-            updated_at: 1000,
-            frozen_at: None,
-            frozen_reason: None,
-        }
-    }
-
-    #[test]
-    fn test_upgrade_message_format() {
-        let identity_id = Uuid::new_v4();
-        let new_isk = vec![1u8; 1984];
-        let commitment = [2u8; 32];
-
-        let mut message = Vec::new();
-        message.extend_from_slice(b"upgrade");
-        message.extend_from_slice(identity_id.as_bytes());
-        message.extend_from_slice(&new_isk);
-        message.extend_from_slice(&commitment);
-
-        // Should be: 7 + 16 + 1984 + 32 = 2039 bytes
-        assert_eq!(message.len(), 2039);
-    }
 
     #[test]
     fn test_tier_status_can_upgrade() {

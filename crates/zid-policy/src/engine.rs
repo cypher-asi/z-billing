@@ -147,7 +147,7 @@ impl<S: Storage + 'static> PolicyEngine for PolicyEngineImpl<S> {
             .await
             .ok()
             .flatten()
-            .unwrap_or_else(|| ReputationRecord {
+            .unwrap_or(ReputationRecord {
                 identity_id,
                 score: 50,
                 successful_attempts: 0,

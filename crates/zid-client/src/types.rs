@@ -38,19 +38,19 @@ pub struct ClientCredentials {
     /// Salt used for Argon2id key derivation (32 bytes)
     #[serde(with = "hex_serde")]
     pub kek_salt: Vec<u8>,
-    /// Encrypted machine signing seed (XChaCha20-Poly1305 ciphertext + 16-byte tag)
-    /// This allows login without reconstructing the Neural Key.
-    #[serde(with = "hex_serde", default)]
-    pub encrypted_machine_signing_seed: Vec<u8>,
-    /// Nonce for machine signing seed encryption (24 bytes for XChaCha20)
-    #[serde(with = "hex_serde", default)]
-    pub machine_key_nonce: Vec<u8>,
+    /// Encrypted device root (XChaCha20-Poly1305 ciphertext + 16-byte tag).
+    /// The machine key is derived from it, so login needs no Neural Key.
+    #[serde(with = "hex_serde")]
+    pub encrypted_device_root: Vec<u8>,
+    /// Nonce for device root encryption (24 bytes for XChaCha20)
+    #[serde(with = "hex_serde")]
+    pub device_root_nonce: Vec<u8>,
     /// Neural Key commitment (BLAKE3 hash of the original Neural Key)
     ///
     /// Used to verify that reconstructed Neural Keys from shards are correct.
     /// Without this, any 3 valid-format shards would reconstruct *some* secret,
     /// but not necessarily the correct one.
-    #[serde(with = "hex_serde", default)]
+    #[serde(with = "hex_serde")]
     pub neural_key_commitment: Vec<u8>,
     /// Identity ID (not sensitive, skipped from zeroization)
     #[zeroize(skip)]
@@ -59,8 +59,6 @@ pub struct ClientCredentials {
     #[zeroize(skip)]
     pub machine_id: Uuid,
     pub identity_signing_public_key: String,
-    pub machine_signing_public_key: String,
-    pub machine_encryption_public_key: String,
     pub device_name: String,
     pub device_platform: String,
 }

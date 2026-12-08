@@ -272,6 +272,7 @@ mod tests {
     #[test]
     fn test_approvals_required() {
         let mut context = create_test_context();
+        context.operation = Operation::RotateNeuralKey;
         // Give sufficient capabilities including APPROVE
         context.machine_capabilities = Some(
             capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::APPROVE,

@@ -46,22 +46,6 @@ pub fn parse_hex_32(hex_str: &str) -> Result<[u8; 32], ApiError> {
     Ok(arr)
 }
 
-pub fn parse_hex_64(hex_str: &str) -> Result<[u8; 64], ApiError> {
-    let bytes = hex::decode(hex_str)
-        .map_err(|_| ApiError::InvalidRequest("Invalid hex encoding".to_string()))?;
-
-    if bytes.len() != 64 {
-        return Err(ApiError::InvalidRequest(format!(
-            "Expected 64 bytes, got {}",
-            bytes.len()
-        )));
-    }
-
-    let mut arr = [0u8; 64];
-    arr.copy_from_slice(&bytes);
-    Ok(arr)
-}
-
 /// Format expires_at timestamp from expires_in seconds
 pub fn format_expires_at(expires_in: u64) -> Result<String, ApiError> {
     use crate::api::helpers::format_timestamp_rfc3339;

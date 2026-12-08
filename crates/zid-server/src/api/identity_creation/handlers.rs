@@ -11,9 +11,10 @@ use zid_methods::{AuthMethods, EmailRegisterFinishRequest, EmailRegisterInitRequ
 use zid_sessions::SessionManager;
 
 use super::helpers::{
-    format_expires_at, parse_hex_32, parse_hex_64, parse_oauth_provider, parse_wallet_type,
+    format_expires_at, parse_hex_32, parse_oauth_provider, parse_wallet_type,
     provider_display_name, truncate_wallet_address,
 };
+use crate::api::helpers::{parse_hex_signature, parse_hex_verifying_key};
 use super::types::{
     CompleteWalletIdentityRequest, CreateEmailIdentityFinishRequest,
     CreateEmailIdentityInitRequest, CreateEmailIdentityInitResponse, IdentityCreationResponse,
@@ -343,15 +344,15 @@ pub async fn upgrade_identity(
 ) -> Result<Json<UpgradeIdentityResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
 
-    let new_isk = parse_hex_32(&req.new_isk_public)?;
+    let new_isk = parse_hex_verifying_key(&req.new_isk_public)?;
     let commitment = parse_hex_32(&req.commitment)?;
-    let signature = parse_hex_64(&req.upgrade_signature)?;
+    let signature = parse_hex_signature(&req.upgrade_signature)?;
 
     let upgrade_request = zid_identity_core::UpgradeIdentityRequest {
         identity_id,
-        new_identity_signing_public_key: new_isk.to_vec(),
+        new_identity_signing_public_key: new_isk,
         neural_key_commitment: commitment,
-        upgrade_signature: signature.to_vec(),
+        upgrade_signature: signature,
     };
 
     let result = state

@@ -5,7 +5,6 @@ edition = "2021"
 
 [dependencies]
 # PQ-Hybrid crypto
-zid = { workspace = true }
 # zid crypto library (for client-side key generation)
 zid-crypto = { path = "../zid-crypto" }
 # Ed25519 for signing

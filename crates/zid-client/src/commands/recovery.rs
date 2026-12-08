@@ -9,13 +9,12 @@ use anyhow::{Context, Result};
 use colored::*;
 use std::io::{self, Write};
 use uuid::Uuid;
-use zid_crypto::{
-    derive_identity_signing_keypair, derive_machine_keypair,
-    MachineKeyCapabilities, NeuralKey, ShamirShare,
-};
+use zid_crypto::{derive_identity_signing_keypair, NeuralKey, ShamirShare};
 
 use super::create_http_client;
-use crate::storage::{prompt_new_passphrase, save_credentials_with_shards};
+use crate::storage::{
+    derive_device_machine_keypair, prompt_new_passphrase, save_credentials_with_shards,
+};
 
 /// Recover Neural Key from Neural Shards.
 ///
@@ -41,9 +40,9 @@ pub async fn recover(
 
     // Step 2: Combine shards
     println!("{}", "Step 2: Combining Neural Shards...".yellow());
-    let neural_key_bytes = zid::shamir_combine(&shards)
+    let neural_key_bytes = zid_crypto::shamir_combine(&shards)
         .map_err(|e| anyhow::anyhow!("Failed to combine Neural Shards: {:?}", e))?;
-    let neural_key = NeuralKey::from_bytes(neural_key_bytes);
+    let neural_key = NeuralKey::from_bytes(&neural_key_bytes);
     println!("{}", "✓ Neural Key reconstructed in memory".green());
     println!();
 
@@ -133,29 +132,25 @@ async fn create_new_identity(
         derive_identity_signing_keypair(neural_key, &identity_id)
             .map_err(|e| anyhow::anyhow!("Failed to derive identity signing key: {}", e))?;
 
-    let machine_keypair = derive_machine_keypair(
-        neural_key,
-        &identity_id,
-        &machine_id,
-        0,
-        MachineKeyCapabilities::AUTHENTICATE
-            | MachineKeyCapabilities::SIGN
-            | MachineKeyCapabilities::ENCRYPT,
-    )
-    .map_err(|e| anyhow::anyhow!("Failed to derive machine key: {}", e))?;
+    // This device's machine key comes from its own random root
+    let device_root = zid_crypto::generate_neural_key()?;
+    let machine_keypair = derive_device_machine_keypair(&device_root, &identity_id, &machine_id)?;
+    let machine_public_key = machine_keypair.public_key().to_bytes();
 
     // Create authorization signature
     let created_at = chrono::Utc::now().timestamp() as u64;
-    let pk = machine_keypair.public_key();
     let message = zid_crypto::canonicalize_identity_creation_message(
         &identity_id,
         &identity_signing_public_key,
         &machine_id,
-        &pk.ed25519_bytes(),
-        &pk.x25519_bytes(),
+        &machine_public_key,
         created_at,
     );
-    let signature = identity_signing_keypair.sign(&message);
+    let signature = zid_crypto::sign_as_identity(
+        &identity_signing_keypair,
+        zid_crypto::SignaturePurpose::IdentityCreation,
+        &message,
+    )?;
 
     // Send creation request
     println!();
@@ -164,16 +159,13 @@ async fn create_new_identity(
     let request = serde_json::json!({
         "identity_id": identity_id,
         "identity_signing_public_key": hex::encode(&identity_signing_public_key),
-        "authorization_signature": hex::encode(signature.to_bytes()),
+        "authorization_signature": hex::encode(&signature),
         "machine_key": {
             "machine_id": machine_id,
-            "signing_public_key": hex::encode(pk.ed25519_bytes()),
-            "encryption_public_key": hex::encode(pk.x25519_bytes()),
+            "public_key": hex::encode(&machine_public_key),
             "capabilities": ["AUTHENTICATE", "SIGN", "ENCRYPT"],
             "device_name": device_name,
             "device_platform": platform,
-            "pq_signing_public_key": hex::encode(pk.ml_dsa_bytes()),
-            "pq_encryption_public_key": hex::encode(pk.ml_kem_bytes())
         },
         "namespace_name": "Personal",
         "created_at": created_at
@@ -201,7 +193,7 @@ async fn create_new_identity(
         &identity_id,
         &machine_id,
         &identity_signing_public_key,
-        &machine_keypair,
+        &device_root,
         device_name,
         platform,
         passphrase,
@@ -233,16 +225,8 @@ async fn recover_existing_identity(
         derive_identity_signing_keypair(neural_key, identity_id)
             .map_err(|e| anyhow::anyhow!("Failed to derive identity signing key: {}", e))?;
 
-    let machine_keypair = derive_machine_keypair(
-        neural_key,
-        identity_id,
-        &machine_id,
-        1, // epoch 1 for recovery
-        MachineKeyCapabilities::AUTHENTICATE
-            | MachineKeyCapabilities::SIGN
-            | MachineKeyCapabilities::ENCRYPT,
-    )
-    .map_err(|e| anyhow::anyhow!("Failed to derive machine key: {}", e))?;
+    // A fresh root for this device; its machine key is enrolled later
+    let device_root = zid_crypto::generate_neural_key()?;
 
     println!("{}", "✓ Keys derived".green());
 
@@ -300,7 +284,7 @@ async fn recover_existing_identity(
         identity_id,
         &machine_id,
         &identity_signing_public_key,
-        &machine_keypair,
+        &device_root,
         device_name,
         platform,
         passphrase,
@@ -320,12 +304,13 @@ async fn recover_existing_identity(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_recovered_credentials(
     neural_key: &NeuralKey,
     identity_id: &Uuid,
     machine_id: &Uuid,
     identity_signing_public_key: &[u8],
-    machine_keypair: &zid_crypto::MachineKeyPair,
+    device_root: &NeuralKey,
     device_name: &str,
     platform: &str,
     passphrase: &str,
@@ -340,15 +325,14 @@ fn save_recovered_credentials(
     let neural_key_commitment = zid_crypto::blake3_hash(neural_key.as_bytes());
 
     // Split neural key into 5 shards
-    let mut rng = rand::thread_rng();
-    let shards: Vec<ShamirShare> = zid::shamir_split(neural_key.as_bytes(), 5, 3, &mut rng)
+    let shards: Vec<ShamirShare> = zid_crypto::shamir_split(neural_key.as_bytes(), 5, 3)
         .map_err(|e| anyhow::anyhow!("Failed to split Neural Key: {:?}", e))?;
 
-    // Save 2 shards encrypted + machine signing key + commitment, get back 3 user shards
+    // Save 2 shards + device root encrypted with the commitment, get back 3 user shards
     let user_shards = save_credentials_with_shards(
-        &shards,
+        shards,
         &neural_key_commitment,
-        machine_keypair,
+        device_root,
         *identity_id,
         *machine_id,
         &hex::encode(identity_signing_public_key),
@@ -423,7 +407,7 @@ fn display_user_shards(shards: &[ShamirShare]) -> Result<()> {
     println!(
         "{}  {}",
         "║".red(),
-        format!("Shard A: {}", shards[0].to_hex()).bright_white()
+        format!("Shard A: {}", shards[0].to_hex().as_str()).bright_white()
     );
     println!(
         "{}",
@@ -433,7 +417,7 @@ fn display_user_shards(shards: &[ShamirShare]) -> Result<()> {
     println!(
         "{}  {}",
         "║".red(),
-        format!("Shard B: {}", shards[1].to_hex()).bright_white()
+        format!("Shard B: {}", shards[1].to_hex().as_str()).bright_white()
     );
     println!(
         "{}",
@@ -443,7 +427,7 @@ fn display_user_shards(shards: &[ShamirShare]) -> Result<()> {
     println!(
         "{}  {}",
         "║".red(),
-        format!("Shard C: {}", shards[2].to_hex()).bright_white()
+        format!("Shard C: {}", shards[2].to_hex().as_str()).bright_white()
     );
     println!(
         "{}",

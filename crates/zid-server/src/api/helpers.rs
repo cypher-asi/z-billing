@@ -6,22 +6,13 @@ use crate::error::{map_service_error, ApiError, MapServiceErr};
 use crate::state::AppState;
 use super::auth::LoginResponse;
 use uuid::Uuid;
-use zid_crypto::{blake3_hash, MachineKeyCapabilities, ML_DSA_65_PUBLIC_KEY_SIZE, ML_KEM_768_PUBLIC_KEY_SIZE, HYBRID_SIGNATURE_SIZE, IDENTITY_VERIFYING_KEY_SIZE};
+use zid_crypto::{
+    blake3_hash, MachineKeyCapabilities, IDENTITY_VERIFYING_KEY_SIZE, MACHINE_PUBLIC_KEY_SIZE,
+    SIGNATURE_SIZE,
+};
 use zid_identity_core::{Approval, Identity, IdentityCore, IdentityTier};
 use zid_methods::{AuthResult, OAuthProvider};
 use zid_sessions::SessionManager;
-
-/// Parse a hex string into a 32-byte array
-pub fn parse_hex_32(hex_str: &str) -> Result<[u8; 32], ApiError> {
-    let bytes = hex::decode(hex_str)
-        .map_err(|_| ApiError::InvalidRequest("Invalid hex encoding".to_string()))?;
-    if bytes.len() != 32 {
-        return Err(ApiError::InvalidRequest("Expected 32 bytes".to_string()));
-    }
-    let mut array = [0u8; 32];
-    array.copy_from_slice(&bytes);
-    Ok(array)
-}
 
 /// Parse a hex string into a variable-length byte vector with expected size
 pub fn parse_hex_bytes(hex_str: &str, expected_size: usize, name: &str) -> Result<Vec<u8>, ApiError> {
@@ -36,12 +27,17 @@ pub fn parse_hex_bytes(hex_str: &str, expected_size: usize, name: &str) -> Resul
     Ok(bytes)
 }
 
-/// Parse a hex-encoded hybrid signature (3373 bytes)
-pub fn parse_hex_hybrid_signature(hex_str: &str) -> Result<Vec<u8>, ApiError> {
-    parse_hex_bytes(hex_str, HYBRID_SIGNATURE_SIZE, "hybrid signature")
+/// Parse a hex-encoded zid signature (algorithm tag + ML-DSA-87 signature)
+pub fn parse_hex_signature(hex_str: &str) -> Result<Vec<u8>, ApiError> {
+    parse_hex_bytes(hex_str, SIGNATURE_SIZE, "signature")
 }
 
-/// Parse a hex-encoded identity verifying key (1984 bytes)
+/// Parse a hex-encoded zid machine public key
+pub fn parse_hex_machine_public_key(hex_str: &str) -> Result<Vec<u8>, ApiError> {
+    parse_hex_bytes(hex_str, MACHINE_PUBLIC_KEY_SIZE, "machine public key")
+}
+
+/// Parse a hex-encoded zid identity verifying key
 pub fn parse_hex_verifying_key(hex_str: &str) -> Result<Vec<u8>, ApiError> {
     parse_hex_bytes(hex_str, IDENTITY_VERIFYING_KEY_SIZE, "identity verifying key")
 }
@@ -94,32 +90,6 @@ pub fn hash_for_log(value: &str) -> String {
     hex::encode(&hash[..8])
 }
 
-/// Parse ML-DSA-65 public key from hex string (1952 bytes)
-pub fn parse_pq_signing_key(hex_str: &str) -> Result<Vec<u8>, ApiError> {
-    let bytes = hex::decode(hex_str)
-        .map_err(|_| ApiError::InvalidRequest("Invalid hex encoding for PQ signing key".to_string()))?;
-    if bytes.len() != ML_DSA_65_PUBLIC_KEY_SIZE {
-        return Err(ApiError::InvalidRequest(format!(
-            "Invalid PQ signing key size: expected {} bytes, got {}",
-            ML_DSA_65_PUBLIC_KEY_SIZE, bytes.len()
-        )));
-    }
-    Ok(bytes)
-}
-
-/// Parse ML-KEM-768 public key from hex string (1184 bytes)
-pub fn parse_pq_encryption_key(hex_str: &str) -> Result<Vec<u8>, ApiError> {
-    let bytes = hex::decode(hex_str)
-        .map_err(|_| ApiError::InvalidRequest("Invalid hex encoding for PQ encryption key".to_string()))?;
-    if bytes.len() != ML_KEM_768_PUBLIC_KEY_SIZE {
-        return Err(ApiError::InvalidRequest(format!(
-            "Invalid PQ encryption key size: expected {} bytes, got {}",
-            ML_KEM_768_PUBLIC_KEY_SIZE, bytes.len()
-        )));
-    }
-    Ok(bytes)
-}
-
 /// Parse approval signatures into Approval structs.
 ///
 /// Validates that the number of machine IDs matches the number of signatures.
@@ -160,16 +130,6 @@ pub fn require_self_sovereign(identity: &Identity, operation: &str) -> Result<()
         )));
     }
     Ok(())
-}
-
-/// Parse and validate PQ public keys (always required for PQ-Hybrid).
-pub fn parse_pq_keys(
-    signing_key: &str,
-    encryption_key: &str,
-) -> Result<(Vec<u8>, Vec<u8>), ApiError> {
-    let pq_sign = parse_pq_signing_key(signing_key)?;
-    let pq_enc = parse_pq_encryption_key(encryption_key)?;
-    Ok((pq_sign, pq_enc))
 }
 
 /// Create a login session from an authentication result.

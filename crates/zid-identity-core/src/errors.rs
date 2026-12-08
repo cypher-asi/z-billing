@@ -21,6 +21,10 @@ pub enum IdentityCoreError {
     #[error("Invalid authorization signature")]
     InvalidAuthorizationSignature,
 
+    /// The machine public key is not a valid encoded zid machine key
+    #[error("Invalid machine public key")]
+    InvalidMachinePublicKey,
+
     /// Machine already exists
     #[error("Machine already exists: {0}")]
     MachineAlreadyExists(Uuid),

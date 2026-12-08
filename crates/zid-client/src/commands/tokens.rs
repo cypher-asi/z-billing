@@ -132,7 +132,7 @@ fn print_refresh_result(result: &RefreshResponse) {
     println!("  Expires At: {}", result.expires_at);
     println!(
         "\n  New Access Token: {}",
-        &result.access_token[..50].dimmed()
+        result.access_token[..50].dimmed()
     );
     println!("  {}...", "...".dimmed());
 }

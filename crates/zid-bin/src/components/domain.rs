@@ -8,13 +8,8 @@ use super::{buttons, labels, layout, data_display, feedback, inputs};
 pub fn identity_badge(ui: &mut Ui, identity: &IdentityViewModel) {
     layout::card_frame().show(ui, |ui| {
         ui.horizontal(|ui| {
-            let did_display = if identity.did.is_empty() {
-                identity.identity_id.to_string()
-            } else {
-                identity.did.clone()
-            };
             ui.label(
-                RichText::new(&did_display)
+                RichText::new(identity.identity_id.to_string())
                     .font(egui::FontId::monospace(font_size::BODY))
                     .color(tokens::TEXT_PRIMARY),
             );
@@ -62,7 +57,6 @@ pub fn machine_card(
                     }
                 });
                 ui.horizontal(|ui| {
-                    labels::badge(ui, &machine.key_scheme, tokens::INFO);
                     ui.label(
                         RichText::new(&machine.device_platform)
                             .color(colors::TEXT_MUTED)
@@ -211,7 +205,7 @@ pub fn session_card(ui: &mut Ui, session: &SessionViewModel) -> bool {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(&format!("Session {}", &session.session_id.to_string()[..8]))
+                        RichText::new(format!("Session {}", &session.session_id.to_string()[..8]))
                             .color(tokens::TEXT_PRIMARY)
                             .size(font_size::BODY),
                     );

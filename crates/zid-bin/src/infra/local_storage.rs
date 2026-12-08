@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -203,7 +203,7 @@ fn root_data_dir() -> PathBuf {
     repo_root.join(".zid")
 }
 
-fn read_profile_config(root_dir: &PathBuf) -> ProfileConfig {
+fn read_profile_config(root_dir: &Path) -> ProfileConfig {
     let config_path = root_dir.join("config.json");
     if config_path.exists() {
         if let Ok(content) = fs::read_to_string(&config_path) {
@@ -217,7 +217,7 @@ fn read_profile_config(root_dir: &PathBuf) -> ProfileConfig {
     }
 }
 
-fn write_profile_config(root_dir: &PathBuf, config: &ProfileConfig) -> Result<(), AppError> {
+fn write_profile_config(root_dir: &Path, config: &ProfileConfig) -> Result<(), AppError> {
     let config_path = root_dir.join("config.json");
     let content = serde_json::to_string_pretty(config)
         .map_err(|e| AppError::StorageError(format!("Failed to serialize config: {e}")))?;

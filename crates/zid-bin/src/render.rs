@@ -43,9 +43,6 @@ fn render_dashboard(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Hand
 
             data_display::info_grid(ui, "identity_details", |ui| {
                 data_display::kv_row(ui, "Identity ID", &identity.identity_id.to_string());
-                if !identity.did.is_empty() {
-                    data_display::kv_row_mono(ui, "DID", &identity.did);
-                }
                 data_display::kv_row(ui, "Tier", &identity.tier);
                 data_display::kv_row(ui, "Status", &identity.status);
                 data_display::kv_row(ui, "Created", &identity.created_at);
@@ -271,7 +268,7 @@ async fn run_enrollment(
 
     let device_platform = std::env::consts::OS;
 
-    let (response, _keypair) = crate::service::machine::enroll(
+    let response = crate::service::machine::enroll(
         client,
         &neural_key,
         &creds.identity_id,
@@ -287,7 +284,6 @@ async fn run_enrollment(
         created_at: response.enrolled_at,
         last_used_at: None,
         revoked: false,
-        key_scheme: "PQ-Hybrid".into(),
     })
 }
 
@@ -703,8 +699,8 @@ fn render_profiles_section(ui: &mut Ui, state: &mut AppState) {
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if !profile.is_active {
-                        if profile.name != "default" {
-                            if buttons::danger_button(ui, "Delete", true) {
+                        if profile.name != "default"
+                            && buttons::danger_button(ui, "Delete", true) {
                                 state.confirm_dialog = Some(ConfirmDialogState {
                                     title: "Delete Profile".into(),
                                     message: format!(
@@ -716,7 +712,6 @@ fn render_profiles_section(ui: &mut Ui, state: &mut AppState) {
                                     action: ConfirmAction::DeleteProfile(profile.name.clone()),
                                 });
                             }
-                        }
 
                         if buttons::action_button(ui, "Switch", true) {
                             let _ = state

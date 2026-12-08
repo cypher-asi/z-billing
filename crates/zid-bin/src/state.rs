@@ -69,7 +69,6 @@ pub struct ProfileInfo {
 #[derive(Debug, Clone)]
 pub struct IdentityViewModel {
     pub identity_id: Uuid,
-    pub did: String,
     pub tier: String,
     pub status: String,
     pub created_at: String,
@@ -85,7 +84,6 @@ pub struct MachineViewModel {
     pub created_at: String,
     pub last_used_at: Option<String>,
     pub revoked: bool,
-    pub key_scheme: String,
 }
 
 #[derive(Debug, Clone)]
@@ -165,17 +163,18 @@ pub struct StoredCredentials {
     pub shards_nonce: Vec<u8>,
     #[serde(with = "hex_serde")]
     pub kek_salt: Vec<u8>,
-    #[serde(with = "hex_serde", default)]
-    pub encrypted_machine_signing_seed: Vec<u8>,
-    #[serde(with = "hex_serde", default)]
-    pub machine_key_nonce: Vec<u8>,
-    #[serde(with = "hex_serde", default)]
+    /// This device's root, encrypted; the machine key is derived from it.
+    #[serde(with = "hex_serde")]
+    pub encrypted_device_root: Vec<u8>,
+    #[serde(with = "hex_serde")]
+    pub device_root_nonce: Vec<u8>,
+    #[serde(with = "hex_serde")]
     pub neural_key_commitment: Vec<u8>,
     pub identity_id: Uuid,
     pub machine_id: Uuid,
     pub identity_signing_public_key: String,
-    pub machine_signing_public_key: String,
-    pub machine_encryption_public_key: String,
+    /// Encoded machine public key (hex)
+    pub machine_public_key: String,
     pub device_name: String,
     pub device_platform: String,
 }
@@ -401,7 +400,6 @@ pub struct AppState {
 
     // Login transient state
     pub login_passphrase: String,
-    pub login_user_shard_hex: String,
 
     // Recovery transient state
     pub recovery_shard_inputs: Vec<String>,
@@ -509,7 +507,6 @@ impl AppState {
             create_user_shards: vec![],
             create_shards_acknowledged: false,
             login_passphrase: String::new(),
-            login_user_shard_hex: String::new(),
             recovery_shard_inputs: vec![String::new(); 3],
             recovery_passphrase: String::new(),
             recovery_passphrase_confirm: String::new(),
@@ -618,7 +615,6 @@ impl AppState {
                     Some(crate::service::session::tokens_to_view_model(&session));
                 self.current_page = Page::Dashboard;
                 self.login_passphrase.clear();
-                self.login_user_shard_hex.clear();
                 self.add_toast(ToastLevel::Success, "Logged in successfully".into());
             }
 
