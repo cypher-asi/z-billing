@@ -1,0 +1,211 @@
+From a05b40117cf3ab48a9105f86c6f956b61b2f3e75 Mon Sep 17 00:00:00 2001
+From: "cypher-asi-aura[bot]"
+ <361822694+cypher-asi-aura[bot]@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 01:09:37 +0000
+Subject: [PATCH] Release the tested Vercel prebuilt output from manual CI
+
+ci builds the production output with scripts/build-vercel-prebuilt.sh and
+smoke-tests that executable on every run; release runs hand it to
+deploy-production as a SHA-256-pinned artifact. deploy-production requires
+ci.yml@main at the tip of main, checks the secrets and VERCEL_PRODUCTION_URL
+are set, deploys with `vercel deploy --prebuilt --prod` (no build step on
+Vercel, so the Ignored Build Step cannot cancel it) and ends with a read-only
+GET /health check. See docs/vercel-rust-preview.md ("GitHub Actions").
+---
+ .github/workflows/ci.yml | 131 +++++++++++++++++++++++++++++++++++----
+ 1 file changed, 120 insertions(+), 11 deletions(-)
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 8ebf0cc..a65dea9 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -5,7 +5,8 @@ name: CI
+ #
+ # Production releases are manual: an operator runs this workflow on `main`
+ # (workflow_dispatch) and types the commit SHA they reviewed. That run builds
+-# and tests the commit, then deploys it. Pushes and merges to main only run CI.
++# and tests the commit, then deploys the prebuilt output it tested. Pushes and
++# merges to main only run CI.
+ on:
+   pull_request:
+     branches: [main]
+@@ -35,6 +36,9 @@ jobs:
+     name: Build and test
+     runs-on: ubuntu-24.04
+     timeout-minutes: 60
++    outputs:
++      # Set only on release runs; deploy-production checks it.
++      prebuilt_sha256: ${{ steps.package.outputs.sha256 }}
+     steps:
+       - name: Check out
+         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+@@ -93,10 +97,50 @@ jobs:
+       - name: Bridge smoke test
+         run: scripts/test-vercel-bridge.py
+ 
++      # Production output, built the way deploy-production ships it. `vercel
++      # build --prod` runs @vercel/rust, which cross-compiles with
++      # cargo-zigbuild, so the function binary needs at most glibc 2.34
++      # (Amazon Linux 2023, Vercel's build image) rather than this runner's
++      # newer glibc. Uses no Vercel token, project link or project env vars.
++      - name: Install Vercel build tools
++        run: scripts/install-vercel-build-tools.sh "$RUNNER_TEMP/vercel-tools"
++
++      - name: Build Vercel prebuilt output
++        run: scripts/build-vercel-prebuilt.sh
++
++      # Same smoke test, against the exact executable a release would ship.
++      - name: Smoke test the prebuilt function
++        run: scripts/test-vercel-bridge.py .vercel/output/functions/api/billing.func/executable
++
++      # Release runs hand the tested output to deploy-production as a tarball
++      # (artifacts drop file modes and hidden files) pinned by its SHA-256.
++      - name: Package prebuilt output
++        id: package
++        if: ${{ github.event_name == 'workflow_dispatch' }}
++        run: |
++          tar -C .vercel -czf "$RUNNER_TEMP/vercel-output.tgz" output
++          sha="$(sha256sum "$RUNNER_TEMP/vercel-output.tgz" | cut -d ' ' -f 1)"
++          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
++          echo "Prebuilt output for $GITHUB_SHA: SHA-256 $sha" >> "$GITHUB_STEP_SUMMARY"
++
++      - name: Upload prebuilt output
++        if: ${{ github.event_name == 'workflow_dispatch' }}
++        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
++        with:
++          name: vercel-output
++          path: ${{ runner.temp }}/vercel-output.tgz
++          if-no-files-found: error
++          retention-days: 7
++
+   # Production release. Runs only for a manual workflow_dispatch on main, after
+   # `ci` passed for the same commit in the same run; it is skipped for pull
+   # requests and pushes, so merging to main never deploys and PR jobs never
+-  # load this environment. See docs/vercel-rust-preview.md ("GitHub Actions").
++  # load this environment. It deploys the output `ci` built and smoke-tested
++  # with `vercel deploy --prebuilt`: Vercel runs no build step, so the
++  # project's Ignored Build Step setting cannot cancel it. These checks live in
++  # this file; the environment's branch policy (main only) is what stops an
++  # edited copy of the workflow on another branch from reaching the secrets.
++  # See docs/vercel-rust-preview.md ("GitHub Actions").
+   deploy-production:
+     name: Deploy to Vercel production
+     needs: ci
+@@ -110,20 +154,58 @@ jobs:
+       group: vercel-production
+       cancel-in-progress: false
+     steps:
+-      # The typed SHA must be the commit this run checked out and tested, so a
+-      # release never ships a commit the operator did not name.
++      # The typed SHA must be the commit this run checked out and tested, and
++      # still the tip of main, so a release never ships a commit the operator
++      # did not name or one main has moved past.
+       - name: Refuse anything but the named main commit
+         env:
+           REQUESTED_COMMIT: ${{ inputs.commit }}
++          WORKFLOW_REF: ${{ github.workflow_ref }}
++          GH_TOKEN: ${{ github.token }}
+         run: |
+           if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [ "$GITHUB_REF" != refs/heads/main ]; then
+             echo "::error::production deploys only run from a manual dispatch on main"
+             exit 1
+           fi
++          if [ "$WORKFLOW_REF" != "$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" ]; then
++            echo "::error::workflow definition '$WORKFLOW_REF' is not ci.yml on main"
++            exit 1
++          fi
+           if [ "$REQUESTED_COMMIT" != "$GITHUB_SHA" ]; then
+             echo "::error::requested commit '$REQUESTED_COMMIT' is not the main commit this run tested ($GITHUB_SHA)"
+             exit 1
+           fi
++          tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
++          if [ "$tip" != "$GITHUB_SHA" ]; then
++            echo "::error::main moved to $tip after this run started; release the new tip instead"
++            exit 1
++          fi
++
++      # Fail before anything is deployed if a setting is missing. Secrets are
++      # only tested for presence here; their values never reach this step.
++      - name: Check release settings
++        env:
++          HAS_VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN != '' }}
++          HAS_VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID != '' }}
++          HAS_VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID != '' }}
++          VERCEL_PRODUCTION_URL: ${{ vars.VERCEL_PRODUCTION_URL }}
++        run: |
++          status=0
++          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
++            has="HAS_$name"
++            if [ "${!has}" != true ]; then
++              echo "::error::secret $name is not set on environment zpay-vercel-production-env"
++              status=1
++            fi
++          done
++          case "$VERCEL_PRODUCTION_URL" in
++            https://*) ;;
++            *)
++              echo "::error::variable VERCEL_PRODUCTION_URL (https://<production-host>) is not set on environment zpay-vercel-production-env"
++              status=1
++              ;;
++          esac
++          exit "$status"
+ 
+       - name: Check out the commit CI passed
+         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+@@ -131,19 +213,46 @@ jobs:
+           ref: ${{ github.sha }}
+           persist-credentials: false
+ 
+-      - name: Install Vercel CLI
++      - name: Download the tested prebuilt output
++        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
++        with:
++          name: vercel-output
++          path: ${{ runner.temp }}/vercel-artifact
++
++      - name: Verify and unpack the prebuilt output
++        env:
++          EXPECTED_SHA256: ${{ needs.ci.outputs.prebuilt_sha256 }}
+         run: |
+-          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/vercel-cli" vercel@68.7.0
+-          echo "VERCEL_CLI=$RUNNER_TEMP/vercel-cli/node_modules/.bin/vercel" >> "$GITHUB_ENV"
++          tarball="$RUNNER_TEMP/vercel-artifact/vercel-output.tgz"
++          if [ -z "$EXPECTED_SHA256" ]; then
++            echo "::error::ci did not report the prebuilt output checksum"
++            exit 1
++          fi
++          echo "$EXPECTED_SHA256  $tarball" | sha256sum --check --strict
++          rm -rf .vercel
++          mkdir .vercel
++          tar -C .vercel -xzf "$tarball"
++          test -x .vercel/output/functions/api/billing.func/executable
++
++      - name: Install Vercel CLI
++        run: scripts/install-vercel-build-tools.sh "$RUNNER_TEMP/vercel-tools" --cli-only
+ 
+-      # Vercel builds remotely with its Rust runtime; vercel.json keeps Git
+-      # deployments disabled, so this job is the only deploy path.
+-      - name: Deploy to Vercel production
++      # Uploads only .vercel/output. Vercel creates the deployment from it
++      # without a build step, then assigns the production domains.
++      - name: Deploy prebuilt output to Vercel production
+         env:
+           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+         run: |
+-          url="$("$VERCEL_CLI" deploy --yes --prod \
++          url="$("$VERCEL_CLI" deploy --prebuilt --prod --yes \
+             --token "$VERCEL_TOKEN" --meta "githubCommitSha=$GITHUB_SHA")"
+           echo "Production deployment for $GITHUB_SHA: $url" >> "$GITHUB_STEP_SUMMARY"
++
++      # Read-only: GET /health is static and touches no database.
++      - name: Production health check
++        env:
++          VERCEL_PRODUCTION_URL: ${{ vars.VERCEL_PRODUCTION_URL }}
++        run: |
++          set -o pipefail
++          scripts/check-vercel-health.sh "$VERCEL_PRODUCTION_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+-- 
+2.43.0
+
