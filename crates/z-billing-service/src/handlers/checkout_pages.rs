@@ -1,6 +1,8 @@
 //! Static checkout result pages served directly by zpay.
 //!
-//! These are shown after Stripe Checkout redirects back.
+//! These are shown after Stripe Checkout redirects back. A redirect is not
+//! evidence of anything, so both pages use the same neutral copy and only send
+//! the holder to zero sign in to check status and balance.
 
 use axum::response::Html;
 
@@ -9,7 +11,7 @@ const SUCCESS_HTML: &str = r#"<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Payment Successful - AURA</title>
+  <title>Checkout Returned - AURA</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -40,10 +42,11 @@ const SUCCESS_HTML: &str = r#"<!DOCTYPE html>
   <div class="brand">AURA</div>
   <div class="container">
     <div class="icon">
-      <svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="11" x2="12" y2="16"></line><line x1="12" y1="8" x2="12" y2="8"></line></svg>
     </div>
-    <h1>Payment Successful</h1>
-    <p>Your purchase is complete and credits have been added to your account. You can close this page and return to AURA.</p>
+    <h1>Checkout Returned</h1>
+    <p>You have been returned from checkout. This page is not proof of payment, cancellation, settlement or credited funds.</p>
+    <p>Use zero sign in with the same account and check your payment status and balance before paying again.</p>
   </div>
 </body>
 </html>"#;
@@ -53,7 +56,7 @@ const CANCELLED_HTML: &str = r#"<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Checkout Cancelled - AURA</title>
+  <title>Checkout Returned - AURA</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -84,10 +87,11 @@ const CANCELLED_HTML: &str = r#"<!DOCTYPE html>
   <div class="brand">AURA</div>
   <div class="container">
     <div class="icon">
-      <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="11" x2="12" y2="16"></line><line x1="12" y1="8" x2="12" y2="8"></line></svg>
     </div>
-    <h1>Checkout Cancelled</h1>
-    <p>Your purchase was not completed. You can close this page and return to AURA to try again.</p>
+    <h1>Checkout Returned</h1>
+    <p>You have been returned from checkout. This page is not proof of payment, cancellation, settlement or credited funds.</p>
+    <p>Use zero sign in with the same account and check your payment status and balance before paying again.</p>
   </div>
 </body>
 </html>"#;
@@ -100,4 +104,27 @@ pub async fn success() -> Html<&'static str> {
 /// Checkout cancelled page.
 pub async fn cancelled() -> Html<&'static str> {
     Html(CANCELLED_HTML)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn return_pages_are_neutral() {
+        for Html(page) in [success().await, cancelled().await] {
+            let text = page.to_lowercase();
+            assert!(page.contains("zero sign in"), "exact lowercase sign-in name");
+            assert!(page.contains("same account"));
+            assert!(page.contains("check your payment status and balance before paying again"));
+            assert!(page.contains("not proof of payment, cancellation, settlement or credited funds"));
+            for claim in ["successful", "complete", "have been added", "was not completed", "try again", "cancelled -"] {
+                assert!(!text.contains(claim), "asserts an outcome: {claim}");
+            }
+            // No new links: the only external reference is the existing font import.
+            assert!(!text.contains("<a ") && !text.contains("href") && !text.contains("<form"));
+            assert_eq!(text.matches("https://").count(), 1);
+            assert!(!page.contains("<polyline"), "no success checkmark");
+        }
+    }
 }

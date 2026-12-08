@@ -68,6 +68,101 @@ fn stripe_price_id_for_plan(plan: &str) -> Result<String, ApiError> {
     })
 }
 
+/// Resolve the operator plan against Stripe, not just local configuration.
+pub(super) async fn operator_price(state: &AppState) -> Result<String, ApiError> {
+    let id = stripe_price_id_for_plan("pro")?;
+    let stripe = state.stripe.as_ref().ok_or_else(|| ApiError::Internal("Stripe not configured".into()))?;
+    let price = stripe.get_price(&id).await
+        .map_err(|e| ApiError::Internal(format!("Stripe price lookup failed: {e}")))?;
+    validate_operator_price(&id, &price)?;
+    Ok(id)
+}
+
+fn validate_operator_price(id: &str, price: &serde_json::Value) -> Result<(), ApiError> {
+    let recurring = &price["recurring"];
+    // Stripe may also express the amount as a decimal string in cents.
+    let exact_amount = match price.get("unit_amount_decimal") {
+        None => true,
+        Some(value) => value.as_str().is_some_and(|s| {
+            s == "2000" || s.strip_prefix("2000.").is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|b| b == b'0')
+            })
+        }),
+    };
+    if price["object"] == "price"
+        && price["id"] == id
+        && price["active"] == true
+        && price["livemode"] == false
+        && price["type"] == "recurring"
+        && price["currency"] == "usd"
+        && price["unit_amount"].as_i64() == Some(2000)
+        && exact_amount
+        && price["billing_scheme"] == "per_unit"
+        && ["tiers", "tiers_mode", "custom_unit_amount", "transform_quantity"]
+            .iter().all(|key| price[*key].is_null())
+        && recurring["interval"] == "month"
+        && recurring["interval_count"].as_i64() == Some(1)
+        && recurring["usage_type"] == "licensed"
+        && recurring["aggregate_usage"].is_null()
+        && recurring["meter"].is_null()
+    {
+        Ok(())
+    } else {
+        Err(ApiError::Internal("Expected an active test-mode $20 monthly per-unit Pro price".into()))
+    }
+}
+
+#[cfg(test)]
+mod operator_price_tests {
+    use super::validate_operator_price;
+    use serde_json::{json, Value};
+
+    const ID: &str = "price_operator";
+
+    fn fixture() -> Value {
+        json!({
+            "id": ID, "object": "price", "livemode": false, "active": true,
+            "type": "recurring", "currency": "usd", "billing_scheme": "per_unit",
+            "unit_amount": 2000, "unit_amount_decimal": "2000.00",
+            "tiers_mode": null, "custom_unit_amount": null, "transform_quantity": null,
+            "recurring": {"interval": "month", "interval_count": 1,
+                          "usage_type": "licensed", "aggregate_usage": null, "meter": null}
+        })
+    }
+
+    #[test]
+    fn accepts_test_pro_price() {
+        assert!(validate_operator_price(ID, &fixture()).is_ok());
+    }
+
+    #[test]
+    fn rejects_incompatible_prices() {
+        for (path, value) in [
+            ("/object", json!("product")), ("/id", json!("price_other")),
+            ("/livemode", json!(true)), ("/active", json!(false)),
+            ("/currency", json!("eur")), ("/type", json!("one_time")),
+            ("/unit_amount", json!(1999)), ("/unit_amount_decimal", json!("2000.01")),
+            ("/billing_scheme", json!("tiered")), ("/tiers_mode", json!("volume")),
+            ("/tiers", json!([])), ("/custom_unit_amount", json!({"minimum": 2000})),
+            ("/transform_quantity", json!({"divide_by": 10, "round": "up"})),
+            ("/recurring/interval", json!("year")), ("/recurring/interval_count", json!(2)),
+            ("/recurring/usage_type", json!("metered")), ("/recurring/meter", json!("mtr_test")),
+            ("/recurring/aggregate_usage", json!("sum")),
+        ] {
+            let mut price = fixture();
+            if path == "/tiers" {
+                price["tiers"] = value;
+            } else {
+                *price.pointer_mut(path).unwrap() = value;
+            }
+            assert!(validate_operator_price(ID, &price).is_err(), "accepted {path}");
+        }
+        let mut price = fixture();
+        price.as_object_mut().unwrap().remove("livemode");
+        assert!(validate_operator_price(ID, &price).is_err());
+    }
+}
+
 // ============================================================================
 // Handlers
 // ============================================================================
@@ -81,7 +176,19 @@ pub async fn checkout(
     Json(body): Json<SubscriptionCheckoutRequest>,
 ) -> Result<Json<CheckoutResponse>, ApiError> {
     let price_id = stripe_price_id_for_plan(&body.plan)?;
+    let success_url = format!("{}/checkout/success", state.config.frontend_url);
+    let cancel_url = format!("{}/checkout/cancelled", state.config.frontend_url);
+    checkout_for(&state, &auth, &body.plan, &price_id, &success_url, &cancel_url).await
+}
 
+pub(super) async fn checkout_for(
+    state: &AppState,
+    auth: &AuthUser,
+    plan: &str,
+    price_id: &str,
+    success_url: &str,
+    cancel_url: &str,
+) -> Result<Json<CheckoutResponse>, ApiError> {
     let stripe = state.stripe.as_ref().ok_or_else(|| {
         ApiError::Internal("Stripe not configured".into())
     })?;
@@ -100,19 +207,13 @@ pub async fn checkout(
         }
     }
 
-    let success_url = format!(
-        "{}/checkout/success",
-        state.config.frontend_url
-    );
-    let cancel_url = format!("{}/checkout/cancelled", state.config.frontend_url);
-
     let session = stripe
         .create_subscription_checkout(
             customer_id,
             &auth.user_id.to_string(),
-            &price_id,
-            &success_url,
-            &cancel_url,
+            price_id,
+            success_url,
+            cancel_url,
         )
         .await
         .map_err(|e| ApiError::Internal(format!("Stripe checkout failed: {e}")))?;
@@ -123,7 +224,7 @@ pub async fn checkout(
 
     tracing::info!(
         user_id = %auth.user_id,
-        plan = %body.plan,
+        plan = %plan,
         "Subscription checkout session created"
     );
 
@@ -136,6 +237,15 @@ pub async fn checkout(
 pub async fn portal(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
+) -> Result<Json<CheckoutResponse>, ApiError> {
+    let return_url = format!("{}/settings", state.config.frontend_url);
+    portal_for(&state, &auth, &return_url).await
+}
+
+pub(super) async fn portal_for(
+    state: &AppState,
+    auth: &AuthUser,
+    return_url: &str,
 ) -> Result<Json<CheckoutResponse>, ApiError> {
     let stripe = state.stripe.as_ref().ok_or_else(|| {
         ApiError::Internal("Stripe not configured".into())
@@ -150,10 +260,8 @@ pub async fn portal(
         ApiError::BadRequest("No Stripe customer found. Subscribe to a plan first.".into())
     })?;
 
-    let return_url = format!("{}/settings", state.config.frontend_url);
-
     let portal = stripe
-        .create_portal_session(customer_id, &return_url)
+        .create_portal_session(customer_id, return_url)
         .await
         .map_err(|e| ApiError::Internal(format!("Stripe portal failed: {e}")))?;
 

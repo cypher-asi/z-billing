@@ -13,6 +13,8 @@ Z-Billing supports two authentication methods:
 
 ## ZERO-ID (ZID) JWT Authentication
 
+The user-facing flow is **zero sign in** through [zauth](https://github.com/cypher-asi/zauth), which wraps [zid](https://github.com/cypher-asi/zid). The token flow below does not require a separate zid login. A verified identity does not establish operator permission. For live operator billing, the zauth integration and the authoritative server-side permission check are still unconfirmed; see the [release hold](../../operator-billing-check.md#release-decision-do-not-mount-the-live-routes).
+
 ### Flow
 
 ```
@@ -25,7 +27,7 @@ Z-Billing supports two authentication methods:
   │  (App)   │       │          │       │          │       │              │
   └────┬─────┘       └────┬─────┘       └────┬─────┘       └──────┬───────┘
        │                  │                  │                    │
-       │ 1. Login         │                  │                    │
+       │ 1. zero sign in  │                  │                    │
        │─────────────────▶│                  │                    │
        │                  │                  │                    │
        │ 2. JWT Token     │                  │                    │

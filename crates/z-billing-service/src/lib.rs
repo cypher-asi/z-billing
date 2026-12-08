@@ -26,6 +26,8 @@ pub mod anthropic_cost;
 pub mod auth;
 mod compat;
 pub mod config;
+#[cfg(test)]
+mod console_identity;
 pub mod crypto;
 pub mod error;
 pub mod handlers;

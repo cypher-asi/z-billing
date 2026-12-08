@@ -1,0 +1,16 @@
+zpay operator console (operator-app)
+
+This directory redistributes third-party software:
+
+React 18.3.1 (react) and React DOM 18.3.1 (react-dom)
+  Copyright (c) Facebook, Inc. and its affiliates.
+  Licensed under the MIT License.
+  https://github.com/facebook/react
+  Vendored files: vendor/react/react.production.min.js,
+  vendor/react-dom/react-dom.production.min.js
+  Full license texts: vendor/react/LICENSE, vendor/react-dom/LICENSE
+  (copied into dist/assets/react.LICENSE and dist/assets/react-dom.LICENSE by build.mjs).
+  Source tarballs, npm integrity and per-file sha512: vendor/provenance.json.
+
+The production UMD builds of React and React DOM bundle the scheduler package
+(MIT, same copyright holder); its license is the same MIT text.

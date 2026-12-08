@@ -1,0 +1,31 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index a1613c4..1932f3b 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -91,6 +91,15 @@ jobs:
+       - name: Test workspace
+         run: cargo test --workspace --locked
+ 
++      # Offline: vendored, integrity-checked React; loopback-only fixtures.
++      - name: Build and test operator console fixtures
++        run: |
++          node operator-app/build.mjs
++          node --test operator-app/test.mjs operator-app/fixture-access.mjs \
++            operator-app/billing-scenarios.test.mjs operator-app/operations-scenarios.test.mjs \
++            operator-app/fixture-server.mjs
++          python3 operator-app/check-coverage.py
++
+       # The workspace build unifies features across members. Rebuild the
+       # bridge on its own so target/debug/billing is the per-package binary
+       # the smoke test documents.
+@@ -117,6 +126,10 @@ jobs:
+       - name: Smoke test the prebuilt function
+         run: scripts/test-vercel-bridge.py .vercel/output/functions/api/billing.func/executable
+ 
++      # Locked shell and fingerprinted assets only; private paths stay on the function.
++      - name: Check packaged operator shell
++        run: python3 tests/operator_packaging.py --static .vercel/output/static
++
+       # Runs for main hand the tested output to deploy-production as a tarball
+       # (artifacts drop file modes and hidden files) pinned by its SHA-256.
+       - name: Package prebuilt output
