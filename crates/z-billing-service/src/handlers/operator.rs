@@ -106,14 +106,17 @@ async fn authorize(
     req: Request,
 ) -> Result<Request, StatusCode> {
     let (mut parts, body) = req.into_parts();
-    if parts.method == Method::POST
-        && parts
-            .headers
-            .get(header::ORIGIN)
-            .and_then(|v| v.to_str().ok())
-            != Some(gate.origin.as_str())
-    {
-        return Err(StatusCode::FORBIDDEN);
+    // Exactly one Origin header, equal to the configured origin. A missing,
+    // opaque (`null`), foreign or repeated Origin is refused.
+    if parts.method == Method::POST {
+        let mut origins = parts.headers.get_all(header::ORIGIN).iter();
+        let single = match (origins.next(), origins.next()) {
+            (Some(origin), None) => origin.to_str().ok(),
+            _ => None,
+        };
+        if single != Some(gate.origin.as_str()) {
+            return Err(StatusCode::FORBIDDEN);
+        }
     }
     // Browser navigation (including the hosted return) uses the existing zero sign in
     // cookie. Validate it through native auth, exactly as for /v1/accounts/me.

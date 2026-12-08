@@ -164,6 +164,13 @@ async fn operator_check_route_contracts() {
             }
             req.await.assert_status_forbidden();
         }
+        // Two Origin headers are refused even when the first one is correct.
+        request(&app, path)
+            .add_header("cookie", cookie(ACCOUNT))
+            .add_header("origin", ORIGIN)
+            .add_header("origin", OTHER_ORIGIN)
+            .await
+            .assert_status_forbidden();
     }
 
     // No Authorization header: the page must authenticate this cookie via AuthUser.
