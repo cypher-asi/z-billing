@@ -1,5 +1,19 @@
 {
   "outputDirectory": "vercel-static",
   "git": { "deploymentEnabled": false },
-  "routes": [{ "src": "/.*", "dest": "/api/billing" }]
+  "routes": [
+    {
+      "src": "^/(?:operator/?)?$",
+      "methods": ["GET", "HEAD"],
+      "dest": "/operator/index.html",
+      "headers": { "Cache-Control": "no-store" }
+    },
+    {
+      "src": "^/operator/assets/([a-f0-9]{64}/(?:api\\.js|app\\.js|react(?:-dom)?\\.production\\.min\\.js|style\\.css))$",
+      "methods": ["GET", "HEAD"],
+      "dest": "/operator/assets/$1",
+      "headers": { "Cache-Control": "public, max-age=31536000, immutable" }
+    },
+    { "src": "/.*", "dest": "/api/billing" }
+  ]
 }
