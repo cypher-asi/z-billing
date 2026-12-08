@@ -176,14 +176,15 @@ fn render_page(user_id: &str, price_verified: bool) -> Html<String> {
     Html(format!("<!doctype html><meta charset=utf-8><title>Operator billing check</title><h1>Operator billing check — TEST MODE</h1><p>Disposable account from zero sign in: {user_id}. Do not use a real payment method.</p>{checkout}<form method=post action='{PAGE}/portal'><button>Open test Customer Portal</button></form><p>A hosted return is not proof of payment. Native balance reads may apply due grants.</p><form method=post action='{PAGE}/readback'><button>Read account, balance and recent transactions</button></form>"))
 }
 
-/// Writes the real verified-price page and sandbox headers for
-/// `operator-app/e2e/test_sandbox_browser.py`; it serves them on loopback.
+/// Builds the real verified-price page and sandbox headers. With
+/// `SANDBOX_BROWSER_FIXTURE_PATH` set it writes them there for
+/// `operator-app/e2e/test_sandbox_browser.py`, which serves them on loopback.
+/// Not an ignored test: every ignored test in this target must need PostgreSQL
+/// (see scripts/test-postgres.py).
 #[cfg(test)]
 #[test]
-#[ignore = "exports the verified-price page for the offline browser test"]
 fn export_sandbox_browser_page() {
-    let path = std::env::var("SANDBOX_BROWSER_FIXTURE_PATH")
-        .expect("SANDBOX_BROWSER_FIXTURE_PATH must name the output file");
+    let path = std::env::var("SANDBOX_BROWSER_FIXTURE_PATH").ok();
     let page = render_page("00000000-0000-4000-8000-000000000001", true);
     let html = page.0.clone();
     let mut res = page.into_response();
@@ -200,7 +201,9 @@ fn export_sandbox_browser_page() {
         .collect();
     assert_eq!(headers.len(), res.headers().len(), "duplicate header name");
     let fixture = serde_json::json!({ "html": html, "headers": headers });
-    std::fs::write(path, fixture.to_string()).expect("write sandbox browser fixture");
+    if let Some(path) = path {
+        std::fs::write(path, fixture.to_string()).expect("write sandbox browser fixture");
+    }
 }
 
 async fn readback(

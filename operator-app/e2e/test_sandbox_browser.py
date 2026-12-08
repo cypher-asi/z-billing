@@ -41,7 +41,7 @@ BUTTONS = [
 ]
 CARGO = [
     "cargo", "test", "--offline", "--locked", "-p", "z-billing-service", "--lib",
-    "export_sandbox_browser_page", "--", "--ignored",
+    "handlers::operator::export_sandbox_browser_page", "--", "--exact",
 ]
 
 
