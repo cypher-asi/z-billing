@@ -1,0 +1,30 @@
+{
+  "id": "01a2536199760042",
+  "title": "Second-pass review, read-only: do not edit files. HARD LIMIT: your whole reply must be under 3500 characters (it is tru…",
+  "state": "running",
+  "agent_id": "365278c6a35b4e84fe538869963a224a234a9fb96cf97ddf08e83c6d2b944d1c",
+  "agent_name": "reviewer #89",
+  "assignee": "reviewer",
+  "parent": "01a25350e23a003d",
+  "plan": ".aura/plans/production-inspection-then-automatic-deploys-on_89006734.plan.md",
+  "items": [
+    {
+      "id": "1",
+      "content": "Run requested tests and inspect fixtures",
+      "state": "completed"
+    },
+    {
+      "id": "2",
+      "content": "Trace report, network, database and workflow boundaries",
+      "state": "in_progress"
+    },
+    {
+      "id": "3",
+      "content": "Verify findings and test result",
+      "state": "pending"
+    }
+  ],
+  "updated_ms": 1796695247555,
+  "created_ms": 1796695234934,
+  "tool_use_id": "toolu_01LUbvedwuQVHrMt2sbkAbN4"
+}
