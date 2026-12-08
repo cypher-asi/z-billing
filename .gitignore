@@ -2,6 +2,13 @@
 /target/
 # Vercel CLI link and prebuilt output (scripts/build-vercel-prebuilt.sh)
 /.vercel/
+# Operator console build output and the shell staged from it
+# (scripts/build-vercel-prebuilt.sh); vercel-static/.gitkeep stays tracked.
+operator-app/dist/
+vercel-static/operator/
+node_modules/
+operator-app/e2e/__pycache__/
+operator-app/__pycache__/
 
 # IDE and editor files
 .idea/
