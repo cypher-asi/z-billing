@@ -339,6 +339,23 @@ impl StoredDevice {
     }
 }
 
+fn enrollment_body(
+    request: &MachineEnrollmentRequest,
+    signature: &[u8],
+    created_at: u64,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(json!({
+        "machine_id": request.machine_id,
+        "namespace_id": request.identity_id,
+        "public_key": hex::encode(&request.machine_public_key),
+        "capabilities": request.machine_capabilities()?.to_string_vec(),
+        "device_name": request.device_name,
+        "device_platform": request.device_platform,
+        "authorization_signature": hex::encode(signature),
+        "created_at": created_at,
+    }))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn enrolled_machine_logs_in_with_its_passphrase_only() -> TestResult {
     let server = Server::start().await?;
@@ -371,16 +388,7 @@ async fn enrolled_machine_logs_in_with_its_passphrase_only() -> TestResult {
     // Existing machine: identity key from shards signs the new machine's key.
     let request = MachineEnrollmentRequest::from_token(&token)?;
     let (signature, created_at) = request.authorize(&identity.identity_key_from_shards())?;
-    let body = json!({
-        "machine_id": request.machine_id,
-        "namespace_id": request.identity_id,
-        "public_key": hex::encode(&request.machine_public_key),
-        "capabilities": request.machine_capabilities()?.to_string_vec(),
-        "device_name": request.device_name,
-        "device_platform": request.device_platform,
-        "authorization_signature": hex::encode(signature),
-        "created_at": created_at,
-    });
+    let body = enrollment_body(&request, &signature, created_at)?;
     let (status, response) = server
         .post("/v1/machines/enroll", &body, Some(&existing_token))
         .await;

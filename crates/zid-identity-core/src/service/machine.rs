@@ -58,7 +58,10 @@ where
                 IdentityStatus::Deleted => zid_policy::IdentityStatus::Deleted,
             }),
             machine_revoked: None, // New machine being enrolled
-            machine_capabilities: Some(machine_key.capabilities.bits()),
+            // Enrollment is authorized by the identity signature checked
+            // below, not by the new machine's capabilities (zid capability
+            // bits do not match the policy's ENROLL flag anyway).
+            machine_capabilities: None,
             namespace_active: namespace.as_ref().map(|n| n.active),
         };
 

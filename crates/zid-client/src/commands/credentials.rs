@@ -6,14 +6,14 @@ use anyhow::{Context, Result};
 use colored::*;
 
 use super::create_http_client;
-use crate::storage::{load_credentials, load_session};
+use crate::storage::{default_session_dir, load_credentials, load_session};
 use crate::types::AddCredentialResponse;
 
 pub async fn add_email(server: &str, email: &str, password: &str) -> Result<()> {
     println!("{}", "=== Adding Email Credential ===".bold().cyan());
 
-    let session = load_session()?;
-    let credentials = load_credentials()?;
+    let session = load_session(&default_session_dir())?;
+    let credentials = load_credentials(&default_session_dir())?;
 
     validate_input(email, &credentials.identity_id)?;
     validate_password(password)?;

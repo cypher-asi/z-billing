@@ -7,11 +7,15 @@ use std::time::Duration;
 
 pub mod auth;
 pub mod credentials;
+pub mod enrollment;
 pub mod identity;
 pub mod machines;
 pub mod recovery;
 pub mod show;
 pub mod tokens;
+
+#[cfg(test)]
+mod flow_tests;
 
 /// Default timeout for HTTP requests (30 seconds)
 const DEFAULT_TIMEOUT_SECS: u64 = 30;

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use colored::*;
 
 use super::create_http_client;
-use crate::storage::{load_credentials, load_session, save_session};
+use crate::storage::{default_session_dir, load_credentials, load_session, save_session};
 use crate::types::{IntrospectResponse, RefreshResponse, SessionData};
 
 pub async fn validate_token(server: &str, token: &str) -> Result<()> {
@@ -21,8 +21,8 @@ pub async fn validate_token(server: &str, token: &str) -> Result<()> {
 pub async fn refresh_token(server: &str) -> Result<()> {
     println!("{}", "=== Token Refresh ===".bold().cyan());
 
-    let session = load_session()?;
-    let credentials = load_credentials()?;
+    let session = load_session(&default_session_dir())?;
+    let credentials = load_credentials(&default_session_dir())?;
 
     let result = send_refresh_request(server, &session, &credentials.machine_id).await?;
     print_refresh_result(&result);
@@ -38,7 +38,7 @@ pub async fn test_protected(server: &str) -> Result<()> {
         "This simulates how YOUR application validates tokens.".dimmed()
     );
 
-    let session = load_session()?;
+    let session = load_session(&default_session_dir())?;
     validate_and_demonstrate(server, &session.access_token).await?;
 
     Ok(())
@@ -145,7 +145,7 @@ fn update_session(old_session: &SessionData, result: &RefreshResponse) -> Result
         expires_at: result.expires_at.clone(),
     };
 
-    save_session(&updated_session)?;
+    save_session(&default_session_dir(), &updated_session)?;
     println!("\n{}", "✓ Updated session saved".green());
     Ok(())
 }
