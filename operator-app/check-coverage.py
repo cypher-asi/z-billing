@@ -6,7 +6,7 @@ crates/z-billing-service/src/routes.rs, following `.route(...)` method
 chains (`get(a).post(b)`, fully qualified `axum::routing::get`, and helper
 functions that return a MethodRouter), `.nest(prefix, ...)` and
 `.merge(...)`, `let` bindings and router-returning functions in other
-modules (compat/*, handlers/operator.rs). Routers that are mounted only
+modules (compat/*, handlers/operator.rs, handlers/stripe_test.rs). Routers that are mounted only
 when a runtime gate passes (an early `return Router::new()`) are counted:
 they are ingress whenever the gate is configured. `#[cfg(test)]` modules
 are skipped, so test-only routers (handlers/live.rs) are not ingress.
@@ -419,7 +419,7 @@ def declared_routes(project):
     routes = evaluator.function_router(body, offset, f, False, 0)
 
     # Every non-test `.route(` call in the scanned files must have been reached.
-    scanned = [routes_rs, SRC / "handlers" / "operator.rs"]
+    scanned = [routes_rs, SRC / "handlers" / "operator.rs", SRC / "handlers" / "stripe_test.rs"]
     for f in sorted((SRC / "compat").rglob("*.rs")):
         if not is_test_module(project, f):
             scanned.append(f)

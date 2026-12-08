@@ -250,11 +250,12 @@
     "title": "Stripe and Lago signed webhooks",
     "category": "Provider protocol",
     "kind": "protocol",
-    "description": "Reference only: provider-signed webhook ingress (Stripe-Signature, X-Lago-Signature). Only the provider may deliver these; the console never forges or replays them. Webhook receipt is not a billing commit, and a billing commit is not zOS delivery.",
-    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/webhooks/stripe\", post(webhooks::stripe_webhook)), .route(\"/webhooks/lago\", post(webhooks::lago_webhook)); handlers/webhooks.rs checks stripe-signature and x-lago-signature; Stripe events also dispatch through compat/stripe_events.rs.",
+    "description": "Reference only: provider-signed webhook ingress (Stripe-Signature, X-Lago-Signature). Only the provider may deliver these; the console never forges or replays them. Webhook receipt is not a billing commit, and a billing commit is not zOS delivery. /webhooks/stripe/test is the optional separate Stripe test account's endpoint: mounted only with STRIPE_TEST_API_KEY and STRIPE_TEST_WEBHOOK_SECRET, it accepts only livemode=false events and records them in the test-mode tables, never in live billing.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/webhooks/stripe\", post(webhooks::stripe_webhook)), .route(\"/webhooks/lago\", post(webhooks::lago_webhook)); handlers/webhooks.rs checks stripe-signature and x-lago-signature; Stripe events also dispatch through compat/stripe_events.rs. handlers/stripe_test.rs routes(): conditional .route(WEBHOOK_PATH, post(webhook)) for /webhooks/stripe/test.",
     "routes": [
       "POST /webhooks/stripe",
-      "POST /webhooks/lago"
+      "POST /webhooks/lago",
+      "POST /webhooks/stripe/test"
     ]
   },
   {
@@ -289,10 +290,10 @@
   },
   {
     "id": "staging-billing-check",
-    "title": "Staging billing check (test mode)",
+    "title": "Billing check (Stripe test mode)",
     "category": "Release holds",
     "kind": "blocked",
-    "description": "Blocked: the env-gated test-mode billing check page is only mounted when BILLING_CHECK_ENABLED=true with an sk_test_ key and an https origin. The fixture console does not proxy it.",
+    "description": "Blocked: the env-gated test-mode billing check page is only mounted when BILLING_CHECK_ENABLED=true with an https origin and a Stripe test account: the separate STRIPE_TEST_API_KEY, or a deployment whose own STRIPE_API_KEY is sk_test_. It always shows Mode: TEST. The fixture console does not proxy it.",
     "evidence": "crates/z-billing-service/src/handlers/operator.rs routes(): conditional /operator/billing-check (GET) and /operator/billing-check/{readback,checkout,portal} (POST); merged first in routes.rs.",
     "routes": [
       "GET /operator/billing-check",

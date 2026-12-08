@@ -71,6 +71,8 @@ impl TestHarness {
             lago_organization_id: None,
             stripe_api_key: None,
             stripe_webhook_secret: None,
+            stripe_test_api_key: None,
+            stripe_test_webhook_secret: None,
             frontend_url: "http://localhost:3000".into(),
             cors_origins: vec!["*".into()],
             max_body_bytes: 1024 * 1024,

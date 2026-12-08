@@ -81,6 +81,12 @@ impl StripeClient {
         })
     }
 
+    /// Whether a webhook signing secret is configured.
+    #[must_use]
+    pub(crate) fn has_webhook_secret(&self) -> bool {
+        self.webhook_secret.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+
     /// Create a new Stripe customer.
     ///
     /// # Arguments
