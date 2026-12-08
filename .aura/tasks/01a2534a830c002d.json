@@ -1,0 +1,12 @@
+{
+  "id": "01a2534a830c002d",
+  "title": "COO9: Read-only Vercel and database inspection workflow",
+  "state": "closed",
+  "agent_id": "f7055cd1064b15c50eca28ac822da315e7eca52c9d5c6e9b45b4ac0c7ded3800",
+  "agent_name": "engineer #114",
+  "plan": ".aura/plans/production-inspection-then-automatic-deploys-on_89006734.plan.md",
+  "items": [],
+  "summary": "The plan is written; nothing has been built or dispatched yet. It covers both assignments in two phases, on two branches.",
+  "updated_ms": 1796694139366,
+  "created_ms": 1796693721868
+}
