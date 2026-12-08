@@ -108,7 +108,7 @@ The `ci.yml@main` and tip-of-`main` checks live in the workflow file. Someone wh
    | Ignored Build Step | "Don't build anything" is fine | Prebuilt deploys have no build step for it to cancel (see below). |
    | Git connection | Disconnected, or connected with automatic deployments off | Either is fine: the workflow uploads files and needs no Git connection. Disconnecting is the strongest off switch. |
    | Production environment variables | `DATABASE_URL` and the service settings in the README | Read by the function at runtime. The workflow never reads or sets them. |
-4. **Database migrations.** The function does not run migrations on startup, so the production database must already have every migration in `crates/z-billing-store/migrations`, through `0016_wilder_wild_spent.sql`, before the first deploy. Apply them through the team's usual migration path; the workflow never touches the database. A read-only check: `SELECT version FROM _sqlx_migrations WHERE success ORDER BY version;` must list 1-7, 9-12 and 14-16 (there are no files 0008 and 0013).
+4. **Database migrations.** The function does not run migrations on startup, so the production database must already have every migration in `crates/z-billing-store/migrations`, through `0016_wilder_wild_spent.sql`, before the first deploy. Apply them through the team's usual migration path; the workflow never touches the database. A read-only check: `SELECT version FROM _sqlx_migrations WHERE success ORDER BY version;` must list 1-7, 9-12 and 14-16 (there are no files 0008 and 0013). The inspection workflow below runs that check against production and reports the result.
 
 ### Releasing to production
 
@@ -119,6 +119,47 @@ A production release is an explicit, manual trigger of a reviewed, CI-passed `ma
 3. Open **Actions → CI → Run workflow**, choose branch `main` and paste the SHA into `commit`. Or run `gh workflow run ci.yml --repo cypher-asi/zpay --ref main -f commit=<sha>`.
 4. The run builds and tests that commit and its prebuilt output (`ci`). `deploy-production` starts only after `ci` passes, and waits for approval if the environment requires reviewers. If `main` moved after you copied the SHA, the release stops; start it again with the new tip.
 5. The run summary shows the deployment URL and the health check result. A failed health check fails the run, but the deployment is already live: roll back in Vercel (**Deployments → Instant Rollback**) if needed.
+
+### Inspecting production (read-only)
+
+`.github/workflows/vercel-inspect.yml` answers what nobody can otherwise see from the repository: what is deployed, how the Vercel project is set up, and which migrations the production database has. It deploys nothing and changes nothing.
+
+Run it from `main`, then read the run's summary:
+
+```sh
+gh workflow run vercel-inspect.yml --repo cypher-asi/zpay --ref main
+gh run watch --repo cypher-asi/zpay "$(gh run list --repo cypher-asi/zpay --workflow vercel-inspect.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+```
+
+Or open **Actions → Vercel production inspection → Run workflow** and choose `main`. A run from any other branch skips the inspection, and the environment's branch policy would refuse it the secrets anyway.
+
+The run has two jobs:
+
+- **`self-test`** uses no secrets. It runs `scripts/test-inspect-vercel-production.py`, which points the inspection script at a stub of the Vercel API on `127.0.0.1` and a throwaway PostgreSQL cluster. It fails if the script sends anything but GET requests or if any secret-like value planted in the stub's responses shows up in the output. Pull requests that touch the workflow, the two scripts or the migrations run this job only.
+- **`inspect`** runs after it, only for a manual run on `main`, with the secrets and the variable of `zpay-vercel-production-env` (`deployment: false`, so GitHub records no deployment). It runs `scripts/inspect-vercel-production.py` and writes the report to the log and the run summary.
+
+What the report covers:
+
+| Section | What it reads | What it tells you |
+|---|---|---|
+| Credentials | `GET /v2/user`, `/v2/teams/{id}`, `/v9/projects/{id}` | Which of `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` fails, with the HTTP status and Vercel's error code. |
+| Project settings | The project record | Root Directory, build overrides, Ignored Build Step, the Git connection, and whether the root `vercel.json` (and so `git.deploymentEnabled`) is the file Vercel reads. |
+| Deployments | `GET /v7/deployments` (newest 100) | Target, state, source (`git` or `cli`), commit and time of each; whether a Production deployment in state READY exists; and recent `main` commits lined up with their deployments. |
+| Production domain | Project domains, `GET /v4/aliases/{host}`, the serving deployment | Whether the host in `VERCEL_PRODUCTION_URL` is a domain of the project, which deployment serves it, its commit, and whether it was created with `DATABASE_URL`. |
+| Health and runtime log | `GET /health` twice while following the deployment's runtime log | The status of `/health` and, when it fails, the cause it can recognise (no `DATABASE_URL`, database unreachable, missing glibc, panic, and so on). |
+| Environment variables | `GET /v10/projects/{id}/env` | For variables the code reads: name, type and targets. Whether Preview shares Production's `DATABASE_URL`. |
+| Database migrations | The decrypted Production `DATABASE_URL`, then `psql` | Applied, failed, changed and missing versions against `crates/z-billing-store/migrations`, and whether the tables and columns the files create exist. |
+
+The run is green only when every section could be read and all expected migrations are applied. It is red when a credential fails or carries stray whitespace, a section cannot be read, the Root Directory is not the repository root, a migration is missing or failed, or a table or column a recorded migration creates is absent. The summary's **Result** section says which. Findings that do not stop a release by themselves, such as a migration applied from a file that has since changed, are listed there as "Worth a look".
+
+What it never does or prints, and why:
+
+- The repository is public, so run logs and summaries are public. The script echoes nothing from outside. A value from Vercel, the function's log or the database reaches the report only as a word from a fixed list, a yes/no, a count, a time, a commit SHA or deployment ID checked for its form, or a name that also exists in the checkout; anything else shows as "other" or "not shown". Response bodies, commands, domain names and branch names are not printed (branches are grouped as `main`, `aura/...`, `codex/...` or "another branch").
+- Deployment IDs are shortened and deployment URLs are left out, because an old deployment's URL would let anyone call old code.
+- Runtime log lines are matched against known failure signatures and only the fixed label of a match is printed. Lines it does not recognise are counted, not shown.
+- Environment variable values are never printed. The database URL is held in memory, passed to `psql` through its environment (not its arguments), and removed from every output line together with its host, user, password and database name. `psql`'s own messages are never printed; a failed connection is reported as a class (authentication, DNS, timeout, TLS).
+- The database is read in one transaction opened with `BEGIN TRANSACTION READ ONLY`, with a 15 second statement timeout, and rolled back.
+- A variable stored in Vercel as Secret (formerly Sensitive) is write-only: the API does not return its value. If `DATABASE_URL` is stored that way the report says so and the migrations section is not read. There is no other route to the database from GitHub, by design.
 
 ### Vercel Git deployments are disabled
 
