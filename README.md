@@ -76,6 +76,8 @@ curl http://localhost:8080/health
 
 ## API Reference
 
+The [operator billing runbook](docs/operator-billing-check.md) covers the test-only `/operator/billing-check` and the planned, separately gated `/operator/live-billing` for supervised real-money acceptance. They require isolated service instances and Stripe modes; passing staging does not prove a live purchase.
+
 See [docs/api.md](docs/api.md) for the full API reference.
 See [docs/cost-observability.md](docs/cost-observability.md) for the Mixpanel
 provider-cost and margin metric definitions.
