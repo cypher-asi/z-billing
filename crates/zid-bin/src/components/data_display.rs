@@ -17,7 +17,10 @@ pub fn kv_row(ui: &mut Ui, label: &str, value: &str) {
             .color(colors::TEXT_SECONDARY)
             .size(font_size::SMALL),
     );
-    ui.label(RichText::new(value).color(TEXT_PRIMARY).size(font_size::BODY));
+    ui.label(
+        RichText::new(value)
+            .color(TEXT_PRIMARY)
+            .size(font_size::BODY),
+    );
     ui.end_row();
 }
-

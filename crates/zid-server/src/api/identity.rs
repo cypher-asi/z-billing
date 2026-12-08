@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
 use zid_identity_core::{
-    CreateIdentityRequest as CoreCreateIdentityRequest, FreezeReason, IdentityCore,
-    IdentityStatus, MachineKey, RotationRequest,
+    CreateIdentityRequest as CoreCreateIdentityRequest, FreezeReason, IdentityCore, IdentityStatus,
+    MachineKey, RotationRequest,
 };
 
 use crate::{
@@ -139,7 +139,9 @@ pub async fn create_identity(
     let identity_signing_public_key = parse_hex_verifying_key(&req.identity_signing_public_key)?;
     let authorization_signature = parse_hex_signature(&req.authorization_signature)?;
     // The client-provided timestamp is part of the signed message.
-    let machine_key = req.machine_key.to_machine_key(req.identity_id, req.created_at)?;
+    let machine_key = req
+        .machine_key
+        .to_machine_key(req.identity_id, req.created_at)?;
 
     // Create identity request
     let create_request = CoreCreateIdentityRequest {
@@ -226,7 +228,7 @@ pub async fn freeze_identity(
         .get_identity(identity_id)
         .await
         .map_svc_err()?;
-    
+
     require_self_sovereign(&identity, "Freeze ceremony")?;
 
     // Parse freeze reason
@@ -281,7 +283,7 @@ pub async fn unfreeze_identity(
         .get_identity(identity_id)
         .await
         .map_svc_err()?;
-    
+
     require_self_sovereign(&identity, "Unfreeze ceremony")?;
 
     // Parse approvals
@@ -314,14 +316,15 @@ pub async fn recovery_ceremony(
         .get_identity(identity_id)
         .await
         .map_svc_err()?;
-    
+
     if identity.tier.is_managed() {
         return Err(ApiError::InvalidRequest(
             "Recovery ceremony requires self-sovereign identity. Managed identities use multi-method recovery via /v1/identity/recover endpoint.".to_string()
         ));
     }
 
-    let _new_identity_signing_public_key = parse_hex_verifying_key(&req.new_identity_signing_public_key)?;
+    let _new_identity_signing_public_key =
+        parse_hex_verifying_key(&req.new_identity_signing_public_key)?;
 
     // Parse approvals
     let approvals = parse_approvals(&req.approver_machine_ids, &req.approval_signatures)?;
@@ -357,10 +360,11 @@ pub async fn rotation_ceremony(
         .get_identity(identity_id)
         .await
         .map_svc_err()?;
-    
+
     require_self_sovereign(&identity, "Rotation ceremony")?;
 
-    let new_identity_signing_public_key = parse_hex_verifying_key(&req.new_identity_signing_public_key)?;
+    let new_identity_signing_public_key =
+        parse_hex_verifying_key(&req.new_identity_signing_public_key)?;
 
     // Rotation signature from the current identity signing key
     let rotation_signature_bytes = parse_hex_signature(&req.rotation_signature)?;
@@ -371,7 +375,7 @@ pub async fn rotation_ceremony(
         &new_identity_signing_public_key,
         &rotation_signature_bytes,
     )?;
-    
+
     // Parse approvals
     let approvals = parse_approvals(&req.approver_machine_ids, &req.approval_signatures)?;
 

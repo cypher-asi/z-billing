@@ -29,7 +29,9 @@ pub fn validate_email(email: &str) -> Result<String, ApiError> {
     let email = email.trim().to_lowercase();
 
     if email.is_empty() {
-        return Err(ApiError::InvalidRequest("Email address is required".to_string()));
+        return Err(ApiError::InvalidRequest(
+            "Email address is required".to_string(),
+        ));
     }
 
     // Use validator crate for RFC 5322 compliant validation
@@ -107,10 +109,7 @@ pub fn validate_password_strength(
             if suggestions.is_empty() {
                 "Password is too weak. Use a mix of letters, numbers, and symbols".to_string()
             } else {
-                format!(
-                    "Password is too weak. {}",
-                    suggestions.join(". ")
-                )
+                format!("Password is too weak. {}", suggestions.join(". "))
             }
         } else {
             "Password is too weak. Use a mix of letters, numbers, and symbols".to_string()
@@ -187,8 +186,8 @@ mod tests {
             "user@.com",
             "user..name@example.com", // Our custom check catches this
             ".user@example.com",      // Our custom check catches this
-            // Note: "user.@example.com" is technically valid per RFC 5322
-            // and accepted by the validator crate, so we don't test for it
+                                      // Note: "user.@example.com" is technically valid per RFC 5322
+                                      // and accepted by the validator crate, so we don't test for it
         ];
 
         for email in invalid_emails {
@@ -221,16 +220,15 @@ mod tests {
     #[test]
     fn test_weak_password() {
         // Common weak passwords
-        let weak_passwords = vec![
-            "password",
-            "12345678",
-            "qwertyui",
-            "aaaaaaaa",
-        ];
+        let weak_passwords = vec!["password", "12345678", "qwertyui", "aaaaaaaa"];
 
         for password in weak_passwords {
             let result = validate_password_strength(password, None);
-            assert!(result.is_err(), "Expected {} to be rejected as weak", password);
+            assert!(
+                result.is_err(),
+                "Expected {} to be rejected as weak",
+                password
+            );
         }
     }
 
@@ -245,7 +243,11 @@ mod tests {
 
         for password in strong_passwords {
             let result = validate_password_strength(password, None);
-            assert!(result.is_ok(), "Expected {} to be accepted as strong", password);
+            assert!(
+                result.is_ok(),
+                "Expected {} to be accepted as strong",
+                password
+            );
         }
     }
 

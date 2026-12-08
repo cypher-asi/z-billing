@@ -126,7 +126,9 @@ mod tests {
         };
 
         let json: serde_json::Value = serde_json::to_value(&body).unwrap();
-        let obj = json.as_object().expect("EnrollBody should serialize as a JSON object");
+        let obj = json
+            .as_object()
+            .expect("EnrollBody should serialize as a JSON object");
 
         let required_fields = [
             "machine_id",

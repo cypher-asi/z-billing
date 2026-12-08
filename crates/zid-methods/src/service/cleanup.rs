@@ -58,13 +58,17 @@ where
         let start = std::time::Instant::now();
         let current_time = current_timestamp();
 
-        debug!("Starting cleanup of expired data at timestamp {}", current_time);
+        debug!(
+            "Starting cleanup of expired data at timestamp {}",
+            current_time
+        );
 
         let nonces_removed = self.cleanup_expired_nonces(current_time).await?;
         let challenges_removed = self.cleanup_expired_challenges(current_time).await?;
         let oauth_states_removed = self.cleanup_expired_oauth_states(current_time).await?;
-        let opaque_login_states_removed =
-            self.cleanup_expired_opaque_login_states(current_time).await?;
+        let opaque_login_states_removed = self
+            .cleanup_expired_opaque_login_states(current_time)
+            .await?;
 
         let duration_ms = start.elapsed().as_millis() as u64;
 
@@ -91,7 +95,10 @@ where
                 "Cleanup completed"
             );
         } else {
-            debug!(duration_ms = stats.duration_ms, "Cleanup completed with no expired entries");
+            debug!(
+                duration_ms = stats.duration_ms,
+                "Cleanup completed with no expired entries"
+            );
         }
 
         Ok(stats)

@@ -5,12 +5,12 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use tracing::info;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 use zid_crypto::MachineKeyCapabilities;
 use zid_crypto::{current_timestamp, hkdf_derive_32};
 use zid_identity_core::{IdentityCore, MachineKey};
 use zid_policy::PolicyEngine;
 use zid_storage::Storage;
-use zeroize::Zeroizing;
 
 // Sub-modules
 mod cleanup;

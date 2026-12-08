@@ -246,14 +246,12 @@ impl<S: Storage> PersistentRateLimiter<S> {
 
             // Deserialize key (try bincode first since that's what we use to store)
             let key: Option<String> = bincode::deserialize(&key_bytes).ok();
-            
+
             if let Some(key) = key {
                 cache.insert(key, state);
                 loaded += 1;
             } else {
-                tracing::debug!(
-                    "Failed to deserialize rate limit key, skipping"
-                );
+                tracing::debug!("Failed to deserialize rate limit key, skipping");
             }
         }
 
@@ -372,7 +370,11 @@ impl<S: Storage> PersistentRateLimiter<S> {
 
     /// Persist state to storage
     async fn persist_state(&self, key: &str, state: &LimitState) {
-        if let Err(e) = self.storage.put(CF_RATE_LIMITS, &key.to_string(), state).await {
+        if let Err(e) = self
+            .storage
+            .put(CF_RATE_LIMITS, &key.to_string(), state)
+            .await
+        {
             tracing::warn!(
                 key = key,
                 error = %e,
@@ -435,7 +437,8 @@ impl<S: Storage + 'static> AsyncRateLimiter for PersistentRateLimiter<S> {
         max_attempts: u32,
         current_time: u64,
     ) -> Option<RateLimit> {
-        self.check(key, window_seconds, max_attempts, current_time).await
+        self.check(key, window_seconds, max_attempts, current_time)
+            .await
     }
 
     async fn record_failure_async(
@@ -445,7 +448,8 @@ impl<S: Storage + 'static> AsyncRateLimiter for PersistentRateLimiter<S> {
         max_attempts: u32,
         current_time: u64,
     ) {
-        self.record_failure(key, window_seconds, max_attempts, current_time).await
+        self.record_failure(key, window_seconds, max_attempts, current_time)
+            .await
     }
 
     async fn reset_async(&self, key: &str) {

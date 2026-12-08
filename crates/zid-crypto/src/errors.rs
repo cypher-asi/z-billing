@@ -78,7 +78,6 @@ pub enum CryptoError {
     /// Deserialization error
     #[error("Deserialization error: {0}")]
     DeserializationError(String),
-
 }
 
 /// Result type for cryptographic operations

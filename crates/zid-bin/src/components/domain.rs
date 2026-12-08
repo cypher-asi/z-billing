@@ -1,9 +1,9 @@
 use egui::{RichText, Ui};
 use uuid::Uuid;
 
-use crate::state::*;
 use super::tokens::{self, colors, font_size, spacing};
-use super::{buttons, labels, layout, data_display, feedback, inputs};
+use super::{buttons, data_display, feedback, inputs, labels, layout};
+use crate::state::*;
 
 pub fn identity_badge(ui: &mut Ui, identity: &IdentityViewModel) {
     layout::card_frame().show(ui, |ui| {

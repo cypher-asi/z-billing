@@ -224,14 +224,8 @@ where
         ip_address: String,
         user_agent: String,
     ) -> Result<()> {
-        self.revoke_machine_key_internal(
-            machine_id,
-            revoked_by,
-            reason,
-            ip_address,
-            user_agent,
-        )
-        .await
+        self.revoke_machine_key_internal(machine_id, revoked_by, reason, ip_address, user_agent)
+            .await
     }
 
     async fn rotate_neural_key(&self, request: RotationRequest) -> Result<()> {

@@ -11,7 +11,7 @@ mod helpers;
 mod types;
 
 pub use handlers::{
-    complete_oauth_identity, complete_wallet_identity,
-    create_email_identity_init, create_email_identity_finish,
-    get_tier_status, initiate_oauth_identity, initiate_wallet_identity, upgrade_identity,
+    complete_oauth_identity, complete_wallet_identity, create_email_identity_finish,
+    create_email_identity_init, get_tier_status, initiate_oauth_identity, initiate_wallet_identity,
+    upgrade_identity,
 };

@@ -166,8 +166,7 @@ impl ZeroIdApp {
                     egui::Sense::click_and_drag(),
                 );
                 if !on_resize_edge && title_resp.drag_started_by(egui::PointerButton::Primary) {
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
                 if title_resp.double_clicked() {
                     ui.ctx()
@@ -189,8 +188,7 @@ impl ZeroIdApp {
 
     fn render_window_buttons(ui: &mut egui::Ui, maximized: bool) {
         if title_bar_icon(ui, egui_phosphor::regular::X, false).clicked() {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Close);
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         let max_icon = if maximized {
             egui_phosphor::regular::CORNERS_IN
@@ -224,8 +222,7 @@ impl ZeroIdApp {
         );
         if let Some((press_origin, current)) = drag {
             if title_bar_rect.contains(press_origin) && press_origin.distance(current) > 4.0 {
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
         }
     }
@@ -260,12 +257,8 @@ impl ZeroIdApp {
         let cursor = match dir {
             ResizeDirection::North | ResizeDirection::South => egui::CursorIcon::ResizeVertical,
             ResizeDirection::East | ResizeDirection::West => egui::CursorIcon::ResizeHorizontal,
-            ResizeDirection::NorthWest | ResizeDirection::SouthEast => {
-                egui::CursorIcon::ResizeNwSe
-            }
-            ResizeDirection::NorthEast | ResizeDirection::SouthWest => {
-                egui::CursorIcon::ResizeNeSw
-            }
+            ResizeDirection::NorthWest | ResizeDirection::SouthEast => egui::CursorIcon::ResizeNwSe,
+            ResizeDirection::NorthEast | ResizeDirection::SouthWest => egui::CursorIcon::ResizeNeSw,
         };
         ctx.set_cursor_icon(cursor);
 
@@ -372,16 +365,14 @@ impl ZeroIdApp {
                     }
                 });
             }
-            ConfirmAction::DeleteProfile(name) => {
-                match self.state.storage.delete_profile(&name) {
-                    Ok(()) => {
-                        let _ = self.state.tx.send(AppMessage::ProfileDeleted(name));
-                    }
-                    Err(e) => {
-                        let _ = self.state.tx.send(AppMessage::Error(e));
-                    }
+            ConfirmAction::DeleteProfile(name) => match self.state.storage.delete_profile(&name) {
+                Ok(()) => {
+                    let _ = self.state.tx.send(AppMessage::ProfileDeleted(name));
                 }
-            }
+                Err(e) => {
+                    let _ = self.state.tx.send(AppMessage::Error(e));
+                }
+            },
             ConfirmAction::Logout => {
                 let tx = self.state.tx.clone();
                 let client = self.state.http_client.clone();
@@ -461,16 +452,12 @@ fn render_nav_panel(ctx: &egui::Context, state: &mut AppState) {
             }
 
             let target_y = active_y;
-            let anim_y = ui.ctx().animate_value_with_time(
-                egui::Id::new("nav_indicator_y"),
-                target_y,
-                0.15,
-            );
-            let anim_h = ui.ctx().animate_value_with_time(
-                egui::Id::new("nav_indicator_h"),
-                active_h,
-                0.15,
-            );
+            let anim_y =
+                ui.ctx()
+                    .animate_value_with_time(egui::Id::new("nav_indicator_y"), target_y, 0.15);
+            let anim_h =
+                ui.ctx()
+                    .animate_value_with_time(egui::Id::new("nav_indicator_h"), active_h, 0.15);
 
             let indicator_rect = egui::Rect::from_min_size(
                 egui::pos2(panel_rect.min.x, anim_y),

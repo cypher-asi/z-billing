@@ -69,8 +69,8 @@ impl LocalStorage {
         let entries = fs::read_dir(&profiles_dir)
             .map_err(|e| AppError::StorageError(format!("Cannot read profiles dir: {e}")))?;
         for entry in entries {
-            let entry = entry
-                .map_err(|e| AppError::StorageError(format!("Cannot read entry: {e}")))?;
+            let entry =
+                entry.map_err(|e| AppError::StorageError(format!("Cannot read entry: {e}")))?;
             if entry.path().is_dir() {
                 if let Some(name) = entry.file_name().to_str() {
                     names.push(name.to_string());
@@ -156,9 +156,8 @@ impl LocalStorage {
         let content = fs::read_to_string(path).map_err(|e| {
             AppError::StorageError(format!("Failed to read {}: {e}", path.display()))
         })?;
-        serde_json::from_str(&content).map_err(|e| {
-            AppError::StorageError(format!("Failed to parse {}: {e}", path.display()))
-        })
+        serde_json::from_str(&content)
+            .map_err(|e| AppError::StorageError(format!("Failed to parse {}: {e}", path.display())))
     }
 
     pub fn write_json<T: Serialize>(&self, path: &PathBuf, data: &T) -> Result<(), AppError> {

@@ -28,8 +28,9 @@ pub fn canonicalize_identity_creation_message(
     machine_public_key: &[u8],
     created_at: u64,
 ) -> Vec<u8> {
-    let mut message =
-        Vec::with_capacity(1 + 16 + 4 + identity_verifying_key.len() + 16 + 4 + machine_public_key.len() + 8);
+    let mut message = Vec::with_capacity(
+        1 + 16 + 4 + identity_verifying_key.len() + 16 + 4 + machine_public_key.len() + 8,
+    );
     message.push(MESSAGE_VERSION);
     message.extend_from_slice(identity_id.as_bytes());
     push_blob(&mut message, identity_verifying_key);
@@ -83,7 +84,13 @@ mod tests {
     #[test]
     fn identity_creation_message_has_expected_layout() {
         let (identity_id, machine_id) = (Uuid::new_v4(), Uuid::new_v4());
-        let message = canonicalize_identity_creation_message(&identity_id, &[1u8; 10], &machine_id, &[2u8; 20], 7);
+        let message = canonicalize_identity_creation_message(
+            &identity_id,
+            &[1u8; 10],
+            &machine_id,
+            &[2u8; 20],
+            7,
+        );
         assert_eq!(message.len(), 1 + 16 + 4 + 10 + 16 + 4 + 20 + 8);
         assert_eq!(message[0], MESSAGE_VERSION);
         assert_eq!(&message[17..21], &10u32.to_be_bytes());
@@ -93,8 +100,20 @@ mod tests {
     #[test]
     fn length_prefixes_keep_field_boundaries_unambiguous() {
         let (identity_id, machine_id) = (Uuid::new_v4(), Uuid::new_v4());
-        let a = canonicalize_identity_creation_message(&identity_id, &[1u8; 10], &machine_id, &[2u8; 20], 7);
-        let b = canonicalize_identity_creation_message(&identity_id, &[1u8; 11], &machine_id, &[2u8; 19], 7);
+        let a = canonicalize_identity_creation_message(
+            &identity_id,
+            &[1u8; 10],
+            &machine_id,
+            &[2u8; 20],
+            7,
+        );
+        let b = canonicalize_identity_creation_message(
+            &identity_id,
+            &[1u8; 11],
+            &machine_id,
+            &[2u8; 19],
+            7,
+        );
         assert_ne!(a, b);
     }
 

@@ -238,8 +238,7 @@ fn display_user_shards(shards: &[ShamirShare]) -> Result<()> {
     );
     println!(
         "{}",
-        "║                                                                       ║"
-            .red()
+        "║                                                                       ║".red()
     );
     println!(
         "{}",
@@ -249,23 +248,19 @@ fn display_user_shards(shards: &[ShamirShare]) -> Result<()> {
     );
     println!(
         "{}",
-        "║  Store these shards in separate secure locations for RECOVERY.        ║"
-            .white()
+        "║  Store these shards in separate secure locations for RECOVERY.        ║".white()
     );
     println!(
         "{}",
-        "║  Any 3 shards can recover your identity if you lose this device.      ║"
-            .white()
+        "║  Any 3 shards can recover your identity if you lose this device.      ║".white()
     );
     println!(
         "{}",
-        "╠═══════════════════════════════════════════════════════════════════════╣"
-            .red()
+        "╠═══════════════════════════════════════════════════════════════════════╣".red()
     );
     println!(
         "{}",
-        "║                                                                       ║"
-            .red()
+        "║                                                                       ║".red()
     );
 
     // Display each shard
@@ -276,8 +271,7 @@ fn display_user_shards(shards: &[ShamirShare]) -> Result<()> {
     );
     println!(
         "{}",
-        "║                                                                       ║"
-            .red()
+        "║                                                                       ║".red()
     );
     println!(
         "{}  {}",
@@ -286,8 +280,7 @@ fn display_user_shards(shards: &[ShamirShare]) -> Result<()> {
     );
     println!(
         "{}",
-        "║                                                                       ║"
-            .red()
+        "║                                                                       ║".red()
     );
     println!(
         "{}  {}",
@@ -296,13 +289,11 @@ fn display_user_shards(shards: &[ShamirShare]) -> Result<()> {
     );
     println!(
         "{}",
-        "║                                                                       ║"
-            .red()
+        "║                                                                       ║".red()
     );
     println!(
         "{}",
-        "╠═══════════════════════════════════════════════════════════════════════╣"
-            .red()
+        "╠═══════════════════════════════════════════════════════════════════════╣".red()
     );
     println!(
         "{}",

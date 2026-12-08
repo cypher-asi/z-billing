@@ -52,7 +52,10 @@ pub async fn recover(
 
     let response: CeremonyResponse = client.post("/v1/identity/recovery", &body).await?;
     if !response.success {
-        return Err(AppError::CryptoError(format!("Recovery failed: {}", response.message)));
+        return Err(AppError::CryptoError(format!(
+            "Recovery failed: {}",
+            response.message
+        )));
     }
     Ok(RecoveredMachine { machine_id, keys })
 }
@@ -79,14 +82,19 @@ mod tests {
         };
 
         let json: serde_json::Value = serde_json::to_value(&body).unwrap();
-        let obj = json.as_object().expect("RecoveryBody should serialize as a JSON object");
+        let obj = json
+            .as_object()
+            .expect("RecoveryBody should serialize as a JSON object");
         for field in [
             "new_identity_signing_public_key",
             "machine_key",
             "approver_machine_ids",
             "approval_signatures",
         ] {
-            assert!(obj.contains_key(field), "RecoveryBody is missing field '{field}'");
+            assert!(
+                obj.contains_key(field),
+                "RecoveryBody is missing field '{field}'"
+            );
         }
         assert_eq!(obj.len(), 4);
     }

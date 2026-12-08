@@ -8,11 +8,8 @@ use zid_policy::PolicyEngineImpl;
 use zid_storage::RocksDbStorage;
 
 // Helper to create a test service
-fn create_test_service() -> IdentityCoreService<
-    PolicyEngineImpl<RocksDbStorage>,
-    MockEventPublisher,
-    RocksDbStorage,
-> {
+fn create_test_service(
+) -> IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MockEventPublisher, RocksDbStorage> {
     let storage = Arc::new(RocksDbStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
     let events = Arc::new(MockEventPublisher);
@@ -21,7 +18,11 @@ fn create_test_service() -> IdentityCoreService<
 
 // Helper to create a test identity
 async fn create_test_identity(
-    service: &IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MockEventPublisher, RocksDbStorage>,
+    service: &IdentityCoreService<
+        PolicyEngineImpl<RocksDbStorage>,
+        MockEventPublisher,
+        RocksDbStorage,
+    >,
 ) -> Uuid {
     let request = super::test_support::create_identity_request();
     let identity_id = request.identity_id;
@@ -106,10 +107,7 @@ async fn test_list_namespaces_returns_all_memberships() {
         .get(zid_storage::CF_NAMESPACES_BY_IDENTITY, &index_key)
         .await
         .unwrap();
-    assert!(
-        index_exists.is_some(),
-        "Index entry for ns1 should exist"
-    );
+    assert!(index_exists.is_some(), "Index entry for ns1 should exist");
 
     let namespaces = service.list_namespaces_internal(owner_id).await.unwrap();
 

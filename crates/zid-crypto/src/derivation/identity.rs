@@ -65,7 +65,8 @@ mod tests {
     #[test]
     fn test_derive_managed_identity_signing_keypair() {
         let (vk_bytes, isk) =
-            derive_managed_identity_signing_keypair(&[42u8; 32], "oauth:google", "user-123").unwrap();
+            derive_managed_identity_signing_keypair(&[42u8; 32], "oauth:google", "user-123")
+                .unwrap();
         assert_eq!(vk_bytes.len(), IDENTITY_VERIFYING_KEY_SIZE);
         assert_signs(&vk_bytes, &isk);
     }
@@ -73,16 +74,20 @@ mod tests {
     #[test]
     fn test_managed_identity_derivation_is_deterministic() {
         let key = [42u8; 32];
-        let (vk1, _) = derive_managed_identity_signing_keypair(&key, "email", "user@example.com").unwrap();
-        let (vk2, _) = derive_managed_identity_signing_keypair(&key, "email", "user@example.com").unwrap();
+        let (vk1, _) =
+            derive_managed_identity_signing_keypair(&key, "email", "user@example.com").unwrap();
+        let (vk2, _) =
+            derive_managed_identity_signing_keypair(&key, "email", "user@example.com").unwrap();
         assert_eq!(vk1, vk2);
     }
 
     #[test]
     fn test_managed_identity_different_methods() {
         let key = [42u8; 32];
-        let (pk_google, _) = derive_managed_identity_signing_keypair(&key, "oauth:google", "user-123").unwrap();
-        let (pk_email, _) = derive_managed_identity_signing_keypair(&key, "email", "user@test.com").unwrap();
+        let (pk_google, _) =
+            derive_managed_identity_signing_keypair(&key, "oauth:google", "user-123").unwrap();
+        let (pk_email, _) =
+            derive_managed_identity_signing_keypair(&key, "email", "user@test.com").unwrap();
         assert_ne!(pk_google, pk_email);
     }
 }

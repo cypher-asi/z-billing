@@ -122,13 +122,8 @@ where
         }
 
         Self::validate_revocation_permission(&machine, revoked_by)?;
-        self.evaluate_revocation_policy(
-            &machine,
-            machine_id,
-            &ip_address,
-            &user_agent,
-        )
-        .await?;
+        self.evaluate_revocation_policy(&machine, machine_id, &ip_address, &user_agent)
+            .await?;
         self.persist_revocation(machine_id, &mut machine, &reason)
             .await
     }
@@ -304,8 +299,14 @@ where
             .unwrap_or(50);
 
         // Fetch entity states for policy evaluation
-        let identity: Option<Identity> = self.storage.get(CF_IDENTITIES, &machine.identity_id).await?;
-        let namespace: Option<Namespace> = self.storage.get(CF_NAMESPACES, &machine.namespace_id).await?;
+        let identity: Option<Identity> = self
+            .storage
+            .get(CF_IDENTITIES, &machine.identity_id)
+            .await?;
+        let namespace: Option<Namespace> = self
+            .storage
+            .get(CF_NAMESPACES, &machine.namespace_id)
+            .await?;
 
         let policy_context = zid_policy::PolicyContext {
             identity_id: machine.identity_id,

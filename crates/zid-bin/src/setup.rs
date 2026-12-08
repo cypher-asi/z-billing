@@ -6,28 +6,26 @@ use crate::service::onboarding;
 use crate::state::*;
 
 pub fn render(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Handle) {
-    if let Page::Onboarding(step) = &state.current_page { match step {
-        OnboardingStep::Welcome => render_welcome(ui, state),
-        OnboardingStep::CreateIdentity(step) => {
-            render_create(ui, state, step.clone(), rt);
+    if let Page::Onboarding(step) = &state.current_page {
+        match step {
+            OnboardingStep::Welcome => render_welcome(ui, state),
+            OnboardingStep::CreateIdentity(step) => {
+                render_create(ui, state, step.clone(), rt);
+            }
+            OnboardingStep::RecoverIdentity(step) => {
+                render_recover(ui, state, step.clone(), rt);
+            }
+            OnboardingStep::Login(step) => {
+                render_login(ui, state, step.clone(), rt);
+            }
         }
-        OnboardingStep::RecoverIdentity(step) => {
-            render_recover(ui, state, step.clone(), rt);
-        }
-        OnboardingStep::Login(step) => {
-            render_login(ui, state, step.clone(), rt);
-        }
-    } }
+    }
 }
 
 fn render_welcome(ui: &mut Ui, state: &mut AppState) {
     layout::auth_screen_panel(ui, 500.0, |ui| {
         ui.add_space(60.0);
-        ui.label(
-            RichText::new("ZERO-ID")
-                .size(24.0)
-                .color(colors::ACCENT),
-        );
+        ui.label(RichText::new("ZERO-ID").size(24.0).color(colors::ACCENT));
         ui.add_space(spacing::MD);
         labels::field_label(ui, "Self-sovereign identity, post-quantum ready");
         ui.add_space(spacing::XXXL);
@@ -242,12 +240,7 @@ fn render_authenticating(ui: &mut Ui) {
 
 // --- Create Identity ---
 
-fn render_create(
-    ui: &mut Ui,
-    state: &mut AppState,
-    step: CreateStep,
-    rt: &tokio::runtime::Handle,
-) {
+fn render_create(ui: &mut Ui, state: &mut AppState, step: CreateStep, rt: &tokio::runtime::Handle) {
     layout::auth_screen_panel(ui, 600.0, |ui| {
         let step_idx = match &step {
             CreateStep::Generating => 0,
@@ -291,9 +284,8 @@ fn render_create_passphrase(ui: &mut Ui, state: &mut AppState, rt: &tokio::runti
                 let tx = state.tx.clone();
                 let client = state.http_client.clone();
 
-                state.current_page = Page::Onboarding(OnboardingStep::CreateIdentity(
-                    CreateStep::Generating,
-                ));
+                state.current_page =
+                    Page::Onboarding(OnboardingStep::CreateIdentity(CreateStep::Generating));
 
                 rt.spawn(async move {
                     match onboarding::create_identity(&client, &passphrase).await {
@@ -348,7 +340,11 @@ fn render_shard_backup(ui: &mut Ui, state: &mut AppState) {
     );
 
     ui.add_space(spacing::XL);
-    if buttons::action_button(ui, "Continue to Dashboard", state.create_shards_acknowledged) {
+    if buttons::action_button(
+        ui,
+        "Continue to Dashboard",
+        state.create_shards_acknowledged,
+    ) {
         state.create_passphrase.clear();
         state.create_passphrase_confirm.clear();
         state.create_user_shards.clear();
@@ -407,10 +403,9 @@ fn render_enter_shards(ui: &mut Ui, state: &mut AppState) {
         ui.add_space(spacing::SM);
     }
 
-    if state.recovery_shard_inputs.len() < 5
-        && buttons::std_button(ui, "+ Add another shard") {
-            state.recovery_shard_inputs.push(String::new());
-        }
+    if state.recovery_shard_inputs.len() < 5 && buttons::std_button(ui, "+ Add another shard") {
+        state.recovery_shard_inputs.push(String::new());
+    }
 
     let valid_count = state
         .recovery_shard_inputs
@@ -425,9 +420,8 @@ fn render_enter_shards(ui: &mut Ui, state: &mut AppState) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if buttons::action_button(ui, "Begin Recovery", valid_count >= 3) {
-                state.current_page = Page::Onboarding(OnboardingStep::RecoverIdentity(
-                    RecoverStep::NewPassphrase,
-                ));
+                state.current_page =
+                    Page::Onboarding(OnboardingStep::RecoverIdentity(RecoverStep::NewPassphrase));
             }
         });
     });
@@ -456,9 +450,8 @@ fn render_new_passphrase(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime:
     ui.add_space(spacing::XL);
     ui.horizontal(|ui| {
         if buttons::std_button(ui, "Back") {
-            state.current_page = Page::Onboarding(OnboardingStep::RecoverIdentity(
-                RecoverStep::EnterShards,
-            ));
+            state.current_page =
+                Page::Onboarding(OnboardingStep::RecoverIdentity(RecoverStep::EnterShards));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if buttons::action_button(ui, "Recover", valid) {
@@ -479,9 +472,7 @@ fn start_recovery(state: &mut AppState, rt: &tokio::runtime::Handle) {
     let tx = state.tx.clone();
     let client = state.http_client.clone();
 
-    state.current_page = Page::Onboarding(OnboardingStep::RecoverIdentity(
-        RecoverStep::Recovering,
-    ));
+    state.current_page = Page::Onboarding(OnboardingStep::RecoverIdentity(RecoverStep::Recovering));
 
     rt.spawn(async move {
         match onboarding::recover_identity(&client, &shard_hexes, &passphrase).await {

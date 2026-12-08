@@ -12,8 +12,8 @@ use zid_crypto::{
 
 use super::create_http_client;
 use crate::storage::{
-    device_machine_capabilities, load_and_reconstruct_neural_key, load_credentials, load_session, prompt_neural_shard,
-    prompt_passphrase,
+    device_machine_capabilities, load_and_reconstruct_neural_key, load_credentials, load_session,
+    prompt_neural_shard, prompt_passphrase,
 };
 use crate::types::{EnrollMachineResponse, ListMachinesResponse};
 

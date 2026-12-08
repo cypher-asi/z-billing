@@ -18,7 +18,6 @@ pub struct ChallengeResponse {
 
     /// Machine signature (zid ML-DSA-87, machine-challenge purpose) of the canonical challenge
     pub signature: Vec<u8>,
-
 }
 
 /// Authentication result
@@ -137,8 +136,6 @@ pub struct EmailRegisterFinishRequest {
     pub namespace_name: Option<String>,
 }
 
-
-
 /// OAuth provider
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -208,7 +205,6 @@ pub struct WalletSignature {
 
     /// SECP256k1 signature (65 bytes: r, s, v)
     pub signature: Vec<u8>,
-
 }
 
 /// Wallet blockchain types
@@ -241,7 +237,9 @@ impl WalletType {
     /// Convert to auth method type
     pub fn to_auth_method_type(&self) -> AuthMethodType {
         match self {
-            Self::Ethereum | Self::Polygon | Self::Arbitrum | Self::Base => AuthMethodType::WalletEvm,
+            Self::Ethereum | Self::Polygon | Self::Arbitrum | Self::Base => {
+                AuthMethodType::WalletEvm
+            }
             Self::Solana => AuthMethodType::WalletSolana,
         }
     }
@@ -311,10 +309,7 @@ impl AuthMethodType {
 
     /// Check if this is an OAuth method
     pub fn is_oauth(&self) -> bool {
-        matches!(
-            self,
-            Self::OAuthGoogle | Self::OAuthX | Self::OAuthEpic
-        )
+        matches!(self, Self::OAuthGoogle | Self::OAuthX | Self::OAuthEpic)
     }
 
     /// Check if this is a wallet method

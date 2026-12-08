@@ -58,7 +58,10 @@ impl HttpClient {
         format!("{}{}", self.base_url, path)
     }
 
-    async fn handle_response<T: DeserializeOwned>(&self, response: Response) -> Result<T, AppError> {
+    async fn handle_response<T: DeserializeOwned>(
+        &self,
+        response: Response,
+    ) -> Result<T, AppError> {
         let status = response.status();
 
         if status == StatusCode::TOO_MANY_REQUESTS {

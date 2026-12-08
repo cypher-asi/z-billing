@@ -2,9 +2,9 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 use zid_crypto::{
     canonicalize_enrollment_message, canonicalize_identity_creation_message,
-    derive_identity_signing_keypair, derive_machine_keypair, generate_neural_key,
-    sign_as_identity, sign_as_machine, IdentitySigningKey, MachineKeyCapabilities,
-    MachineKeyPair, NeuralKey, ShamirShare, SignaturePurpose,
+    derive_identity_signing_keypair, derive_machine_keypair, generate_neural_key, sign_as_identity,
+    sign_as_machine, IdentitySigningKey, MachineKeyCapabilities, MachineKeyPair, NeuralKey,
+    ShamirShare, SignaturePurpose,
 };
 
 use crate::error::AppError;
@@ -155,8 +155,7 @@ pub fn decrypt_shard(
     aad.extend_from_slice(identity_id.as_bytes());
     aad.push(shard_index);
 
-    zid_crypto::decrypt(kek, ciphertext, nonce, &aad)
-        .map_err(|_| AppError::PassphraseIncorrect)
+    zid_crypto::decrypt(kek, ciphertext, nonce, &aad).map_err(|_| AppError::PassphraseIncorrect)
 }
 
 pub fn encrypt_device_root(

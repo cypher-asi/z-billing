@@ -33,8 +33,12 @@ pub fn section(ui: &mut Ui, heading: &str, content: impl FnOnce(&mut Ui)) {
         egui::pos2(avail.left() + 1.0, resp.rect.top()),
         egui::pos2(avail.right() - 1.0, resp.rect.bottom()),
     );
-    ui.painter()
-        .rect_stroke(border_rect, 0.0, tokens::border_stroke(), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(
+        border_rect,
+        0.0,
+        tokens::border_stroke(),
+        egui::StrokeKind::Inside,
+    );
 
     ui.set_clip_rect(prev_clip);
     ui.add_space(spacing::MD);
@@ -89,8 +93,12 @@ pub fn section_with_action(
         egui::pos2(avail.left() + 1.0, resp.rect.top()),
         egui::pos2(avail.right() - 1.0, resp.rect.bottom()),
     );
-    ui.painter()
-        .rect_stroke(border_rect, 0.0, tokens::border_stroke(), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(
+        border_rect,
+        0.0,
+        tokens::border_stroke(),
+        egui::StrokeKind::Inside,
+    );
 
     ui.set_clip_rect(prev_clip);
     ui.add_space(spacing::MD);
@@ -149,7 +157,10 @@ pub fn danger_frame(ui: &mut Ui, text: &str) {
 pub fn frozen_banner(ui: &mut Ui, reason: &str) {
     let frame = egui::Frame::new()
         .fill(super::tokens::DANGER.linear_multiply(0.1))
-        .inner_margin(egui::Margin::symmetric(spacing::XL as i8, spacing::MD as i8))
+        .inner_margin(egui::Margin::symmetric(
+            spacing::XL as i8,
+            spacing::MD as i8,
+        ))
         .corner_radius(0.0)
         .stroke(egui::Stroke::new(1.0_f32, super::tokens::DANGER));
 
@@ -190,10 +201,7 @@ pub fn page_header(ui: &mut Ui, _title: &str, action: Option<(&str, bool)>) -> b
     clicked
 }
 
-pub fn confirm_dialog(
-    ui: &mut Ui,
-    dialog: &crate::state::ConfirmDialogState,
-) -> (bool, bool) {
+pub fn confirm_dialog(ui: &mut Ui, dialog: &crate::state::ConfirmDialogState) -> (bool, bool) {
     let mut confirmed = false;
     let mut closed = false;
 
@@ -259,7 +267,10 @@ pub fn toast_area(ctx: &egui::Context, toasts: &[crate::state::ToastMessage]) {
                 };
                 let frame = egui::Frame::new()
                     .fill(colors::SURFACE_DARK)
-                    .inner_margin(egui::Margin::symmetric(spacing::LG as i8, spacing::MD as i8))
+                    .inner_margin(egui::Margin::symmetric(
+                        spacing::LG as i8,
+                        spacing::MD as i8,
+                    ))
                     .corner_radius(0.0)
                     .stroke(egui::Stroke::new(1.0_f32, color.linear_multiply(0.5)));
                 frame.show(ui, |ui| {

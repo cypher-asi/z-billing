@@ -180,9 +180,12 @@ pub async fn recover_identity(
         passphrase,
     )?;
 
-    let session =
-        session::login_machine(client, &recovered.machine_id, &recovered.keys.machine_keypair)
-            .await?;
+    let session = session::login_machine(
+        client,
+        &recovered.machine_id,
+        &recovered.keys.machine_keypair,
+    )
+    .await?;
     Ok(OnboardingOutcome {
         identity: self_sovereign_view(identity_id, chrono::Utc::now().to_rfc3339()),
         stored_session: stored_session(&session),

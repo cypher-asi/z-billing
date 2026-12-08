@@ -22,8 +22,11 @@ impl zid_identity_core::EventPublisher for MockIdentityCoreEventPublisher {
     }
 }
 
-pub type TestIdentityService =
-    IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MockIdentityCoreEventPublisher, RocksDbStorage>;
+pub type TestIdentityService = IdentityCoreService<
+    PolicyEngineImpl<RocksDbStorage>,
+    MockIdentityCoreEventPublisher,
+    RocksDbStorage,
+>;
 
 /// Helper to create test storage
 pub fn create_test_storage() -> (Arc<RocksDbStorage>, TempDir) {
@@ -108,9 +111,12 @@ pub async fn create_test_identity_with_machine(
         &machine_key.public_key,
         now,
     );
-    let authorization_signature =
-        sign_as_identity(&identity_signing_key, SignaturePurpose::IdentityCreation, &message)
-            .unwrap();
+    let authorization_signature = sign_as_identity(
+        &identity_signing_key,
+        SignaturePurpose::IdentityCreation,
+        &message,
+    )
+    .unwrap();
 
     let request = CreateIdentityRequest {
         identity_id,

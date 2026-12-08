@@ -20,9 +20,8 @@ use zid_crypto::{
 };
 use zid_policy::PolicyEngine;
 use zid_storage::{
-    traits::BatchExt, Storage, CF_IDENTITIES,
-    CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES,
-    CF_NAMESPACES_BY_IDENTITY,
+    traits::BatchExt, Storage, CF_IDENTITIES, CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_MACHINE_KEYS,
+    CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES, CF_NAMESPACES_BY_IDENTITY,
 };
 
 use super::IdentityCoreService;
@@ -87,7 +86,8 @@ where
         );
 
         // Generate deterministic identity_id from method type + id
-        let identity_id = Self::derive_managed_identity_id(&request.method_type, &request.method_id);
+        let identity_id =
+            Self::derive_managed_identity_id(&request.method_type, &request.method_id);
 
         // Check if identity already exists
         if let Ok(existing) = self.get_identity_internal(identity_id).await {
@@ -168,11 +168,10 @@ where
         ikm.extend_from_slice(method_type.as_bytes());
         ikm.extend_from_slice(method_id.as_bytes());
 
-        let hash = hkdf_derive_32(&ikm, b"cypher:managed:identity-id:v1")
-            .unwrap_or_else(|_| {
-                // Deterministic fallback using BLAKE3 if HKDF fails
-                zid_crypto::blake3_hash(&ikm)
-            });
+        let hash = hkdf_derive_32(&ikm, b"cypher:managed:identity-id:v1").unwrap_or_else(|_| {
+            // Deterministic fallback using BLAKE3 if HKDF fails
+            zid_crypto::blake3_hash(&ikm)
+        });
 
         // Use first 16 bytes as UUID
         let mut uuid_bytes = [0u8; 16];
@@ -184,11 +183,14 @@ where
     fn derive_virtual_machine_id(identity_id: Uuid) -> Uuid {
         use zid_crypto::hkdf_derive_32;
 
-        let hash = hkdf_derive_32(identity_id.as_bytes(), b"cypher:managed:virtual-machine-id:v1")
-            .unwrap_or_else(|_| {
-                // Deterministic fallback using BLAKE3 if HKDF fails
-                zid_crypto::blake3_hash(identity_id.as_bytes())
-            });
+        let hash = hkdf_derive_32(
+            identity_id.as_bytes(),
+            b"cypher:managed:virtual-machine-id:v1",
+        )
+        .unwrap_or_else(|_| {
+            // Deterministic fallback using BLAKE3 if HKDF fails
+            zid_crypto::blake3_hash(identity_id.as_bytes())
+        });
 
         let mut uuid_bytes = [0u8; 16];
         uuid_bytes.copy_from_slice(&hash[..16]);

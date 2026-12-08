@@ -63,10 +63,7 @@ pub async fn link_wallet(
     })
 }
 
-pub async fn initiate_oauth(
-    client: &HttpClient,
-    provider: &str,
-) -> Result<String, AppError> {
+pub async fn initiate_oauth(client: &HttpClient, provider: &str) -> Result<String, AppError> {
     #[derive(Deserialize)]
     struct Resp {
         authorization_url: String,

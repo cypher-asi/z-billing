@@ -9,9 +9,8 @@ use zid_crypto::{
 };
 use zid_policy::PolicyEngine;
 use zid_storage::{
-    traits::BatchExt, Storage, CF_IDENTITIES,
-    CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES,
-    CF_NAMESPACES_BY_IDENTITY,
+    traits::BatchExt, Storage, CF_IDENTITIES, CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_MACHINE_KEYS,
+    CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES, CF_NAMESPACES_BY_IDENTITY,
 };
 
 use super::IdentityCoreService;
@@ -148,11 +147,7 @@ where
         let namespace: Option<Namespace> = self.storage.get(CF_NAMESPACES, &namespace_id).await?;
 
         // Get reputation score from policy engine
-        let reputation_score = self
-            .policy
-            .get_reputation(identity_id)
-            .await
-            .unwrap_or(50);
+        let reputation_score = self.policy.get_reputation(identity_id).await.unwrap_or(50);
 
         // Convert identity status to policy IdentityStatus
         let identity_status = identity.as_ref().map(|i| match i.status {
@@ -209,7 +204,7 @@ where
             identity_signing_public_key: request.identity_signing_public_key.clone(),
             status: IdentityStatus::Active,
             tier: IdentityTier::SelfSovereign, // Traditional creation is self-sovereign
-            neural_key_commitment: None, // TODO: Accept commitment from request
+            neural_key_commitment: None,       // TODO: Accept commitment from request
             created_at: request.created_at,
             updated_at: request.created_at,
             frozen_at: None,

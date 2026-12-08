@@ -38,10 +38,7 @@ fn print_session_if_exists() {
         println!("\n{}", "Session:".bold());
         println!("  Session ID: {}", session.session_id);
         println!("  Expires At: {}", session.expires_at);
-        println!(
-            "  Access Token: {}...",
-            session.access_token[..30].dimmed()
-        );
+        println!("  Access Token: {}...", session.access_token[..30].dimmed());
     } else {
         println!("\n{}", "No active session found".yellow());
     }

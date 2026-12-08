@@ -12,7 +12,9 @@ use zid_methods::{
     OAuthCompleteRequest as AuthOAuthCompleteRequest,
 };
 
-use super::helpers::{create_login_session, format_timestamp_rfc3339, hash_for_log, parse_oauth_provider};
+use super::helpers::{
+    create_login_session, format_timestamp_rfc3339, hash_for_log, parse_oauth_provider,
+};
 use crate::{
     error::{map_service_error, ApiError, MapServiceErr},
     state::AppState,

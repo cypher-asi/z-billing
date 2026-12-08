@@ -34,7 +34,10 @@ where
 
         // Fetch identity for status check
         let identity: Option<Identity> = self.storage.get(CF_IDENTITIES, &identity_id).await?;
-        let namespace: Option<Namespace> = self.storage.get(CF_NAMESPACES, &machine_key.namespace_id).await?;
+        let namespace: Option<Namespace> = self
+            .storage
+            .get(CF_NAMESPACES, &machine_key.namespace_id)
+            .await?;
 
         let policy_context = zid_policy::PolicyContext {
             identity_id,

@@ -87,7 +87,10 @@ pub async fn refresh(
 
 pub async fn revoke(client: &HttpClient, session_id: Uuid) -> Result<(), AppError> {
     client
-        .post_no_response("/v1/session/revoke", &serde_json::json!({ "session_id": session_id }))
+        .post_no_response(
+            "/v1/session/revoke",
+            &serde_json::json!({ "session_id": session_id }),
+        )
         .await
 }
 

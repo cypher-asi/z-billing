@@ -76,7 +76,10 @@ where
         &self,
         request: UpgradeIdentityRequest,
     ) -> Result<UpgradeIdentityResponse> {
-        info!("Starting upgrade ceremony for identity: {}", request.identity_id);
+        info!(
+            "Starting upgrade ceremony for identity: {}",
+            request.identity_id
+        );
 
         // Get current identity
         let identity = self.get_identity_internal(request.identity_id).await?;
@@ -104,9 +107,7 @@ where
         self.verify_upgrade_signature(&identity, &request)?;
 
         // Update identity
-        let updated_identity = self
-            .persist_upgrade(identity, &request)
-            .await?;
+        let updated_identity = self.persist_upgrade(identity, &request).await?;
 
         info!(
             "Identity upgraded to self-sovereign: {}",
@@ -211,9 +212,8 @@ mod tests {
         let auth_count = 2;
         let status = IdentityStatus::Active;
 
-        let can_upgrade = tier == IdentityTier::Managed 
-            && auth_count >= 2 
-            && status == IdentityStatus::Active;
+        let can_upgrade =
+            tier == IdentityTier::Managed && auth_count >= 2 && status == IdentityStatus::Active;
 
         assert!(can_upgrade);
     }

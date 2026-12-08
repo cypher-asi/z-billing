@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use super::auth::LoginResponse;
 use crate::error::{map_service_error, ApiError, MapServiceErr};
 use crate::state::AppState;
-use super::auth::LoginResponse;
 use uuid::Uuid;
 use zid_crypto::{
     blake3_hash, MachineKeyCapabilities, IDENTITY_VERIFYING_KEY_SIZE, MACHINE_PUBLIC_KEY_SIZE,
@@ -15,13 +15,19 @@ use zid_methods::{AuthResult, OAuthProvider};
 use zid_sessions::SessionManager;
 
 /// Parse a hex string into a variable-length byte vector with expected size
-pub fn parse_hex_bytes(hex_str: &str, expected_size: usize, name: &str) -> Result<Vec<u8>, ApiError> {
+pub fn parse_hex_bytes(
+    hex_str: &str,
+    expected_size: usize,
+    name: &str,
+) -> Result<Vec<u8>, ApiError> {
     let bytes = hex::decode(hex_str)
         .map_err(|_| ApiError::InvalidRequest(format!("Invalid hex encoding for {}", name)))?;
     if bytes.len() != expected_size {
         return Err(ApiError::InvalidRequest(format!(
             "Invalid {} size: expected {} bytes, got {}",
-            name, expected_size, bytes.len()
+            name,
+            expected_size,
+            bytes.len()
         )));
     }
     Ok(bytes)
@@ -39,7 +45,11 @@ pub fn parse_hex_machine_public_key(hex_str: &str) -> Result<Vec<u8>, ApiError> 
 
 /// Parse a hex-encoded zid identity verifying key
 pub fn parse_hex_verifying_key(hex_str: &str) -> Result<Vec<u8>, ApiError> {
-    parse_hex_bytes(hex_str, IDENTITY_VERIFYING_KEY_SIZE, "identity verifying key")
+    parse_hex_bytes(
+        hex_str,
+        IDENTITY_VERIFYING_KEY_SIZE,
+        "identity verifying key",
+    )
 }
 
 /// Parse capability strings into MachineKeyCapabilities bitflags

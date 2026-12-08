@@ -77,7 +77,10 @@ pub fn decrypt_device_shards(
     Ok((share_0, share_1))
 }
 
-pub fn combine(shares: &[ShamirShare], expected_commitment: &[u8; 32]) -> Result<NeuralKey, AppError> {
+pub fn combine(
+    shares: &[ShamirShare],
+    expected_commitment: &[u8; 32],
+) -> Result<NeuralKey, AppError> {
     let neural_key = crypto_adapter::combine_shards(shares)?;
     let actual = crypto_adapter::neural_key_commitment(&neural_key);
     if actual != *expected_commitment {

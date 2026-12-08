@@ -294,7 +294,6 @@ pub enum AppMessage {
     ProfileCreated(String),
     ProfileSwitched(String),
     ProfileDeleted(String),
-
 }
 
 // ---------------------------------------------------------------------------
@@ -747,18 +746,14 @@ impl AppState {
                 self.current_session =
                     Some(crate::service::session::tokens_to_view_model(&session));
                 self.recovery_new_shards = user_shard_hexes;
-                self.current_page = Page::Onboarding(OnboardingStep::RecoverIdentity(
-                    RecoverStep::NewShardBackup,
-                ));
+                self.current_page =
+                    Page::Onboarding(OnboardingStep::RecoverIdentity(RecoverStep::NewShardBackup));
             }
 
             AppMessage::ProfileCreated(name) => {
                 self.profiles = load_profile_list(&self.storage);
                 self.new_profile_name.clear();
-                self.add_toast(
-                    ToastLevel::Success,
-                    format!("Profile '{}' created", name),
-                );
+                self.add_toast(ToastLevel::Success, format!("Profile '{}' created", name));
             }
 
             AppMessage::ProfileSwitched(name) => {
@@ -799,10 +794,7 @@ impl AppState {
 
             AppMessage::ProfileDeleted(name) => {
                 self.profiles = load_profile_list(&self.storage);
-                self.add_toast(
-                    ToastLevel::Success,
-                    format!("Profile '{}' deleted", name),
-                );
+                self.add_toast(ToastLevel::Success, format!("Profile '{}' deleted", name));
             }
 
             AppMessage::OAuthUrlReady(url) => {
@@ -823,9 +815,8 @@ impl AppState {
                     self.refresh_token = None;
                     self.http_client.set_access_token(None);
                     self.current_session = None;
-                    self.current_page = Page::Onboarding(OnboardingStep::Login(
-                        LoginStep::EnterPassphrase,
-                    ));
+                    self.current_page =
+                        Page::Onboarding(OnboardingStep::Login(LoginStep::EnterPassphrase));
                 }
                 self.add_toast(ToastLevel::Error, err.to_string());
             }

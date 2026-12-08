@@ -123,26 +123,21 @@ pub(crate) fn configure_theme(ctx: &egui::Context) {
     style.spacing.interact_size.y = 20.0;
 
     use egui::{FontId, TextStyle};
-    style.text_styles.insert(
-        TextStyle::Body,
-        FontId::proportional(font_size::BODY),
-    );
-    style.text_styles.insert(
-        TextStyle::Button,
-        FontId::proportional(font_size::BUTTON),
-    );
-    style.text_styles.insert(
-        TextStyle::Heading,
-        FontId::proportional(font_size::HEADING),
-    );
-    style.text_styles.insert(
-        TextStyle::Small,
-        FontId::proportional(font_size::SMALL),
-    );
-    style.text_styles.insert(
-        TextStyle::Monospace,
-        FontId::monospace(font_size::BODY),
-    );
+    style
+        .text_styles
+        .insert(TextStyle::Body, FontId::proportional(font_size::BODY));
+    style
+        .text_styles
+        .insert(TextStyle::Button, FontId::proportional(font_size::BUTTON));
+    style
+        .text_styles
+        .insert(TextStyle::Heading, FontId::proportional(font_size::HEADING));
+    style
+        .text_styles
+        .insert(TextStyle::Small, FontId::proportional(font_size::SMALL));
+    style
+        .text_styles
+        .insert(TextStyle::Monospace, FontId::monospace(font_size::BODY));
 
     ctx.set_style(style);
 }

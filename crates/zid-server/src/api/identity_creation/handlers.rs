@@ -14,7 +14,6 @@ use super::helpers::{
     format_expires_at, parse_hex_32, parse_oauth_provider, parse_wallet_type,
     provider_display_name, truncate_wallet_address,
 };
-use crate::api::helpers::{parse_hex_signature, parse_hex_verifying_key};
 use super::types::{
     CompleteWalletIdentityRequest, CreateEmailIdentityFinishRequest,
     CreateEmailIdentityInitRequest, CreateEmailIdentityInitResponse, IdentityCreationResponse,
@@ -22,6 +21,7 @@ use super::types::{
     OAuthIdentityInitiateResponse, TierStatusResponse, UpgradeIdentityRequest,
     UpgradeIdentityResponse,
 };
+use crate::api::helpers::{parse_hex_signature, parse_hex_verifying_key};
 use crate::{
     error::{map_service_error, ApiError},
     extractors::JsonWithErrors,
@@ -140,7 +140,9 @@ pub async fn initiate_oauth_identity(
         .auth_service
         .oauth_initiate_login(provider)
         .await
-        .map_err(|e: zid_methods::errors::AuthMethodsError| map_service_error(anyhow::anyhow!(e)))?;
+        .map_err(|e: zid_methods::errors::AuthMethodsError| {
+            map_service_error(anyhow::anyhow!(e))
+        })?;
 
     Ok(Json(OAuthIdentityInitiateResponse {
         auth_url: response.auth_url,
@@ -174,9 +176,15 @@ pub async fn complete_oauth_identity(
 
     let result = state
         .auth_service
-        .authenticate_oauth(oauth_request, ctx.ip_address.clone(), ctx.user_agent.clone())
+        .authenticate_oauth(
+            oauth_request,
+            ctx.ip_address.clone(),
+            ctx.user_agent.clone(),
+        )
         .await
-        .map_err(|e: zid_methods::errors::AuthMethodsError| map_service_error(anyhow::anyhow!(e)))?;
+        .map_err(|e: zid_methods::errors::AuthMethodsError| {
+            map_service_error(anyhow::anyhow!(e))
+        })?;
 
     let machine = state
         .identity_service

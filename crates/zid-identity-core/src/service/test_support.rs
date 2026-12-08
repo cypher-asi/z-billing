@@ -49,9 +49,12 @@ pub(crate) fn create_identity_request() -> CreateIdentityRequest {
         &machine_key.public_key,
         created_at,
     );
-    let authorization_signature =
-        sign_as_identity(&identity_signing_key, SignaturePurpose::IdentityCreation, &message)
-            .unwrap();
+    let authorization_signature = sign_as_identity(
+        &identity_signing_key,
+        SignaturePurpose::IdentityCreation,
+        &message,
+    )
+    .unwrap();
 
     CreateIdentityRequest {
         identity_id,

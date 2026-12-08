@@ -45,8 +45,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             .get_machine_key(session.machine_id)
             .await?;
 
-        let claims =
-            self.build_token_claims(session, capabilities, scope, machine.epoch);
+        let claims = self.build_token_claims(session, capabilities, scope, machine.epoch);
 
         self.sign_jwt_with_key(&claims).await
     }

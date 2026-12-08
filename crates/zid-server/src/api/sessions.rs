@@ -228,11 +228,7 @@ pub async fn jwks_endpoint(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<JwksResponse>, ApiError> {
     // Get JWKS from session service
-    let jwks = state
-        .session_service
-        .get_jwks()
-        .await
-        .map_svc_err()?;
+    let jwks = state.session_service.get_jwks().await.map_svc_err()?;
 
     // Convert to response format
     let keys = jwks

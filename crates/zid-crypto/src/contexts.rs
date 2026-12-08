@@ -44,9 +44,7 @@ impl SignaturePurpose {
             Self::IdentityCreation
             | Self::MachineEnrollment
             | Self::IdentityUpgrade
-            | Self::IdentityRotation => {
-                SigningRole::Identity
-            }
+            | Self::IdentityRotation => SigningRole::Identity,
             Self::MachineChallenge
             | Self::RecoveryApproval
             | Self::RotationApproval
@@ -145,14 +143,23 @@ mod tests {
     use zid::{IdentityId, MachineId, MachineKeyCapabilities, NeuralKey};
 
     fn identity_key() -> IdentitySigningKey {
-        zid::derive_identity_signing_key(&NeuralKey::from_bytes(&[7u8; 32]), IdentityId::new([1; 16]))
-            .unwrap()
+        zid::derive_identity_signing_key(
+            &NeuralKey::from_bytes(&[7u8; 32]),
+            IdentityId::new([1; 16]),
+        )
+        .unwrap()
     }
 
     fn machine_key(capabilities: MachineKeyCapabilities) -> MachineKeyPair {
         let nk = NeuralKey::from_bytes(&[8u8; 32]);
-        zid::derive_machine_keypair(&nk, IdentityId::new([1; 16]), MachineId::new([2; 16]), 0, capabilities)
-            .unwrap()
+        zid::derive_machine_keypair(
+            &nk,
+            IdentityId::new([1; 16]),
+            MachineId::new([2; 16]),
+            0,
+            capabilities,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -161,9 +168,21 @@ mod tests {
         let vk = key.verifying_key().to_bytes();
         let sig = sign_as_identity(&key, SignaturePurpose::MachineEnrollment, b"msg").unwrap();
 
-        assert!(verify_identity_signature(&vk, SignaturePurpose::MachineEnrollment, b"msg", &sig).is_ok());
-        assert!(verify_identity_signature(&vk, SignaturePurpose::IdentityCreation, b"msg", &sig).is_err());
-        assert!(verify_identity_signature(&vk, SignaturePurpose::MachineEnrollment, b"other", &sig).is_err());
+        assert!(
+            verify_identity_signature(&vk, SignaturePurpose::MachineEnrollment, b"msg", &sig)
+                .is_ok()
+        );
+        assert!(
+            verify_identity_signature(&vk, SignaturePurpose::IdentityCreation, b"msg", &sig)
+                .is_err()
+        );
+        assert!(verify_identity_signature(
+            &vk,
+            SignaturePurpose::MachineEnrollment,
+            b"other",
+            &sig
+        )
+        .is_err());
     }
 
     #[test]
@@ -172,8 +191,20 @@ mod tests {
         let pk = key.public_key().to_bytes();
         let sig = sign_as_machine(&key, SignaturePurpose::MachineChallenge, b"challenge").unwrap();
 
-        assert!(verify_machine_signature(&pk, SignaturePurpose::MachineChallenge, b"challenge", &sig).is_ok());
-        assert!(verify_machine_signature(&pk, SignaturePurpose::RecoveryApproval, b"challenge", &sig).is_err());
+        assert!(verify_machine_signature(
+            &pk,
+            SignaturePurpose::MachineChallenge,
+            b"challenge",
+            &sig
+        )
+        .is_ok());
+        assert!(verify_machine_signature(
+            &pk,
+            SignaturePurpose::RecoveryApproval,
+            b"challenge",
+            &sig
+        )
+        .is_err());
     }
 
     #[test]
@@ -192,6 +223,12 @@ mod tests {
     fn malformed_signature_is_rejected() {
         let key = identity_key();
         let vk = key.verifying_key().to_bytes();
-        assert!(verify_identity_signature(&vk, SignaturePurpose::IdentityCreation, b"msg", &[0u8; 10]).is_err());
+        assert!(verify_identity_signature(
+            &vk,
+            SignaturePurpose::IdentityCreation,
+            b"msg",
+            &[0u8; 10]
+        )
+        .is_err());
     }
 }

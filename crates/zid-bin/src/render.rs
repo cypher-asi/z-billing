@@ -306,8 +306,11 @@ fn render_credentials(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Ha
         });
     }
 
-    let add_clicked = layout::section_with_action(ui, "Linked Credentials", true, |ui| {
-        match &state.credentials_status {
+    let add_clicked = layout::section_with_action(
+        ui,
+        "Linked Credentials",
+        true,
+        |ui| match &state.credentials_status {
             LoadStatus::Loading => feedback::loading_state(ui, "Loading credentials..."),
             LoadStatus::Loaded => {
                 if state.credentials.is_empty() {
@@ -331,7 +334,10 @@ fn render_credentials(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Ha
                                         ),
                                     });
                                 }
-                                domain::CredentialCardAction::SetPrimary(method_type, method_id) => {
+                                domain::CredentialCardAction::SetPrimary(
+                                    method_type,
+                                    method_id,
+                                ) => {
                                     let tx = state.tx.clone();
                                     let client = state.http_client.clone();
                                     let mt = method_type.clone();
@@ -361,8 +367,8 @@ fn render_credentials(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Ha
                 }
             }
             _ => {}
-        }
-    });
+        },
+    );
     if add_clicked {
         state.show_add_credential_dialog = true;
     }
@@ -402,10 +408,8 @@ fn render_add_credential_dialog(ui: &mut Ui, state: &mut AppState, rt: &tokio::r
                 }
             });
             let rect = ui.available_rect_before_wrap();
-            let line_rect =
-                egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 1.0));
-            ui.painter()
-                .rect_filled(line_rect, 0.0, colors::BORDER);
+            let line_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 1.0));
+            ui.painter().rect_filled(line_rect, 0.0, colors::BORDER);
             ui.add_space(spacing::MD);
 
             match state.add_cred_tab {
@@ -473,11 +477,7 @@ fn render_oauth_tab(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Hand
 fn render_wallet_tab(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Handle) {
     inputs::text_input(ui, &mut state.add_wallet_address, "Wallet address");
     ui.add_space(spacing::SM);
-    inputs::hex_input(
-        ui,
-        &mut state.add_wallet_signature,
-        "Paste signature (hex)",
-    );
+    inputs::hex_input(ui, &mut state.add_wallet_signature, "Paste signature (hex)");
     ui.add_space(spacing::LG);
 
     let can = !state.add_wallet_address.is_empty() && !state.add_wallet_signature.is_empty();
@@ -643,11 +643,7 @@ fn render_settings(ui: &mut Ui, state: &mut AppState, _rt: &tokio::runtime::Hand
     layout::section(ui, "Server", |ui| {
         ui.horizontal(|ui| {
             labels::field_label(ui, "Server URL:");
-            inputs::text_input(
-                ui,
-                &mut state.settings.server_url,
-                "http://127.0.0.1:9999",
-            );
+            inputs::text_input(ui, &mut state.settings.server_url, "http://127.0.0.1:9999");
         });
         ui.add_space(spacing::SM);
         labels::hint_label(ui, "Changes take effect on next login");
