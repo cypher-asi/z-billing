@@ -1,5 +1,7 @@
 # Build artifacts
 /target/
+# Vercel CLI link and prebuilt output (scripts/build-vercel-prebuilt.sh)
+/.vercel/
 
 # IDE and editor files
 .idea/
