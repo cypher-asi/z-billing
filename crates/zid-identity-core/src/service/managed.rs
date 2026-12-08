@@ -16,14 +16,12 @@ use crate::{errors::*, traits::EventPublisher, types::*};
 use tracing::info;
 use uuid::Uuid;
 use zid_crypto::{
-    current_timestamp, derive_managed_identity_signing_keypair, ed25519_to_did_key,
-    IdentityVerifyingKey, MachineKeyCapabilities,
+    current_timestamp, derive_managed_identity_signing_keypair, MachineKeyCapabilities,
 };
 use zid_policy::PolicyEngine;
 use zid_storage::{
-    traits::BatchExt, Storage, CF_IDENTITIES, CF_IDENTITIES_BY_DID,
-    CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES,
-    CF_NAMESPACES_BY_IDENTITY,
+    traits::BatchExt, Storage, CF_IDENTITIES, CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_MACHINE_KEYS,
+    CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES, CF_NAMESPACES_BY_IDENTITY,
 };
 
 use super::IdentityCoreService;
@@ -88,7 +86,8 @@ where
         );
 
         // Generate deterministic identity_id from method type + id
-        let identity_id = Self::derive_managed_identity_id(&request.method_type, &request.method_id);
+        let identity_id =
+            Self::derive_managed_identity_id(&request.method_type, &request.method_id);
 
         // Check if identity already exists
         if let Ok(existing) = self.get_identity_internal(identity_id).await {
@@ -107,14 +106,8 @@ where
 
         let timestamp = current_timestamp();
 
-        let ed25519_bytes = IdentityVerifyingKey::from_bytes(&identity_signing_public_key)
-            .map_err(|e| IdentityCoreError::Other(format!("Invalid ISK: {}", e)))?
-            .ed25519_bytes();
-        let did = ed25519_to_did_key(&ed25519_bytes);
-
         let identity = Identity {
             identity_id,
-            did,
             identity_signing_public_key,
             status: IdentityStatus::Active,
             tier: IdentityTier::Managed,
@@ -175,11 +168,10 @@ where
         ikm.extend_from_slice(method_type.as_bytes());
         ikm.extend_from_slice(method_id.as_bytes());
 
-        let hash = hkdf_derive_32(&ikm, b"cypher:managed:identity-id:v1")
-            .unwrap_or_else(|_| {
-                // Deterministic fallback using BLAKE3 if HKDF fails
-                zid_crypto::blake3_hash(&ikm)
-            });
+        let hash = hkdf_derive_32(&ikm, b"cypher:managed:identity-id:v1").unwrap_or_else(|_| {
+            // Deterministic fallback using BLAKE3 if HKDF fails
+            zid_crypto::blake3_hash(&ikm)
+        });
 
         // Use first 16 bytes as UUID
         let mut uuid_bytes = [0u8; 16];
@@ -191,11 +183,14 @@ where
     fn derive_virtual_machine_id(identity_id: Uuid) -> Uuid {
         use zid_crypto::hkdf_derive_32;
 
-        let hash = hkdf_derive_32(identity_id.as_bytes(), b"cypher:managed:virtual-machine-id:v1")
-            .unwrap_or_else(|_| {
-                // Deterministic fallback using BLAKE3 if HKDF fails
-                zid_crypto::blake3_hash(identity_id.as_bytes())
-            });
+        let hash = hkdf_derive_32(
+            identity_id.as_bytes(),
+            b"cypher:managed:virtual-machine-id:v1",
+        )
+        .unwrap_or_else(|_| {
+            // Deterministic fallback using BLAKE3 if HKDF fails
+            zid_crypto::blake3_hash(identity_id.as_bytes())
+        });
 
         let mut uuid_bytes = [0u8; 16];
         uuid_bytes.copy_from_slice(&hash[..16]);
@@ -215,21 +210,21 @@ where
         ikm.extend_from_slice(service_master_key);
         ikm.extend_from_slice(identity_id.as_bytes());
 
-        let vm_seed = hkdf_derive_32(&ikm, b"cypher:managed:vm-seed:v1")?;
-        let nk = zid::NeuralKey::from_bytes(vm_seed);
-        let zid_identity = zid::IdentityId::from(identity_id);
-        let zid_machine = zid::MachineId::from(machine_id);
-        let keypair = zid::derive_machine_keypair(
-            &nk, zid_identity, zid_machine, 0, MachineKeyCapabilities::AUTHENTICATE,
-        ).map_err(|_| crate::errors::IdentityCoreError::Other("VM key derivation failed".into()))?;
+        let vm_seed = zeroize::Zeroizing::new(hkdf_derive_32(&ikm, b"cypher:managed:vm-seed:v1")?);
+        let nk = zid_crypto::NeuralKey::from_bytes(&vm_seed);
+        let keypair = zid_crypto::derive_machine_keypair(
+            &nk,
+            &identity_id,
+            &machine_id,
+            0,
+            MachineKeyCapabilities::AUTHENTICATE,
+        )?;
 
-        let pk = keypair.public_key();
         Ok(MachineKey {
             machine_id,
             identity_id,
             namespace_id: identity_id,
-            signing_public_key: pk.ed25519_bytes(),
-            encryption_public_key: pk.x25519_bytes(),
+            public_key: keypair.public_key().to_bytes(),
             capabilities: MachineKeyCapabilities::AUTHENTICATE,
             epoch: 0,
             created_at: timestamp,
@@ -239,8 +234,6 @@ where
             device_platform: "managed".to_string(),
             revoked: false,
             revoked_at: None,
-            pq_signing_public_key: pk.ml_dsa_bytes(),
-            pq_encryption_public_key: pk.ml_kem_bytes(),
         })
     }
 
@@ -255,11 +248,6 @@ where
         let mut batch = self.storage.batch();
 
         batch.put(CF_IDENTITIES, &identity.identity_id, identity)?;
-
-        // Add DID index for lookup by DID
-        if !identity.did.is_empty() {
-            batch.put(CF_IDENTITIES_BY_DID, &identity.did, &identity.identity_id)?;
-        }
 
         batch.put(CF_NAMESPACES, &namespace.namespace_id, namespace)?;
 
@@ -348,7 +336,6 @@ mod tests {
     fn test_check_ceremony_allowed_managed() {
         let identity = Identity {
             identity_id: Uuid::new_v4(),
-            did: String::new(),
             identity_signing_public_key: vec![0u8; 32],
             status: IdentityStatus::Active,
             tier: IdentityTier::Managed,
@@ -372,7 +359,6 @@ mod tests {
     fn test_check_ceremony_allowed_self_sovereign() {
         let identity = Identity {
             identity_id: Uuid::new_v4(),
-            did: String::new(),
             identity_signing_public_key: vec![0u8; 32],
             status: IdentityStatus::Active,
             tier: IdentityTier::SelfSovereign,

@@ -3,7 +3,7 @@
 use crate::{challenge::*, errors::*, types::*};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
-use zid_crypto::{current_timestamp, HybridSignature, MachinePublicKey};
+use zid_crypto::{current_timestamp, verify_machine_signature, SignaturePurpose};
 use zid_identity_core::{IdentityCore, IdentityStatus};
 use zid_policy::{Operation, PolicyContext, PolicyEngine, Verdict};
 use zid_storage::Storage;
@@ -262,48 +262,23 @@ where
 
         debug!(
             machine_id = %response.machine_id,
-            stored_public_key = %hex::encode(&machine.signing_public_key),
             signature_len = response.signature.len(),
-            canonical_message_hex = %hex::encode(&canonical_message[..32]),
             "Verifying challenge signature"
         );
 
-        let mpk = MachinePublicKey::from_components(
-            machine.signing_public_key,
-            machine.encryption_public_key,
-            &machine.pq_signing_public_key,
-            &machine.pq_encryption_public_key,
-            machine.capabilities,
-            machine.epoch,
+        verify_machine_signature(
+            &machine.public_key,
+            SignaturePurpose::MachineChallenge,
+            &canonical_message,
+            &response.signature,
         )
         .map_err(|e| {
             warn!(
                 machine_id = %response.machine_id,
                 error = %e,
-                "Failed to reconstruct MachinePublicKey"
+                "Challenge signature verification failed"
             );
             AuthMethodsError::InvalidSignature
-        })?;
-
-        let sig = HybridSignature::from_bytes(&response.signature).map_err(|e| {
-            warn!(
-                machine_id = %response.machine_id,
-                signature_len = response.signature.len(),
-                error = %e,
-                "Invalid hybrid signature"
-            );
-            AuthMethodsError::InvalidSignature
-        })?;
-
-        mpk.verify(&canonical_message, &sig).map_err(|e| {
-            warn!(
-                machine_id = %response.machine_id,
-                error = %e,
-                "Signature verification failed - possible key mismatch or wrong canonicalization"
-            );
-            AuthMethodsError::InvalidSignature
-        })?;
-
-        Ok(())
+        })
     }
 }

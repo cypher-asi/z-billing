@@ -1,7 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::Arc;
-use zid_crypto::{OpaqueServerSetup, deserialize_server_setup, generate_server_setup, serialize_server_setup};
+use zid_crypto::{
+    deserialize_server_setup, generate_server_setup, serialize_server_setup, OpaqueServerSetup,
+};
 use zid_identity_core::IdentityCoreService;
 use zid_integrations::IntegrationsService;
 use zid_methods::AuthMethodsService;
@@ -43,8 +45,7 @@ pub struct AppState {
     pub storage: Arc<RocksDbStorage>,
     pub identity_service: Arc<IdentityService>,
     pub auth_service: Arc<AuthMethodsService<IdentityService, PolicyEngine, RocksDbStorage>>,
-    pub session_service:
-        Arc<SessionService<RocksDbStorage, IdentityService, NoOpEventPublisher>>,
+    pub session_service: Arc<SessionService<RocksDbStorage, IdentityService, NoOpEventPublisher>>,
     pub integrations_service: Arc<IntegrationsService<RocksDbStorage>>,
     /// Policy engine handle for policy-aware endpoints.
     pub policy_engine: Arc<PolicyEngine>,
@@ -88,17 +89,19 @@ impl AppState {
                     client_secret: c.client_secret.clone(),
                     redirect_uri: c.redirect_uri.clone(),
                 }),
-            epic_games: config.oauth_epic.as_ref().map(|c| {
-                zid_methods::OAuthProviderConfig {
+            epic_games: config
+                .oauth_epic
+                .as_ref()
+                .map(|c| zid_methods::OAuthProviderConfig {
                     client_id: c.client_id.clone(),
                     client_secret: c.client_secret.clone(),
                     redirect_uri: c.redirect_uri.clone(),
-                }
-            }),
+                }),
         };
 
         // Load or generate the node-local OPAQUE ServerSetup
-        let opaque_server_setup = load_or_generate_opaque_setup(&storage, &config.service_master_key)?;
+        let opaque_server_setup =
+            load_or_generate_opaque_setup(&storage, &config.service_master_key)?;
         let opaque_server_setup = Arc::new(opaque_server_setup);
 
         let auth_service = Arc::new(AuthMethodsService::with_oauth_configs(
@@ -165,7 +168,12 @@ fn load_or_generate_opaque_setup(
 
     let existing: Option<Vec<u8>> = tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(async {
-            zid_storage::Storage::get::<String, Vec<u8>>(storage, CF_OPAQUE_SERVER_SETUP, &OPAQUE_SETUP_KEY.to_string()).await
+            zid_storage::Storage::get::<String, Vec<u8>>(
+                storage,
+                CF_OPAQUE_SERVER_SETUP,
+                &OPAQUE_SETUP_KEY.to_string(),
+            )
+            .await
         })
     })?;
 
@@ -194,7 +202,13 @@ fn load_or_generate_opaque_setup(
 
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(async {
-            zid_storage::Storage::put(storage, CF_OPAQUE_SERVER_SETUP, &OPAQUE_SETUP_KEY.to_string(), &blob).await
+            zid_storage::Storage::put(
+                storage,
+                CF_OPAQUE_SERVER_SETUP,
+                &OPAQUE_SETUP_KEY.to_string(),
+                &blob,
+            )
+            .await
         })
     })?;
 

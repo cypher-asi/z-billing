@@ -30,12 +30,8 @@ pub fn verify_wallet_signature_typed(
     signature: &[u8],
 ) -> Result<()> {
     match wallet_type.signature_scheme() {
-        SignatureScheme::Secp256k1Eip191 => {
-            verify_eip191_signature(address, message, signature)
-        }
-        SignatureScheme::Ed25519 => {
-            verify_solana_signature(address, message, signature)
-        }
+        SignatureScheme::Secp256k1Eip191 => verify_eip191_signature(address, message, signature),
+        SignatureScheme::Ed25519 => verify_solana_signature(address, message, signature),
     }
 }
 
@@ -45,15 +41,12 @@ pub fn verify_wallet_signature_typed(
 /// * `address` - Expected Ethereum address (0x-prefixed)
 /// * `message` - Message that was signed (will be wrapped in EIP-191 format)
 /// * `signature` - 65-byte SECP256k1 signature (r, s, v)
-fn verify_eip191_signature(
-    address: &str,
-    message: &[u8],
-    signature: &[u8],
-) -> Result<()> {
+fn verify_eip191_signature(address: &str, message: &[u8], signature: &[u8]) -> Result<()> {
     if signature.len() != 65 {
-        return Err(AuthMethodsError::WalletSignatureInvalid(
-            format!("EVM signature must be 65 bytes, got {}", signature.len())
-        ));
+        return Err(AuthMethodsError::WalletSignatureInvalid(format!(
+            "EVM signature must be 65 bytes, got {}",
+            signature.len()
+        )));
     }
 
     let mut sig_array = [0u8; 65];
@@ -88,28 +81,24 @@ fn verify_eip191_signature(
 /// * `address` - Solana wallet address (base58 encoded public key)
 /// * `message` - Message that was signed
 /// * `signature` - 64-byte Ed25519 signature
-fn verify_solana_signature(
-    address: &str,
-    message: &[u8],
-    signature: &[u8],
-) -> Result<()> {
+fn verify_solana_signature(address: &str, message: &[u8], signature: &[u8]) -> Result<()> {
     if signature.len() != 64 {
-        return Err(AuthMethodsError::WalletSignatureInvalid(
-            format!("Solana signature must be 64 bytes, got {}", signature.len())
-        ));
+        return Err(AuthMethodsError::WalletSignatureInvalid(format!(
+            "Solana signature must be 64 bytes, got {}",
+            signature.len()
+        )));
     }
 
     // Decode base58 address to get public key bytes
-    let pubkey_bytes = bs58::decode(address)
-        .into_vec()
-        .map_err(|e| AuthMethodsError::WalletSignatureInvalid(
-            format!("Invalid base58 address: {}", e)
-        ))?;
+    let pubkey_bytes = bs58::decode(address).into_vec().map_err(|e| {
+        AuthMethodsError::WalletSignatureInvalid(format!("Invalid base58 address: {}", e))
+    })?;
 
     if pubkey_bytes.len() != 32 {
-        return Err(AuthMethodsError::WalletSignatureInvalid(
-            format!("Solana address must decode to 32 bytes, got {}", pubkey_bytes.len())
-        ));
+        return Err(AuthMethodsError::WalletSignatureInvalid(format!(
+            "Solana address must decode to 32 bytes, got {}",
+            pubkey_bytes.len()
+        )));
     }
 
     let mut pubkey = [0u8; 32];
@@ -119,10 +108,11 @@ fn verify_solana_signature(
     sig.copy_from_slice(signature);
 
     // Use Ed25519 verification from zid-crypto
-    zid_crypto::verify_ed25519_signature(&pubkey, message, &sig)
-        .map_err(|_| AuthMethodsError::WalletSignatureInvalid(
-            "Ed25519 signature verification failed".to_string()
-        ))
+    zid_crypto::verify_ed25519_signature(&pubkey, message, &sig).map_err(|_| {
+        AuthMethodsError::WalletSignatureInvalid(
+            "Ed25519 signature verification failed".to_string(),
+        )
+    })
 }
 
 /// Validate and normalize wallet address based on type
@@ -140,18 +130,19 @@ pub fn normalize_wallet_address(wallet_type: WalletType, address: &str) -> Resul
             let addr = address.trim();
             if !addr.starts_with("0x") && !addr.starts_with("0X") {
                 return Err(AuthMethodsError::WalletSignatureInvalid(
-                    "EVM address must start with 0x".to_string()
+                    "EVM address must start with 0x".to_string(),
                 ));
             }
             if addr.len() != 42 {
-                return Err(AuthMethodsError::WalletSignatureInvalid(
-                    format!("EVM address must be 42 characters, got {}", addr.len())
-                ));
+                return Err(AuthMethodsError::WalletSignatureInvalid(format!(
+                    "EVM address must be 42 characters, got {}",
+                    addr.len()
+                )));
             }
             // Validate hex characters
             hex::decode(&addr[2..]).map_err(|_| {
                 AuthMethodsError::WalletSignatureInvalid(
-                    "Invalid hex characters in EVM address".to_string()
+                    "Invalid hex characters in EVM address".to_string(),
                 )
             })?;
             Ok(addr.to_lowercase())
@@ -160,15 +151,14 @@ pub fn normalize_wallet_address(wallet_type: WalletType, address: &str) -> Resul
             // Solana addresses are base58 encoded, typically 32-44 characters
             let addr = address.trim();
             if addr.len() < 32 || addr.len() > 44 {
-                return Err(AuthMethodsError::WalletSignatureInvalid(
-                    format!("Solana address should be 32-44 characters, got {}", addr.len())
-                ));
+                return Err(AuthMethodsError::WalletSignatureInvalid(format!(
+                    "Solana address should be 32-44 characters, got {}",
+                    addr.len()
+                )));
             }
             // Validate base58 encoding
             bs58::decode(addr).into_vec().map_err(|e| {
-                AuthMethodsError::WalletSignatureInvalid(
-                    format!("Invalid base58 encoding: {}", e)
-                )
+                AuthMethodsError::WalletSignatureInvalid(format!("Invalid base58 encoding: {}", e))
             })?;
             Ok(addr.to_string())
         }
@@ -359,7 +349,10 @@ mod tests {
     #[test]
     fn test_normalize_evm_address_invalid() {
         // Missing 0x prefix
-        let result = normalize_wallet_address(WalletType::Ethereum, "1234567890123456789012345678901234567890");
+        let result = normalize_wallet_address(
+            WalletType::Ethereum,
+            "1234567890123456789012345678901234567890",
+        );
         assert!(result.is_err());
 
         // Wrong length
@@ -382,7 +375,10 @@ mod tests {
         assert!(result.is_err());
 
         // Invalid base58 (contains 0, O, I, l which are not in base58)
-        let result = normalize_wallet_address(WalletType::Solana, "0000000000000000000000000000000000000000000");
+        let result = normalize_wallet_address(
+            WalletType::Solana,
+            "0000000000000000000000000000000000000000000",
+        );
         assert!(result.is_err());
     }
 
@@ -397,8 +393,14 @@ mod tests {
 
     #[test]
     fn test_wallet_type_signature_scheme() {
-        assert_eq!(WalletType::Ethereum.signature_scheme(), SignatureScheme::Secp256k1Eip191);
-        assert_eq!(WalletType::Solana.signature_scheme(), SignatureScheme::Ed25519);
+        assert_eq!(
+            WalletType::Ethereum.signature_scheme(),
+            SignatureScheme::Secp256k1Eip191
+        );
+        assert_eq!(
+            WalletType::Solana.signature_scheme(),
+            SignatureScheme::Ed25519
+        );
     }
 
     #[test]

@@ -8,7 +8,6 @@ license.workspace = true
 
 [dependencies]
 # Internal dependencies
-zid = { workspace = true }
 zid-crypto = { path = "../zid-crypto" }
 zid-storage = { path = "../zid-storage" }
 zid-policy = { path = "../zid-policy" }
@@ -19,6 +18,9 @@ async-trait = { workspace = true }
 
 # Serialization
 serde = { workspace = true }
+
+# Secret hygiene
+zeroize = { workspace = true }
 
 # Error handling
 thiserror = { workspace = true }

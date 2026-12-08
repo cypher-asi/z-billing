@@ -240,7 +240,9 @@ mod tests {
 
         assert_eq!(decision.verdict, Verdict::Deny);
         assert!(decision.reason.contains("Namespace"));
-        assert!(decision.audit_tags.contains(&"namespace_inactive".to_string()));
+        assert!(decision
+            .audit_tags
+            .contains(&"namespace_inactive".to_string()));
     }
 
     #[test]
@@ -260,9 +262,8 @@ mod tests {
     fn test_sufficient_capabilities_allowed() {
         let mut context = create_test_context();
         context.operation = Operation::EnrollMachine;
-        context.machine_capabilities = Some(
-            capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::ENROLL,
-        );
+        context.machine_capabilities =
+            Some(capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::ENROLL);
 
         let decision = PolicyEvaluator::evaluate(&context);
 
@@ -272,10 +273,10 @@ mod tests {
     #[test]
     fn test_approvals_required() {
         let mut context = create_test_context();
+        context.operation = Operation::RotateNeuralKey;
         // Give sufficient capabilities including APPROVE
-        context.machine_capabilities = Some(
-            capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::APPROVE,
-        );
+        context.machine_capabilities =
+            Some(capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::APPROVE);
 
         let decision = PolicyEvaluator::evaluate(&context);
 

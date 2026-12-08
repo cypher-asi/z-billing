@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -69,8 +69,8 @@ impl LocalStorage {
         let entries = fs::read_dir(&profiles_dir)
             .map_err(|e| AppError::StorageError(format!("Cannot read profiles dir: {e}")))?;
         for entry in entries {
-            let entry = entry
-                .map_err(|e| AppError::StorageError(format!("Cannot read entry: {e}")))?;
+            let entry =
+                entry.map_err(|e| AppError::StorageError(format!("Cannot read entry: {e}")))?;
             if entry.path().is_dir() {
                 if let Some(name) = entry.file_name().to_str() {
                     names.push(name.to_string());
@@ -156,9 +156,8 @@ impl LocalStorage {
         let content = fs::read_to_string(path).map_err(|e| {
             AppError::StorageError(format!("Failed to read {}: {e}", path.display()))
         })?;
-        serde_json::from_str(&content).map_err(|e| {
-            AppError::StorageError(format!("Failed to parse {}: {e}", path.display()))
-        })
+        serde_json::from_str(&content)
+            .map_err(|e| AppError::StorageError(format!("Failed to parse {}: {e}", path.display())))
     }
 
     pub fn write_json<T: Serialize>(&self, path: &PathBuf, data: &T) -> Result<(), AppError> {
@@ -203,7 +202,7 @@ fn root_data_dir() -> PathBuf {
     repo_root.join(".zid")
 }
 
-fn read_profile_config(root_dir: &PathBuf) -> ProfileConfig {
+fn read_profile_config(root_dir: &Path) -> ProfileConfig {
     let config_path = root_dir.join("config.json");
     if config_path.exists() {
         if let Ok(content) = fs::read_to_string(&config_path) {
@@ -217,7 +216,7 @@ fn read_profile_config(root_dir: &PathBuf) -> ProfileConfig {
     }
 }
 
-fn write_profile_config(root_dir: &PathBuf, config: &ProfileConfig) -> Result<(), AppError> {
+fn write_profile_config(root_dir: &Path, config: &ProfileConfig) -> Result<(), AppError> {
     let config_path = root_dir.join("config.json");
     let content = serde_json::to_string_pretty(config)
         .map_err(|e| AppError::StorageError(format!("Failed to serialize config: {e}")))?;

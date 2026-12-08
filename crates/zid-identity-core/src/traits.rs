@@ -56,9 +56,6 @@ pub trait IdentityCore: Send + Sync {
     /// Get identity by ID
     async fn get_identity(&self, identity_id: Uuid) -> Result<Identity>;
 
-    /// Get identity by DID (did:key:...)
-    async fn get_identity_by_did(&self, did: &str) -> Result<Identity>;
-
     /// Disable an identity (soft delete)
     async fn disable_identity(&self, identity_id: Uuid) -> Result<()>;
 
@@ -148,25 +145,13 @@ pub trait IdentityCore: Send + Sync {
     ) -> Result<Namespace>;
 
     /// Deactivate a namespace
-    async fn deactivate_namespace(
-        &self,
-        namespace_id: Uuid,
-        requester_id: Uuid,
-    ) -> Result<()>;
+    async fn deactivate_namespace(&self, namespace_id: Uuid, requester_id: Uuid) -> Result<()>;
 
     /// Reactivate a namespace
-    async fn reactivate_namespace(
-        &self,
-        namespace_id: Uuid,
-        requester_id: Uuid,
-    ) -> Result<()>;
+    async fn reactivate_namespace(&self, namespace_id: Uuid, requester_id: Uuid) -> Result<()>;
 
     /// Delete a namespace (must have no other members)
-    async fn delete_namespace(
-        &self,
-        namespace_id: Uuid,
-        requester_id: Uuid,
-    ) -> Result<()>;
+    async fn delete_namespace(&self, namespace_id: Uuid, requester_id: Uuid) -> Result<()>;
 
     // ========================================================================
     // Namespace Membership Management

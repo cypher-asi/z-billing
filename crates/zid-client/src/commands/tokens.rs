@@ -132,7 +132,7 @@ fn print_refresh_result(result: &RefreshResponse) {
     println!("  Expires At: {}", result.expires_at);
     println!(
         "\n  New Access Token: {}",
-        &result.access_token[..50].dimmed()
+        result.access_token[..50].dimmed()
     );
     println!("  {}...", "...".dimmed());
 }
@@ -151,10 +151,7 @@ fn update_session(old_session: &SessionData, result: &RefreshResponse) -> Result
 }
 
 async fn validate_and_demonstrate(server: &str, access_token: &str) -> Result<()> {
-    println!(
-        "\n{}",
-        "Step 1: Validating token with zid...".yellow()
-    );
+    println!("\n{}", "Step 1: Validating token with zid...".yellow());
 
     let token_info = introspect_token(server, access_token).await?;
 

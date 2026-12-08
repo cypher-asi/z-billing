@@ -43,19 +43,13 @@ pub fn generate_server_setup() -> opaque_ke::ServerSetup<ZeroAuthOpaque> {
 }
 
 /// Serialize a `ServerSetup` to bytes (opaque-ke format, not serde).
-pub fn serialize_server_setup(
-    setup: &opaque_ke::ServerSetup<ZeroAuthOpaque>,
-) -> Result<Vec<u8>> {
-    serde_json::to_vec(setup).map_err(|e| {
-        CryptoError::InvalidInput(format!("ServerSetup serialization failed: {e}"))
-    })
+pub fn serialize_server_setup(setup: &opaque_ke::ServerSetup<ZeroAuthOpaque>) -> Result<Vec<u8>> {
+    serde_json::to_vec(setup)
+        .map_err(|e| CryptoError::InvalidInput(format!("ServerSetup serialization failed: {e}")))
 }
 
 /// Deserialize a `ServerSetup` from bytes.
-pub fn deserialize_server_setup(
-    bytes: &[u8],
-) -> Result<opaque_ke::ServerSetup<ZeroAuthOpaque>> {
-    serde_json::from_slice(bytes).map_err(|e| {
-        CryptoError::InvalidInput(format!("ServerSetup deserialization failed: {e}"))
-    })
+pub fn deserialize_server_setup(bytes: &[u8]) -> Result<opaque_ke::ServerSetup<ZeroAuthOpaque>> {
+    serde_json::from_slice(bytes)
+        .map_err(|e| CryptoError::InvalidInput(format!("ServerSetup deserialization failed: {e}")))
 }

@@ -1,6 +1,6 @@
 //! Key derivation using HKDF-SHA256.
 //!
-//! PQ-Hybrid machine key derivation is handled by the `zid` crate.
+//! Machine key derivation is handled by the `zid` crate.
 //! This module provides server-specific derivation (managed identity, JWT)
 //! and convenience wrappers around zid's derivation that accept `uuid::Uuid`.
 
@@ -14,7 +14,7 @@ use crate::errors::*;
 use hkdf::Hkdf;
 use sha2::Sha256;
 
-/// Derive a PQ-Hybrid [`zid::MachineKeyPair`] from a NeuralKey.
+/// Derive a [`zid::MachineKeyPair`] (ML-DSA-87 + ML-KEM-1024) from a NeuralKey.
 ///
 /// Convenience wrapper around [`zid::derive_machine_keypair`] that accepts
 /// `uuid::Uuid` instead of `IdentityId`/`MachineId`.
@@ -27,8 +27,8 @@ pub fn derive_machine_keypair(
 ) -> Result<zid::MachineKeyPair> {
     zid::derive_machine_keypair(
         neural_key,
-        zid::IdentityId::from(*identity_id),
-        zid::MachineId::from(*machine_id),
+        zid::IdentityId::from(*identity_id.as_bytes()),
+        zid::MachineId::from(*machine_id.as_bytes()),
         epoch,
         capabilities,
     )

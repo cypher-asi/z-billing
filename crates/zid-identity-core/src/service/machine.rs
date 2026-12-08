@@ -3,7 +3,10 @@
 use crate::{errors::*, traits::EventPublisher, types::*};
 use tracing::info;
 use uuid::Uuid;
-use zid_crypto::{canonicalize_enrollment_message, HybridSignature, IdentityVerifyingKey};
+use zid_crypto::{
+    canonicalize_enrollment_message, decode_machine_public_key, verify_identity_signature,
+    SignaturePurpose,
+};
 use zid_policy::PolicyEngine;
 use zid_storage::{
     traits::BatchExt, Storage, CF_IDENTITIES, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY,
@@ -31,7 +34,10 @@ where
 
         // Fetch identity for status check
         let identity: Option<Identity> = self.storage.get(CF_IDENTITIES, &identity_id).await?;
-        let namespace: Option<Namespace> = self.storage.get(CF_NAMESPACES, &machine_key.namespace_id).await?;
+        let namespace: Option<Namespace> = self
+            .storage
+            .get(CF_NAMESPACES, &machine_key.namespace_id)
+            .await?;
 
         let policy_context = zid_policy::PolicyContext {
             identity_id,
@@ -81,18 +87,20 @@ where
         let message = canonicalize_enrollment_message(
             &machine_key.machine_id,
             &machine_key.namespace_id,
-            &machine_key.signing_public_key,
-            &machine_key.encryption_public_key,
+            &machine_key.public_key,
             machine_key.capabilities.bits(),
             machine_key.created_at,
         );
 
-        let vk = IdentityVerifyingKey::from_bytes(&identity.identity_signing_public_key)
-            .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)?;
-        let sig = HybridSignature::from_bytes(&authorization_signature)
-            .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)?;
-        vk.verify(&message, &sig)
-            .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)?;
+        decode_machine_public_key(&machine_key.public_key)
+            .map_err(|_| IdentityCoreError::InvalidMachinePublicKey)?;
+        verify_identity_signature(
+            &identity.identity_signing_public_key,
+            SignaturePurpose::MachineEnrollment,
+            &message,
+            &authorization_signature,
+        )
+        .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)?;
 
         // Check if machine already exists
         if self

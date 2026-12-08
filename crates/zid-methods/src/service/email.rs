@@ -37,15 +37,14 @@ where
 
         let password_file = credential
             .as_ref()
-            .map(|c| {
-                opaque_ke::ServerRegistration::<ZeroAuthOpaque>::deserialize(&c.opaque_record)
-            })
+            .map(|c| opaque_ke::ServerRegistration::<ZeroAuthOpaque>::deserialize(&c.opaque_record))
             .transpose()
             .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
 
-        let credential_request =
-            opaque_ke::CredentialRequest::<ZeroAuthOpaque>::deserialize(&request.credential_request)
-                .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+        let credential_request = opaque_ke::CredentialRequest::<ZeroAuthOpaque>::deserialize(
+            &request.credential_request,
+        )
+        .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
 
         let mut rng = rand::rngs::OsRng;
         let server_login_result = opaque_ke::ServerLogin::start(
@@ -108,11 +107,10 @@ where
             serde_json::from_slice(&state.server_login_bytes)
                 .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
 
-        let finalization =
-            opaque_ke::CredentialFinalization::<ZeroAuthOpaque>::deserialize(
-                &request.credential_finalization,
-            )
-            .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+        let finalization = opaque_ke::CredentialFinalization::<ZeroAuthOpaque>::deserialize(
+            &request.credential_finalization,
+        )
+        .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
 
         server_login
             .finish(finalization, opaque_ke::ServerLoginParameters::default())
@@ -220,9 +218,10 @@ where
         email: &str,
         registration_request_bytes: &[u8],
     ) -> Result<EmailRegisterInitResponse> {
-        let reg_request =
-            opaque_ke::RegistrationRequest::<ZeroAuthOpaque>::deserialize(registration_request_bytes)
-                .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+        let reg_request = opaque_ke::RegistrationRequest::<ZeroAuthOpaque>::deserialize(
+            registration_request_bytes,
+        )
+        .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
 
         let result = opaque_ke::ServerRegistration::<ZeroAuthOpaque>::start(
             &self.opaque_server_setup,
@@ -250,8 +249,7 @@ where
 
         let record = opaque_ke::ServerRegistration::<ZeroAuthOpaque>::finish(upload);
 
-        serde_json::to_vec(&record)
-            .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))
+        serde_json::to_vec(&record).map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))
     }
 
     // ========================================================================

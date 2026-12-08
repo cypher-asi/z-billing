@@ -29,3 +29,6 @@ Thumbs.db
 
 # Test artifacts
 *.log
+
+# Local cargo config (e.g. the zid override from .cargo/config.toml.example)
+.cargo/config.toml

@@ -15,8 +15,7 @@ use crate::{
 };
 
 use super::helpers::{
-    format_timestamp_rfc3339, parse_capabilities, parse_hex_32, parse_hex_hybrid_signature,
-    parse_pq_keys,
+    format_timestamp_rfc3339, parse_capabilities, parse_hex_machine_public_key, parse_hex_signature,
 };
 
 // ============================================================================
@@ -27,16 +26,14 @@ use super::helpers::{
 pub struct EnrollMachineRequest {
     pub machine_id: Uuid,
     pub namespace_id: Option<Uuid>,
-    pub signing_public_key: String,    // hex
-    pub encryption_public_key: String, // hex
+    /// Encoded zid machine public key (hex)
+    pub public_key: String,
     pub capabilities: Vec<String>,
     pub device_name: String,
     pub device_platform: String,
     pub authorization_signature: String, // hex
-    /// ML-DSA-65 public key (hex, 3904 chars)
-    pub pq_signing_public_key: String,
-    /// ML-KEM-768 public key (hex, 2368 chars)
-    pub pq_encryption_public_key: String,
+    /// Unix timestamp the authorization signature covers
+    pub created_at: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -84,19 +81,9 @@ pub async fn enroll_machine(
 ) -> Result<Json<EnrollMachineResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
 
-    // Parse hex strings
-    let signing_public_key = parse_hex_32(&req.signing_public_key)?;
-    let encryption_public_key = parse_hex_32(&req.encryption_public_key)?;
-    let authorization_signature = parse_hex_hybrid_signature(&req.authorization_signature)?;
-
-    // Parse capabilities
+    let public_key = parse_hex_machine_public_key(&req.public_key)?;
+    let authorization_signature = parse_hex_signature(&req.authorization_signature)?;
     let capabilities = parse_capabilities(&req.capabilities)?;
-
-    // Parse PQ keys (always required)
-    let (pq_signing_public_key, pq_encryption_public_key) = parse_pq_keys(
-        &req.pq_signing_public_key,
-        &req.pq_encryption_public_key,
-    )?;
 
     // Default namespace to personal namespace if not provided
     let namespace_id = req.namespace_id.unwrap_or(identity_id);
@@ -106,19 +93,17 @@ pub async fn enroll_machine(
         machine_id: req.machine_id,
         identity_id,
         namespace_id,
-        signing_public_key,
-        encryption_public_key,
+        public_key,
         capabilities,
         epoch: 0,
-        created_at: chrono::Utc::now().timestamp() as u64,
+        // The client-provided timestamp is part of the signed message.
+        created_at: req.created_at,
         expires_at: None,
         last_used_at: None,
         device_name: req.device_name.clone(),
         device_platform: req.device_platform.clone(),
         revoked: false,
         revoked_at: None,
-        pq_signing_public_key,
-        pq_encryption_public_key,
     };
 
     // Enroll machine

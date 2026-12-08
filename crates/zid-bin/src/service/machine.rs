@@ -4,20 +4,17 @@ use zid_crypto::NeuralKey;
 
 use crate::error::AppError;
 use crate::infra::{crypto_adapter, http_client::HttpClient};
-use crate::service::key_shard;
 use crate::state::MachineViewModel;
 
 #[derive(Serialize)]
 struct EnrollBody {
     machine_id: Uuid,
-    signing_public_key: String,
-    encryption_public_key: String,
+    public_key: String,
     capabilities: Vec<String>,
     authorization_signature: String,
     device_name: String,
     device_platform: String,
-    pq_signing_public_key: String,
-    pq_encryption_public_key: String,
+    created_at: u64,
 }
 
 #[derive(Deserialize, Debug)]
@@ -39,43 +36,42 @@ pub struct MachineInfo {
     pub created_at: String,
     pub last_used_at: Option<String>,
     pub revoked: bool,
-    #[serde(default)]
-    pub key_scheme: Option<String>,
 }
 
+/// Enroll another machine for this identity.
+///
+/// Its key is derived from the identity's Neural Key, so a device holding the
+/// shards can rebuild it.
 pub async fn enroll(
     client: &HttpClient,
     neural_key: &NeuralKey,
     identity_id: &Uuid,
     device_name: &str,
     device_platform: &str,
-) -> Result<(EnrollResponse, zid_crypto::MachineKeyPair), AppError> {
+) -> Result<EnrollResponse, AppError> {
     let machine_id = Uuid::new_v4();
-    let keys = key_shard::derive_keys(neural_key, identity_id, &machine_id, 0)?;
-    let pk = crypto_adapter::extract_machine_public_keys(&keys.machine_keypair);
+    let (_, identity_key) = crypto_adapter::derive_isk(neural_key, identity_id)?;
+    let machine = crypto_adapter::derive_machine(neural_key, identity_id, &machine_id)?;
+    let machine_public_key = crypto_adapter::machine_public_key(&machine);
 
-    let (sig, _) = crypto_adapter::sign_enrollment_message(
-        &keys.isk_keypair,
+    let (sig, created_at) = crypto_adapter::sign_enrollment_message(
+        &identity_key,
         identity_id,
         &machine_id,
-        &pk.signing,
-        &pk.encryption,
-    );
+        &machine_public_key,
+    )?;
 
     let body = EnrollBody {
         machine_id,
-        signing_public_key: hex::encode(pk.signing),
-        encryption_public_key: hex::encode(pk.encryption),
+        public_key: hex::encode(&machine_public_key),
         capabilities: vec!["FULL_DEVICE".to_string()],
         authorization_signature: hex::encode(sig),
         device_name: device_name.to_string(),
         device_platform: device_platform.to_string(),
-        pq_signing_public_key: hex::encode(&pk.pq_signing),
-        pq_encryption_public_key: hex::encode(&pk.pq_encryption),
+        created_at,
     };
 
-    let response: EnrollResponse = client.post("/v1/machines/enroll", &body).await?;
-    Ok((response, keys.machine_keypair))
+    client.post("/v1/machines/enroll", &body).await
 }
 
 pub async fn list(client: &HttpClient) -> Result<Vec<MachineViewModel>, AppError> {
@@ -90,7 +86,6 @@ pub async fn list(client: &HttpClient) -> Result<Vec<MachineViewModel>, AppError
             created_at: m.created_at,
             last_used_at: m.last_used_at,
             revoked: m.revoked,
-            key_scheme: m.key_scheme.unwrap_or_else(|| "Classical".into()),
         })
         .collect())
 }
@@ -122,29 +117,27 @@ mod tests {
     fn enroll_body_matches_server_contract() {
         let body = EnrollBody {
             machine_id: Uuid::nil(),
-            signing_public_key: "ab".repeat(32),
-            encryption_public_key: "cd".repeat(32),
+            public_key: "ab".repeat(32),
             capabilities: vec!["FULL_DEVICE".into()],
             authorization_signature: "ef".repeat(64),
             device_name: "Test Device".into(),
             device_platform: "test-os".into(),
-            pq_signing_public_key: "aa".repeat(1952),
-            pq_encryption_public_key: "bb".repeat(1184),
+            created_at: 1_700_000_000,
         };
 
         let json: serde_json::Value = serde_json::to_value(&body).unwrap();
-        let obj = json.as_object().expect("EnrollBody should serialize as a JSON object");
+        let obj = json
+            .as_object()
+            .expect("EnrollBody should serialize as a JSON object");
 
         let required_fields = [
             "machine_id",
-            "signing_public_key",
-            "encryption_public_key",
+            "public_key",
             "capabilities",
             "device_name",
             "device_platform",
             "authorization_signature",
-            "pq_signing_public_key",
-            "pq_encryption_public_key",
+            "created_at",
         ];
 
         for field in &required_fields {
@@ -161,14 +154,12 @@ mod tests {
     fn enroll_body_has_no_extraneous_fields() {
         let body = EnrollBody {
             machine_id: Uuid::nil(),
-            signing_public_key: String::new(),
-            encryption_public_key: String::new(),
+            public_key: String::new(),
             capabilities: vec![],
             authorization_signature: String::new(),
             device_name: String::new(),
             device_platform: String::new(),
-            pq_signing_public_key: String::new(),
-            pq_encryption_public_key: String::new(),
+            created_at: 0,
         };
 
         let json: serde_json::Value = serde_json::to_value(&body).unwrap();
@@ -176,14 +167,12 @@ mod tests {
 
         let known_fields: std::collections::HashSet<&str> = [
             "machine_id",
-            "signing_public_key",
-            "encryption_public_key",
+            "public_key",
             "capabilities",
             "device_name",
             "device_platform",
             "authorization_signature",
-            "pq_signing_public_key",
-            "pq_encryption_public_key",
+            "created_at",
         ]
         .into_iter()
         .collect();

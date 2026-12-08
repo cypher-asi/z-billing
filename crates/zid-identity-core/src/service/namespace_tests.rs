@@ -2,22 +2,14 @@
 
 use super::*;
 use crate::traits::mocks::MockEventPublisher;
-use crate::types::{CreateIdentityRequest, MachineKey};
 use std::sync::Arc;
 use uuid::Uuid;
-use zid_crypto::{
-    canonicalize_identity_creation_message, derive_identity_signing_keypair, generate_neural_key,
-    MachineKeyCapabilities,
-};
 use zid_policy::PolicyEngineImpl;
 use zid_storage::RocksDbStorage;
 
 // Helper to create a test service
-fn create_test_service() -> IdentityCoreService<
-    PolicyEngineImpl<RocksDbStorage>,
-    MockEventPublisher,
-    RocksDbStorage,
-> {
+fn create_test_service(
+) -> IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MockEventPublisher, RocksDbStorage> {
     let storage = Arc::new(RocksDbStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
     let events = Arc::new(MockEventPublisher);
@@ -26,53 +18,14 @@ fn create_test_service() -> IdentityCoreService<
 
 // Helper to create a test identity
 async fn create_test_identity(
-    service: &IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MockEventPublisher, RocksDbStorage>,
+    service: &IdentityCoreService<
+        PolicyEngineImpl<RocksDbStorage>,
+        MockEventPublisher,
+        RocksDbStorage,
+    >,
 ) -> Uuid {
-    let neural_key = generate_neural_key();
-    let identity_id = Uuid::new_v4();
-    let (identity_signing_public_key, identity_signing_key) =
-        derive_identity_signing_keypair(&neural_key, &identity_id).unwrap();
-
-    let machine_id = Uuid::new_v4();
-    let machine_key = MachineKey {
-        machine_id,
-        identity_id,
-        namespace_id: identity_id,
-        signing_public_key: [1u8; 32],
-        encryption_public_key: [2u8; 32],
-        capabilities: MachineKeyCapabilities::FULL_DEVICE,
-        epoch: 0,
-        created_at: current_timestamp(),
-        expires_at: None,
-        last_used_at: None,
-        device_name: "test-device".to_string(),
-        device_platform: "test".to_string(),
-        revoked: false,
-        revoked_at: None,
-        pq_signing_public_key: vec![0u8; 1952],
-        pq_encryption_public_key: vec![0u8; 1184],
-    };
-
-    let message = canonicalize_identity_creation_message(
-        &identity_id,
-        &identity_signing_public_key,
-        &machine_id,
-        &machine_key.signing_public_key,
-        &machine_key.encryption_public_key,
-        machine_key.created_at,
-    );
-
-    let signature = identity_signing_key.sign(&message);
-
-    let request = CreateIdentityRequest {
-        identity_id,
-        identity_signing_public_key,
-        machine_key,
-        authorization_signature: signature.to_bytes().to_vec(),
-        namespace_name: Some("test-namespace".to_string()),
-        created_at: current_timestamp(),
-    };
-
+    let request = super::test_support::create_identity_request();
+    let identity_id = request.identity_id;
     service.create_identity_internal(request).await.unwrap();
     identity_id
 }
@@ -154,10 +107,7 @@ async fn test_list_namespaces_returns_all_memberships() {
         .get(zid_storage::CF_NAMESPACES_BY_IDENTITY, &index_key)
         .await
         .unwrap();
-    assert!(
-        index_exists.is_some(),
-        "Index entry for ns1 should exist"
-    );
+    assert!(index_exists.is_some(), "Index entry for ns1 should exist");
 
     let namespaces = service.list_namespaces_internal(owner_id).await.unwrap();
 

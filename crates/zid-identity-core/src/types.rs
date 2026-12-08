@@ -52,10 +52,6 @@ impl IdentityTier {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Identity {
     pub identity_id: Uuid,
-    /// Decentralized Identifier in did:key format (e.g., "did:key:z6Mk...")
-    /// Derived from identity_signing_public_key for external verification
-    #[serde(default)]
-    pub did: String,
     pub identity_signing_public_key: Vec<u8>,
     pub status: IdentityStatus,
     /// Identity tier: Managed or SelfSovereign
@@ -71,14 +67,14 @@ pub struct Identity {
     pub frozen_reason: Option<String>,
 }
 
-/// Machine Key record (always PQ-Hybrid)
+/// Machine Key record
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MachineKey {
     pub machine_id: Uuid,
     pub identity_id: Uuid,
     pub namespace_id: Uuid,
-    pub signing_public_key: [u8; 32],
-    pub encryption_public_key: [u8; 32],
+    /// Encoded zid machine public key (ML-DSA-87 + ML-KEM-1024)
+    pub public_key: Vec<u8>,
     pub capabilities: MachineKeyCapabilities,
     pub epoch: u64,
     pub created_at: u64,
@@ -88,10 +84,6 @@ pub struct MachineKey {
     pub device_platform: String,
     pub revoked: bool,
     pub revoked_at: Option<u64>,
-    /// ML-DSA-65 post-quantum signing public key (1952 bytes)
-    pub pq_signing_public_key: Vec<u8>,
-    /// ML-KEM-768 post-quantum encryption public key (1184 bytes)
-    pub pq_encryption_public_key: Vec<u8>,
 }
 
 /// Namespace record

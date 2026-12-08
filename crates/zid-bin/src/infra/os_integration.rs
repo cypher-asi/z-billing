@@ -10,7 +10,6 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), AppError> {
 }
 
 pub fn open_browser(url: &str) -> Result<(), AppError> {
-    open::that(url)
-        .map_err(|e| AppError::StorageError(format!("Failed to open browser: {e}")))?;
+    open::that(url).map_err(|e| AppError::StorageError(format!("Failed to open browser: {e}")))?;
     Ok(())
 }

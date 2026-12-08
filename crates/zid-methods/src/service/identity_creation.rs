@@ -7,7 +7,9 @@ use crate::{
     errors::*,
     oauth::types::OAuthUserInfo,
     types::*,
-    wallet::{canonicalize_wallet_challenge, normalize_wallet_address, verify_wallet_signature_typed},
+    wallet::{
+        canonicalize_wallet_challenge, normalize_wallet_address, verify_wallet_signature_typed,
+    },
 };
 use tracing::info;
 use uuid::Uuid;
@@ -207,7 +209,11 @@ where
 
         let identity_index_key = format!("{}:{}", identity_id, provider.as_str());
         self.storage
-            .put(CF_OAUTH_LINKS_BY_IDENTITY, &identity_index_key, &user_info.id)
+            .put(
+                CF_OAUTH_LINKS_BY_IDENTITY,
+                &identity_index_key,
+                &user_info.id,
+            )
             .await?;
 
         self.store_auth_link(identity_id, auth_method_type, &method_id, true, true)
@@ -237,7 +243,10 @@ where
         address: String,
     ) -> Result<(Uuid, String)> {
         let normalized = normalize_wallet_address(wallet_type, &address)?;
-        info!("Initiating wallet identity creation: {:?} {}", wallet_type, normalized);
+        info!(
+            "Initiating wallet identity creation: {:?} {}",
+            wallet_type, normalized
+        );
 
         let auth_method_type = wallet_type.to_auth_method_type();
         let method_key = format!("{}:{}", auth_method_type.as_str(), normalized);
@@ -271,7 +280,10 @@ where
         namespace_name: Option<String>,
     ) -> Result<IdentityCreationResponse> {
         let normalized = normalize_wallet_address(wallet_type, &address)?;
-        info!("Completing wallet identity creation: {:?} {}", wallet_type, normalized);
+        info!(
+            "Completing wallet identity creation: {:?} {}",
+            wallet_type, normalized
+        );
 
         let challenge: zid_crypto::Challenge = self
             .storage
@@ -305,18 +317,15 @@ where
             wallet_type,
             wallet_address: normalized.clone(),
             public_key: if wallet_type == WalletType::Solana {
-                bs58::decode(&normalized)
-                    .into_vec()
-                    .ok()
-                    .and_then(|v| {
-                        if v.len() == 32 {
-                            let mut arr = [0u8; 32];
-                            arr.copy_from_slice(&v);
-                            Some(arr)
-                        } else {
-                            None
-                        }
-                    })
+                bs58::decode(&normalized).into_vec().ok().and_then(|v| {
+                    if v.len() == 32 {
+                        let mut arr = [0u8; 32];
+                        arr.copy_from_slice(&v);
+                        Some(arr)
+                    } else {
+                        None
+                    }
+                })
             } else {
                 None
             },
@@ -340,7 +349,10 @@ where
         self.store_auth_link(identity_id, auth_method_type, &normalized, true, true)
             .await?;
 
-        info!("Wallet identity created: {} via {:?} {}", identity_id, wallet_type, normalized);
+        info!(
+            "Wallet identity created: {} via {:?} {}",
+            identity_id, wallet_type, normalized
+        );
 
         Ok(IdentityCreationResponse {
             identity_id,

@@ -9,8 +9,9 @@
 use std::sync::Arc;
 use uuid::Uuid;
 use zid_crypto::{
-    canonicalize_identity_creation_message, derive_identity_signing_keypair, generate_neural_key,
-    MachineKeyCapabilities, NeuralKey,
+    canonicalize_identity_creation_message, derive_identity_signing_keypair,
+    derive_machine_keypair, generate_neural_key, sign_as_identity, MachineKeyCapabilities,
+    NeuralKey, SignaturePurpose,
 };
 use zid_identity_core::{
     CreateIdentityRequest, IdentityCore, IdentityCoreService, IdentityStatus, MachineKey,
@@ -38,7 +39,11 @@ type TestService =
     IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MockEventPublisher, RocksDbStorage>;
 
 /// Helper to create test infrastructure
-fn create_test_infrastructure() -> (Arc<RocksDbStorage>, Arc<PolicyEngineImpl<RocksDbStorage>>, TestService) {
+fn create_test_infrastructure() -> (
+    Arc<RocksDbStorage>,
+    Arc<PolicyEngineImpl<RocksDbStorage>>,
+    TestService,
+) {
     let storage = Arc::new(RocksDbStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
     let events = Arc::new(MockEventPublisher);
@@ -46,55 +51,71 @@ fn create_test_infrastructure() -> (Arc<RocksDbStorage>, Arc<PolicyEngineImpl<Ro
     (storage, policy, service)
 }
 
-/// Helper to create a test identity
-async fn create_test_identity(service: &TestService) -> (Uuid, Uuid, NeuralKey) {
-    let neural_key = generate_neural_key();
-    let identity_id = Uuid::new_v4();
-    let machine_id = Uuid::new_v4();
+/// Helper to build a machine record with a real machine public key derived from `neural_key`
+fn test_machine_key(
+    neural_key: &NeuralKey,
+    identity_id: Uuid,
+    machine_id: Uuid,
+    created_at: u64,
+) -> MachineKey {
+    let capabilities = MachineKeyCapabilities::FULL_DEVICE;
+    let machine_keypair =
+        derive_machine_keypair(neural_key, &identity_id, &machine_id, 0, capabilities).unwrap();
 
-    let (identity_signing_public_key, identity_keypair) =
-        derive_identity_signing_keypair(&neural_key, &identity_id).unwrap();
-
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-
-    let machine_key = MachineKey {
+    MachineKey {
         machine_id,
         identity_id,
         namespace_id: identity_id,
-        signing_public_key: [1u8; 32],
-        encryption_public_key: [2u8; 32],
-        capabilities: MachineKeyCapabilities::FULL_DEVICE,
+        public_key: machine_keypair.public_key().to_bytes(),
+        capabilities,
         epoch: 0,
-        created_at: now,
+        created_at,
         expires_at: None,
         last_used_at: None,
         device_name: "test-device".to_string(),
         device_platform: "test".to_string(),
         revoked: false,
         revoked_at: None,
-        pq_signing_public_key: vec![0u8; 1952],
-        pq_encryption_public_key: vec![0u8; 1184],
-    };
+    }
+}
+
+/// Helper to create a test identity
+async fn create_test_identity(service: &TestService) -> (Uuid, Uuid, NeuralKey) {
+    let neural_key = generate_neural_key().unwrap();
+    let identity_id = Uuid::new_v4();
+    let machine_id = Uuid::new_v4();
+
+    let (identity_signing_public_key, identity_signing_key) =
+        derive_identity_signing_keypair(&neural_key, &identity_id).unwrap();
+
+    // One timestamp for the signed message, the machine record and the request.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    let machine_key = test_machine_key(&neural_key, identity_id, machine_id, now);
 
     let message = canonicalize_identity_creation_message(
         &identity_id,
         &identity_signing_public_key,
         &machine_id,
-        &machine_key.signing_public_key,
-        &machine_key.encryption_public_key,
+        &machine_key.public_key,
         now,
     );
 
-    let signature = identity_keypair.sign(&message);
+    let authorization_signature = sign_as_identity(
+        &identity_signing_key,
+        SignaturePurpose::IdentityCreation,
+        &message,
+    )
+    .unwrap();
 
     let request = CreateIdentityRequest {
         identity_id,
         identity_signing_public_key,
         machine_key,
-        authorization_signature: signature.to_bytes().to_vec(),
+        authorization_signature,
         namespace_name: Some("test-namespace".to_string()),
         created_at: now,
     };
@@ -386,7 +407,7 @@ async fn test_evaluation_priority_frozen_over_others() {
         ip_address: "127.0.0.1".to_string(),
         user_agent: "test".to_string(),
         timestamp: 0,
-        reputation_score: -100, // Would trigger reputation denial
+        reputation_score: -100,      // Would trigger reputation denial
         recent_failed_attempts: 100, // Would trigger rate limit
         identity_status: Some(PolicyIdentityStatus::Frozen), // Highest priority
         machine_revoked: Some(true), // Would trigger machine denial

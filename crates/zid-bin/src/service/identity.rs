@@ -17,16 +17,15 @@ struct CreateIdentityBody {
     created_at: u64,
 }
 
+/// A machine key as the server's MachineKeyRequest expects it.
 #[derive(Serialize)]
-struct MachineKeyBody {
-    machine_id: Uuid,
-    signing_public_key: String,
-    encryption_public_key: String,
-    capabilities: Vec<String>,
-    device_name: String,
-    device_platform: String,
-    pq_signing_public_key: String,
-    pq_encryption_public_key: String,
+pub(crate) struct MachineKeyBody {
+    pub(crate) machine_id: Uuid,
+    /// Encoded zid machine public key (hex)
+    pub(crate) public_key: String,
+    pub(crate) capabilities: Vec<String>,
+    pub(crate) device_name: String,
+    pub(crate) device_platform: String,
 }
 
 #[derive(Deserialize, Debug)]
@@ -39,8 +38,6 @@ pub struct CreateIdentityResponse {
 #[derive(Deserialize, Debug)]
 pub struct IdentityResponse {
     pub identity_id: Uuid,
-    #[serde(default)]
-    pub did: Option<String>,
     #[serde(default)]
     pub tier: Option<String>,
     #[serde(default)]
@@ -61,11 +58,10 @@ struct FreezeBody {
 pub struct IdentityCreationResult {
     pub response: CreateIdentityResponse,
     pub shard_set: ShardSet,
-    pub encrypted_machine_seed: Vec<u8>,
-    pub machine_key_nonce: [u8; 24],
+    pub encrypted_device_root: Vec<u8>,
+    pub device_root_nonce: [u8; 24],
     pub isk_public: Vec<u8>,
-    pub machine_signing_pub: String,
-    pub machine_encryption_pub: String,
+    pub machine_public_key: String,
 }
 
 pub async fn create_self_sovereign(
@@ -74,21 +70,20 @@ pub async fn create_self_sovereign(
     device_name: &str,
     device_platform: &str,
 ) -> Result<IdentityCreationResult, AppError> {
-    let neural_key = key_shard::generate_neural_key();
+    let neural_key = key_shard::generate_neural_key()?;
     let identity_id = Uuid::new_v4();
     let machine_id = Uuid::new_v4();
 
-    let keys = key_shard::derive_keys(&neural_key, &identity_id, &machine_id, 0)?;
-    let pk = crypto_adapter::extract_machine_public_keys(&keys.machine_keypair);
+    let keys = key_shard::derive_keys(&neural_key, &identity_id, &machine_id)?;
+    let machine_public_key = crypto_adapter::machine_public_key(&keys.machine_keypair);
 
     let (sig, created_at) = crypto_adapter::sign_creation_message(
         &keys.isk_keypair,
         &identity_id,
         &machine_id,
         &keys.isk_public,
-        &pk.signing,
-        &pk.encryption,
-    );
+        &machine_public_key,
+    )?;
 
     let body = CreateIdentityBody {
         identity_id,
@@ -96,13 +91,10 @@ pub async fn create_self_sovereign(
         authorization_signature: hex::encode(sig),
         machine_key: MachineKeyBody {
             machine_id,
-            signing_public_key: hex::encode(pk.signing),
-            encryption_public_key: hex::encode(pk.encryption),
+            public_key: hex::encode(&machine_public_key),
             capabilities: vec!["FULL_DEVICE".to_string()],
             device_name: device_name.to_string(),
             device_platform: device_platform.to_string(),
-            pq_signing_public_key: hex::encode(&pk.pq_signing),
-            pq_encryption_public_key: hex::encode(&pk.pq_encryption),
         },
         namespace_name: format!("personal-{}", identity_id),
         created_at,
@@ -112,22 +104,20 @@ pub async fn create_self_sovereign(
 
     let shard_set = key_shard::split_and_encrypt(&neural_key, &response.identity_id, passphrase)?;
 
-    let (encrypted_machine_seed, machine_key_nonce) =
-        key_shard::encrypt_machine_seed_for_storage(
-            &keys.machine_keypair,
-            passphrase,
-            &shard_set.salt,
-            &response.identity_id,
-        )?;
+    let (encrypted_device_root, device_root_nonce) = key_shard::encrypt_device_root_for_storage(
+        &keys.device_root,
+        passphrase,
+        &shard_set.salt,
+        &response.identity_id,
+    )?;
 
     Ok(IdentityCreationResult {
         response,
         shard_set,
-        encrypted_machine_seed,
-        machine_key_nonce,
+        encrypted_device_root,
+        device_root_nonce,
         isk_public: keys.isk_public,
-        machine_signing_pub: hex::encode(pk.signing),
-        machine_encryption_pub: hex::encode(pk.encryption),
+        machine_public_key: hex::encode(&machine_public_key),
     })
 }
 
@@ -135,7 +125,6 @@ pub async fn get_current(client: &HttpClient) -> Result<IdentityViewModel, AppEr
     let resp: IdentityResponse = client.get("/v1/identity").await?;
     Ok(IdentityViewModel {
         identity_id: resp.identity_id,
-        did: resp.did.unwrap_or_default(),
         tier: resp.tier.unwrap_or_else(|| "SelfSovereign".into()),
         status: resp.status.unwrap_or_else(|| "Active".into()),
         created_at: resp.created_at.unwrap_or_default(),
@@ -168,20 +157,19 @@ mod tests {
             authorization_signature: "cd".repeat(64),
             machine_key: MachineKeyBody {
                 machine_id: Uuid::nil(),
-                signing_public_key: "ef".repeat(32),
-                encryption_public_key: "01".repeat(32),
+                public_key: "ef".repeat(32),
                 capabilities: vec!["FULL_DEVICE".into()],
                 device_name: "Test Device".into(),
                 device_platform: "test-os".into(),
-                pq_signing_public_key: "aa".repeat(1952),
-                pq_encryption_public_key: "bb".repeat(1184),
             },
             namespace_name: "test-namespace".into(),
             created_at: 1700000000,
         };
 
         let json: serde_json::Value = serde_json::to_value(&body).unwrap();
-        let obj = json.as_object().expect("CreateIdentityBody should serialize as a JSON object");
+        let obj = json
+            .as_object()
+            .expect("CreateIdentityBody should serialize as a JSON object");
 
         let required_fields = [
             "identity_id",
@@ -205,13 +193,10 @@ mod tests {
 
         let mk_required_fields = [
             "machine_id",
-            "signing_public_key",
-            "encryption_public_key",
+            "public_key",
             "capabilities",
             "device_name",
             "device_platform",
-            "pq_signing_public_key",
-            "pq_encryption_public_key",
         ];
 
         for field in &mk_required_fields {
@@ -230,13 +215,10 @@ mod tests {
             authorization_signature: String::new(),
             machine_key: MachineKeyBody {
                 machine_id: Uuid::nil(),
-                signing_public_key: String::new(),
-                encryption_public_key: String::new(),
+                public_key: String::new(),
                 capabilities: vec![],
                 device_name: String::new(),
                 device_platform: String::new(),
-                pq_signing_public_key: String::new(),
-                pq_encryption_public_key: String::new(),
             },
             namespace_name: String::new(),
             created_at: 0,
@@ -266,13 +248,10 @@ mod tests {
         let mk = obj["machine_key"].as_object().unwrap();
         let known_mk: std::collections::HashSet<&str> = [
             "machine_id",
-            "signing_public_key",
-            "encryption_public_key",
+            "public_key",
             "capabilities",
             "device_name",
             "device_platform",
-            "pq_signing_public_key",
-            "pq_encryption_public_key",
         ]
         .into_iter()
         .collect();

@@ -5,7 +5,11 @@ use super::tokens::{self, colors, font_size, spacing};
 pub fn loading_state(ui: &mut Ui, text: &str) {
     ui.horizontal(|ui| {
         ui.spinner();
-        ui.label(RichText::new(text).color(colors::TEXT_SECONDARY).size(font_size::BODY));
+        ui.label(
+            RichText::new(text)
+                .color(colors::TEXT_SECONDARY)
+                .size(font_size::BODY),
+        );
     });
 }
 

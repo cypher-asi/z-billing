@@ -79,7 +79,11 @@ where
         batch.put(CF_NAMESPACES, &namespace_id, &namespace)?;
 
         let membership_key = (owner_identity_id, namespace_id);
-        batch.put(CF_IDENTITY_NAMESPACE_MEMBERSHIPS, &membership_key, &membership)?;
+        batch.put(
+            CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
+            &membership_key,
+            &membership,
+        )?;
 
         // Add to namespaces-by-identity index
         let index_key = (owner_identity_id, namespace_id);
@@ -340,7 +344,7 @@ where
         // This requires scanning all memberships - in production, consider adding
         // a reverse index (namespace_id, identity_id) -> ()
         // For now, we'll use a workaround by iterating through known patterns
-        
+
         // A more efficient approach: iterate through namespaces-by-identity in reverse
         // For now, we'll iterate all memberships and filter
         let all_memberships: Vec<(Vec<u8>, IdentityNamespaceMembership)> = self
@@ -430,7 +434,11 @@ where
         let mut batch = self.storage.batch();
 
         let membership_key = (identity_id, namespace_id);
-        batch.put(CF_IDENTITY_NAMESPACE_MEMBERSHIPS, &membership_key, &membership)?;
+        batch.put(
+            CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
+            &membership_key,
+            &membership,
+        )?;
 
         let index_key = (identity_id, namespace_id);
         batch.put(CF_NAMESPACES_BY_IDENTITY, &index_key, &())?;
@@ -517,7 +525,11 @@ where
 
         let membership_key = (identity_id, namespace_id);
         self.storage
-            .put(CF_IDENTITY_NAMESPACE_MEMBERSHIPS, &membership_key, &membership)
+            .put(
+                CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
+                &membership_key,
+                &membership,
+            )
             .await?;
 
         info!(

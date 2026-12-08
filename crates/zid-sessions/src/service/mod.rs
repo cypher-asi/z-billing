@@ -11,9 +11,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 use zid_identity_core::IdentityCore;
 use zid_storage::{column_families::*, Storage};
-use zeroize::Zeroizing;
 
 pub use tokens::{base64_url_encode, generate_random_bytes, sha256};
 
@@ -172,14 +172,8 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionManager for SessionS
         capabilities: Vec<String>,
         scope: Vec<String>,
     ) -> Result<SessionTokens> {
-        self.create_session_internal(
-            identity_id,
-            machine_id,
-            namespace_id,
-            capabilities,
-            scope,
-        )
-        .await
+        self.create_session_internal(identity_id, machine_id, namespace_id, capabilities, scope)
+            .await
     }
 
     async fn refresh_session(

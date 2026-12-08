@@ -20,7 +20,6 @@ async fn test_create_session_and_issue_tokens() {
             identity_id,
             machine_id,
             namespace_id,
-            false,
             vec!["AUTHENTICATE".to_string()],
             vec!["default".to_string()],
         )
@@ -58,7 +57,6 @@ async fn test_refresh_token_rotation() {
             identity_id,
             machine_id,
             namespace_id,
-            false,
             vec!["AUTHENTICATE".to_string()],
             vec!["default".to_string()],
         )
@@ -104,7 +102,6 @@ async fn test_refresh_token_reuse_detection() {
             identity_id,
             machine_id,
             namespace_id,
-            false,
             vec!["AUTHENTICATE".to_string()],
             vec!["default".to_string()],
         )
@@ -147,7 +144,6 @@ async fn test_session_revocation() {
             identity_id,
             machine_id,
             namespace_id,
-            false,
             vec!["AUTHENTICATE".to_string()],
             vec!["default".to_string()],
         )
@@ -195,7 +191,6 @@ async fn test_frozen_identity_blocks_session_creation() {
             identity_id,
             machine_id,
             namespace_id,
-            false,
             vec!["AUTHENTICATE".to_string()],
             vec!["default".to_string()],
         )
@@ -219,7 +214,6 @@ async fn test_token_introspection_valid_token() {
             identity_id,
             machine_id,
             namespace_id,
-            true,
             vec!["AUTHENTICATE".to_string()],
             vec!["default".to_string()],
         )
@@ -306,7 +300,6 @@ async fn test_revoked_machine_blocks_session_creation() {
             machine_id,
             identity_id,
             "Test revocation".to_string(),
-            false,
             "127.0.0.1".to_string(),
             "test".to_string(),
         )
@@ -318,7 +311,6 @@ async fn test_revoked_machine_blocks_session_creation() {
             identity_id,
             machine_id,
             namespace_id,
-            false,
             vec!["AUTHENTICATE".to_string()],
             vec!["default".to_string()],
         )

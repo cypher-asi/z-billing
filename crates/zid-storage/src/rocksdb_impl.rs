@@ -159,9 +159,10 @@ impl Storage for RocksDbStorage {
 
         // Use iterator with From mode to seek to the prefix position
         // This works without needing a prefix extractor configured
-        let iter = self
-            .db
-            .iterator_cf(cf_handle, rocksdb::IteratorMode::From(&prefix_bytes, rocksdb::Direction::Forward));
+        let iter = self.db.iterator_cf(
+            cf_handle,
+            rocksdb::IteratorMode::From(&prefix_bytes, rocksdb::Direction::Forward),
+        );
 
         for item in iter {
             let (key, value) = item.map_err(|e| StorageError::Database(e.to_string()))?;

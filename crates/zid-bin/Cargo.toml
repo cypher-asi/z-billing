@@ -12,7 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 # PQ-Hybrid crypto
-zid = { workspace = true }
 zid-crypto = { path = "../zid-crypto" }
 
 # Embedded identity server

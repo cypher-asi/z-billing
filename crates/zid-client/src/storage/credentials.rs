@@ -2,20 +2,23 @@
 
 use anyhow::{Context, Result};
 use std::fs;
-use zeroize::Zeroize;
-use zid_crypto::{decrypt, encrypt, IdentitySigningKey, MachineKeyPair, ShamirShare};
+use zeroize::{Zeroize, Zeroizing};
+use zid_crypto::{decrypt, encrypt, MachineKeyPair, NeuralKey, ShamirShare};
 
 use super::kek::derive_kek_from_passphrase;
-use super::{get_credentials_path, MACHINE_KEY_ENCRYPTION_DOMAIN, SHARD_ENCRYPTION_DOMAIN};
+use super::{
+    derive_device_machine_keypair, get_credentials_path, DEVICE_ROOT_ENCRYPTION_DOMAIN,
+    SHARD_ENCRYPTION_DOMAIN,
+};
 use crate::types::ClientCredentials;
 
-/// Save credentials with 2 Neural Shards and machine signing key encrypted on device.
+/// Save credentials with 2 Neural Shards and the device root encrypted on device.
 ///
 /// # Arguments
 ///
 /// * `shards` - All 5 Neural Shards (shards 0-1 will be stored, 2-4 returned to user)
 /// * `neural_key_commitment` - BLAKE3 hash of the Neural Key (for verification during reconstruction)
-/// * `machine_keypair` - Machine keypair (signing seed will be encrypted for fast login)
+/// * `device_root` - This device's root secret; the machine key is derived from it at login
 /// * `identity_id` - Identity UUID
 /// * `machine_id` - Machine UUID
 /// * `identity_signing_public_key` - Identity signing public key (hex-encoded)
@@ -34,9 +37,9 @@ use crate::types::ClientCredentials;
 /// *some* secret, but not necessarily the correct one.
 #[allow(clippy::too_many_arguments)]
 pub fn save_credentials_with_shards(
-    shards: &[ShamirShare],
+    shards: Vec<ShamirShare>,
     neural_key_commitment: &[u8; 32],
-    machine_keypair: &MachineKeyPair,
+    device_root: &NeuralKey,
     identity_id: uuid::Uuid,
     machine_id: uuid::Uuid,
     identity_signing_public_key: &str,
@@ -44,6 +47,10 @@ pub fn save_credentials_with_shards(
     device_platform: &str,
     passphrase: &str,
 ) -> Result<Vec<ShamirShare>> {
+    if shards.len() != 5 {
+        anyhow::bail!("Expected 5 Neural Shards, got {}", shards.len());
+    }
+
     // Generate random salt (32 bytes)
     let mut salt = [0u8; 32];
     getrandom::getrandom(&mut salt)
@@ -72,20 +79,17 @@ pub fn save_credentials_with_shards(
     let encrypted_shard_2 = encrypt(&kek, &shard_2_bytes, &nonce_2, SHARD_ENCRYPTION_DOMAIN)
         .map_err(|e| anyhow::anyhow!("Failed to encrypt Neural Shard 2: {}", e))?;
 
-    // Generate separate nonce for machine key encryption
-    let mut machine_key_nonce = [0u8; 24];
-    getrandom::getrandom(&mut machine_key_nonce)
-        .map_err(|e| anyhow::anyhow!("Failed to generate machine key nonce: {}", e))?;
-
-    // Encrypt machine signing seeds (64 bytes: Ed25519 seed + PQ seed)
-    let ed_seed = machine_keypair.ed25519_signing_key().to_bytes();
-    let pq_seed = machine_keypair.pq_signing_seed();
-    let mut signing_seeds = Vec::with_capacity(64);
-    signing_seeds.extend_from_slice(&ed_seed);
-    signing_seeds.extend_from_slice(&pq_seed);
-    let encrypted_machine_signing_seed =
-        encrypt(&kek, &signing_seeds, &machine_key_nonce, MACHINE_KEY_ENCRYPTION_DOMAIN)
-            .map_err(|e| anyhow::anyhow!("Failed to encrypt machine signing seed: {}", e))?;
+    // Separate nonce for the device root
+    let mut device_root_nonce = [0u8; 24];
+    getrandom::getrandom(&mut device_root_nonce)
+        .map_err(|e| anyhow::anyhow!("Failed to generate device root nonce: {}", e))?;
+    let encrypted_device_root = encrypt(
+        &kek,
+        device_root.as_bytes(),
+        &device_root_nonce,
+        DEVICE_ROOT_ENCRYPTION_DOMAIN,
+    )
+    .map_err(|e| anyhow::anyhow!("Failed to encrypt device root: {}", e))?;
 
     // Zeroize KEK after use
     kek.zeroize();
@@ -96,14 +100,12 @@ pub fn save_credentials_with_shards(
         encrypted_shard_2,
         shards_nonce: nonce.to_vec(),
         kek_salt: salt.to_vec(),
-        encrypted_machine_signing_seed,
-        machine_key_nonce: machine_key_nonce.to_vec(),
+        encrypted_device_root,
+        device_root_nonce: device_root_nonce.to_vec(),
         neural_key_commitment: neural_key_commitment.to_vec(),
         identity_id,
         machine_id,
         identity_signing_public_key: identity_signing_public_key.to_string(),
-        machine_signing_public_key: hex::encode(machine_keypair.public_key().ed25519_bytes()),
-        machine_encryption_public_key: hex::encode(machine_keypair.public_key().x25519_bytes()),
         device_name: device_name.to_string(),
         device_platform: device_platform.to_string(),
     };
@@ -118,7 +120,7 @@ pub fn save_credentials_with_shards(
     fs::write(path, json)?;
 
     // Return the 3 user shards (indices 2, 3, 4)
-    Ok(shards[2..5].to_vec())
+    Ok(shards.into_iter().skip(2).collect())
 }
 
 /// Load credentials and reconstruct the Neural Key from 2 stored shards + 1 user shard.
@@ -139,7 +141,7 @@ pub fn save_credentials_with_shards(
 /// This prevents attackers from using arbitrary shards to derive wrong keys.
 pub fn load_and_reconstruct_neural_key(
     passphrase: &str,
-    user_shard: &ShamirShare,
+    user_shard: ShamirShare,
 ) -> Result<(zid_crypto::NeuralKey, ClientCredentials)> {
     let json = fs::read_to_string(get_credentials_path())
         .context("Failed to load credentials. Run 'create-identity' first.")?;
@@ -186,108 +188,66 @@ pub fn load_and_reconstruct_neural_key(
         .map_err(|e| anyhow::anyhow!("Invalid Neural Shard 2 format: {:?}", e))?;
 
     // Combine 3 shards to reconstruct Neural Key
-    let shares = vec![shard_1, shard_2, user_shard.clone()];
-    let neural_key_bytes = zid::shamir_combine(&shares)
+    let shares = vec![shard_1, shard_2, user_shard];
+    let neural_key_bytes = zid_crypto::shamir_combine(&shares)
         .map_err(|e| anyhow::anyhow!("Failed to reconstruct Neural Key: {:?}", e))?;
-    let neural_key = zid_crypto::NeuralKey::from_bytes(neural_key_bytes);
+    let neural_key = NeuralKey::from_bytes(&neural_key_bytes);
 
     // Verify the reconstructed key against stored commitment
     // This prevents using fake shards to derive wrong keys
-    if !credentials.neural_key_commitment.is_empty() {
-        let expected_commitment: [u8; 32] = credentials
-            .neural_key_commitment
-            .as_slice()
-            .try_into()
-            .context("Invalid neural key commitment length")?;
-
-        let computed_commitment = zid_crypto::blake3_hash(neural_key.as_bytes());
-        if computed_commitment != expected_commitment {
-            anyhow::bail!(
-                "Neural Key commitment mismatch: the provided shard does not match this identity. \
-                 Ensure you are using a shard from this identity's original set."
-            );
-        }
+    let expected_commitment: [u8; 32] = credentials
+        .neural_key_commitment
+        .as_slice()
+        .try_into()
+        .context("Invalid neural key commitment length")?;
+    let computed_commitment = zid_crypto::blake3_hash(neural_key.as_bytes());
+    if computed_commitment != expected_commitment {
+        anyhow::bail!(
+            "Neural Key commitment mismatch: the provided shard does not match this identity. \
+             Ensure you are using a shard from this identity's original set."
+        );
     }
 
     Ok((neural_key, credentials))
 }
 
-/// Load and decrypt machine signing key for authentication.
+/// Rebuild this device's machine key pair for authentication.
 ///
-/// This is the simplified login flow - only requires passphrase, no Neural Shard needed.
-/// The Neural Key reconstruction via shards is only needed for privileged operations
-/// like enrolling new machines.
-///
-/// # Arguments
-///
-/// * `passphrase` - User-provided passphrase to derive KEK and decrypt machine key
-///
-/// # Returns
-///
-/// Tuple of (IdentitySigningKey, ClientCredentials)
-pub fn load_machine_signing_key(passphrase: &str) -> Result<(IdentitySigningKey, ClientCredentials)> {
-    let json = fs::read_to_string(get_credentials_path())
-        .context("Failed to load credentials. Run 'create-identity' first.")?;
-    let credentials: ClientCredentials = serde_json::from_str(&json)?;
-
-    if credentials.encrypted_machine_signing_seed.is_empty() {
-        anyhow::bail!(
-            "Credentials are in old format without stored machine key. \
-             Please run migration or re-enroll this device."
-        );
-    }
+/// Login needs only the passphrase: it decrypts the device root stored at
+/// enrollment, and zid derives the machine key from it again. No signing seed
+/// is ever stored.
+pub fn load_machine_keypair(passphrase: &str) -> Result<(MachineKeyPair, ClientCredentials)> {
+    let credentials = load_credentials()?;
 
     let mut kek = derive_kek_from_passphrase(passphrase, &credentials.kek_salt)?;
-
     let nonce: [u8; 24] = credentials
-        .machine_key_nonce
+        .device_root_nonce
         .as_slice()
         .try_into()
-        .context("Invalid machine key nonce length")?;
-
+        .context("Invalid device root nonce length")?;
     let decrypted = decrypt(
         &kek,
-        &credentials.encrypted_machine_signing_seed,
+        &credentials.encrypted_device_root,
         &nonce,
-        MACHINE_KEY_ENCRYPTION_DOMAIN,
+        DEVICE_ROOT_ENCRYPTION_DOMAIN,
     )
-    .map_err(|_| anyhow::anyhow!("Failed to decrypt machine signing key. Wrong passphrase?"))?;
-
+    .map_err(|_| anyhow::anyhow!("Failed to decrypt device key. Wrong passphrase?"));
     kek.zeroize();
+    let decrypted = Zeroizing::new(decrypted?);
 
-    let signing_key = if decrypted.len() == 64 {
-        let ed_seed: [u8; 32] = decrypted[..32].try_into().context("Invalid seed")?;
-        let pq_seed: [u8; 32] = decrypted[32..].try_into().context("Invalid seed")?;
-        IdentitySigningKey::from_seeds(ed_seed, pq_seed)
-    } else if decrypted.len() == 32 {
-        let ed_seed: [u8; 32] = decrypted.as_slice().try_into().context("Invalid seed")?;
-        let pq_seed = [0u8; 32];
-        IdentitySigningKey::from_seeds(ed_seed, pq_seed)
-    } else {
-        anyhow::bail!("Invalid machine signing seed length: {}", decrypted.len());
-    };
-
-    Ok((signing_key, credentials))
-}
-
-/// Check if credentials have stored machine key (new format)
-pub fn has_stored_machine_key() -> bool {
-    let path = get_credentials_path();
-    if !path.exists() {
-        return false;
-    }
-
-    let json = match fs::read_to_string(&path) {
-        Ok(j) => j,
-        Err(_) => return false,
-    };
-
-    let credentials: ClientCredentials = match serde_json::from_str(&json) {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-
-    !credentials.encrypted_machine_signing_seed.is_empty()
+    let root_bytes: Zeroizing<[u8; 32]> = Zeroizing::new(
+        decrypted
+            .as_slice()
+            .try_into()
+            .context("Invalid device root length")?,
+    );
+    let device_root = NeuralKey::from_bytes(&root_bytes);
+    let keypair = derive_device_machine_keypair(
+        &device_root,
+        &credentials.identity_id,
+        &credentials.machine_id,
+    )?;
+    Ok((keypair, credentials))
 }
 
 /// Load credentials without decryption (for operations that don't need the Neural Key)

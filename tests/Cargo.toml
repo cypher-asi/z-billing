@@ -6,9 +6,7 @@ publish = false
 
 [dev-dependencies]
 # Internal crates
-zid = { path = "../../zid", features = ["uuid", "did", "shamir", "server"] }
 zid-crypto = { path = "../crates/zid-crypto" }
-ed25519-dalek = { version = "2.0", features = ["rand_core"] }
 zid-identity-core = { path = "../crates/zid-identity-core" }
 zid-policy = { path = "../crates/zid-policy" }
 zid-storage = { path = "../crates/zid-storage" }
@@ -26,11 +24,17 @@ serde_json = "1.0"
 # Utilities
 uuid = { version = "1.6", features = ["v4", "serde"] }
 hex = "0.4"
+base64 = "0.21"
 chrono = "0.4"
 
 [[test]]
 name = "identity_creation"
 path = "integration/identity_creation.rs"
+harness = true
+
+[[test]]
+name = "namespace_management"
+path = "integration/namespace_management.rs"
 harness = true
 
 [[test]]

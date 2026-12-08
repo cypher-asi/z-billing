@@ -17,9 +17,11 @@ pub struct DerivedKeys {
     pub isk_public: Vec<u8>,
     pub isk_keypair: zid_crypto::IdentitySigningKey,
     pub machine_keypair: zid_crypto::MachineKeyPair,
+    /// This device's root; the machine key is derived from it.
+    pub device_root: NeuralKey,
 }
 
-pub fn generate_neural_key() -> NeuralKey {
+pub fn generate_neural_key() -> Result<NeuralKey, AppError> {
     crypto_adapter::new_neural_key()
 }
 
@@ -44,7 +46,7 @@ pub fn split_and_encrypt(
     let enc_1 = crypto_adapter::encrypt_shard(&kek, &shard_1_bytes, &nonce, identity_id, 1)?;
 
     let commitment = crypto_adapter::neural_key_commitment(neural_key);
-    let user_shards = shards[2..5].to_vec();
+    let user_shards = shards.into_iter().skip(2).collect();
 
     Ok(ShardSet {
         device_shard_1_encrypted: enc_0,
@@ -75,7 +77,10 @@ pub fn decrypt_device_shards(
     Ok((share_0, share_1))
 }
 
-pub fn combine(shares: &[ShamirShare], expected_commitment: &[u8; 32]) -> Result<NeuralKey, AppError> {
+pub fn combine(
+    shares: &[ShamirShare],
+    expected_commitment: &[u8; 32],
+) -> Result<NeuralKey, AppError> {
     let neural_key = crypto_adapter::combine_shards(shares)?;
     let actual = crypto_adapter::neural_key_commitment(&neural_key);
     if actual != *expected_commitment {
@@ -84,32 +89,55 @@ pub fn combine(shares: &[ShamirShare], expected_commitment: &[u8; 32]) -> Result
     Ok(neural_key)
 }
 
+/// Derive the identity key from the Neural Key and a machine key from a fresh
+/// device root generated for this device.
 pub fn derive_keys(
     neural_key: &NeuralKey,
     identity_id: &Uuid,
     machine_id: &Uuid,
-    epoch: u64,
 ) -> Result<DerivedKeys, AppError> {
     let (isk_public, isk_keypair) = crypto_adapter::derive_isk(neural_key, identity_id)?;
-    let machine_keypair = crypto_adapter::derive_machine(neural_key, identity_id, machine_id, epoch)?;
+    let device_root = crypto_adapter::new_neural_key()?;
+    let machine_keypair = crypto_adapter::derive_machine(&device_root, identity_id, machine_id)?;
 
     Ok(DerivedKeys {
         isk_public,
         isk_keypair,
         machine_keypair,
+        device_root,
     })
 }
 
-pub fn encrypt_machine_seed_for_storage(
-    machine_keypair: &zid_crypto::MachineKeyPair,
+/// Encrypt the device root under the passphrase KEK for local storage.
+pub fn encrypt_device_root_for_storage(
+    device_root: &NeuralKey,
     passphrase: &str,
     salt: &[u8],
     identity_id: &Uuid,
 ) -> Result<(Vec<u8>, [u8; 24]), AppError> {
     let kek = crypto_adapter::derive_kek(passphrase, salt)?;
     let nonce = crypto_adapter::generate_nonce();
-    let (ed_seed, pq_seed) = crypto_adapter::machine_signing_seeds(machine_keypair);
-    let combined_seed = [ed_seed.as_slice(), pq_seed.as_slice()].concat();
-    let encrypted = crypto_adapter::encrypt_machine_seed(&kek, &combined_seed, &nonce, identity_id)?;
+    let encrypted =
+        crypto_adapter::encrypt_device_root(&kek, device_root.as_bytes(), &nonce, identity_id)?;
     Ok((encrypted, nonce))
+}
+
+/// Rebuild this device's machine key pair from its stored, encrypted root.
+pub fn unlock_machine_keypair(
+    creds: &crate::state::StoredCredentials,
+    passphrase: &str,
+) -> Result<zid_crypto::MachineKeyPair, AppError> {
+    let kek = crypto_adapter::derive_kek(passphrase, &creds.kek_salt)?;
+    let nonce: [u8; 24] = creds
+        .device_root_nonce
+        .as_slice()
+        .try_into()
+        .map_err(|_| AppError::StorageError("Invalid nonce length".into()))?;
+    let device_root = crypto_adapter::decrypt_device_root(
+        &kek,
+        &creds.encrypted_device_root,
+        &nonce,
+        &creds.identity_id,
+    )?;
+    crypto_adapter::derive_machine(&device_root, &creds.identity_id, &creds.machine_id)
 }

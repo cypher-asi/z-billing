@@ -5,125 +5,38 @@
 use anyhow::{Context, Result};
 use base64::Engine;
 use colored::*;
-use std::io::{self, Write};
 use uuid::Uuid;
-use zid_crypto::{
-    derive_machine_keypair, IdentitySigningKey, MachineKeyCapabilities, NeuralKey,
-    ZeroAuthOpaque,
-};
+use zid_crypto::{sign_as_machine, MachineKeyPair, SignaturePurpose, ZeroAuthOpaque};
 
 use super::create_http_client;
 
-use crate::storage::{
-    has_stored_machine_key, is_legacy_credentials, load_and_reconstruct_neural_key,
-    load_credentials, load_machine_signing_key, migrate_legacy_credentials, prompt_neural_shard,
-    prompt_passphrase, save_session,
-};
-use crate::types::{ChallengeResponse, ClientCredentials, LoginResponse, SessionData};
+use crate::storage::{load_credentials, load_machine_keypair, prompt_passphrase, save_session};
+use crate::types::{ChallengeResponse, LoginResponse, SessionData};
 
 pub async fn login(server: &str) -> Result<()> {
     println!("{}", "=== Machine Key Authentication ===".bold().cyan());
-
-    if is_legacy_credentials() {
-        println!(
-            "\n{}",
-            "Legacy credentials detected. Migration required.".yellow()
-        );
-        let passphrase = prompt_passphrase("Enter passphrase: ")?;
-        let user_shards = migrate_legacy_credentials(&passphrase)?;
-        display_migration_shards(&user_shards)?;
-
-        println!(
-            "\n{}",
-            "Please run 'login' again with one of your new Neural Shards.".yellow()
-        );
-        return Ok(());
-    }
 
     let credentials = load_credentials()?;
     print_credentials_info(&credentials.identity_id, &credentials.machine_id);
 
     let challenge_data = request_challenge(server, &credentials.machine_id).await?;
 
-    if has_stored_machine_key() {
-        println!("\n{}", "Step 3: Decrypting machine signing key...".yellow());
-        let passphrase = prompt_passphrase("Enter passphrase: ")?;
+    println!("\n{}", "Step 3: Rebuilding machine key...".yellow());
+    let passphrase = prompt_passphrase("Enter passphrase: ")?;
+    let (machine_keypair, _) = load_machine_keypair(&passphrase)?;
+    println!("{}", "✓ Machine key rebuilt".green());
 
-        let (signing_keypair, _) = load_machine_signing_key(&passphrase)?;
-        println!("{}", "✓ Machine signing key decrypted".green());
+    let signature = sign_challenge(&challenge_data, &machine_keypair)?;
+    let login_result = submit_login(
+        server,
+        &challenge_data.challenge_id,
+        &credentials.machine_id,
+        &signature,
+    )
+    .await?;
 
-        let signature = sign_challenge_with_key(&challenge_data, &signing_keypair)?;
-        let login_result = submit_login(
-            server,
-            &challenge_data.challenge_id,
-            &credentials.machine_id,
-            &signature,
-        )
-        .await?;
-
-        print_login_success(&login_result);
-        save_session_data(&login_result)?;
-    } else {
-        println!(
-            "\n{}",
-            "Step 3: Credentials in old format - Neural Key reconstruction required...".yellow()
-        );
-        println!(
-            "{}",
-            "  (Tip: Re-enroll this device to enable passphrase-only login)".dimmed()
-        );
-        let passphrase = prompt_passphrase("Enter passphrase: ")?;
-        let user_shard = prompt_neural_shard()?;
-
-        let (neural_key, _) = load_and_reconstruct_neural_key(&passphrase, &user_shard)?;
-        println!("{}", "✓ Neural Key reconstructed in memory".green());
-
-        let signature = sign_challenge_with_neural_key(&challenge_data, &credentials, &neural_key)?;
-        let login_result = submit_login(
-            server,
-            &challenge_data.challenge_id,
-            &credentials.machine_id,
-            &signature,
-        )
-        .await?;
-
-        print_login_success(&login_result);
-        save_session_data(&login_result)?;
-    }
-
-    Ok(())
-}
-
-fn display_migration_shards(shards: &[zid_crypto::ShamirShare]) -> Result<()> {
-    println!();
-    println!("{}", "╔════════════════════════════════════════════════════════════╗".red().bold());
-    println!("{}", "║              YOUR NEW NEURAL SHARDS                        ║".red().bold());
-    println!("{}", "║                                                            ║".red());
-    println!("{}", "║  Login now only requires your PASSPHRASE (no shard).       ║".white().bold());
-    println!("{}", "║  Store shards in separate secure locations for RECOVERY.   ║".white());
-    println!("{}", "║  Any 3 shards can recover your identity if device lost.    ║".white());
-    println!("{}", "╠════════════════════════════════════════════════════════════╣".red());
-    println!("{}", "║                                                            ║".red());
-
-    println!("{}  {}", "║".red(), format!("Shard A: {}", shards[0].to_hex()).bright_white());
-    println!("{}", "║                                                            ║".red());
-    println!("{}  {}", "║".red(), format!("Shard B: {}", shards[1].to_hex()).bright_white());
-    println!("{}", "║                                                            ║".red());
-    println!("{}  {}", "║".red(), format!("Shard C: {}", shards[2].to_hex()).bright_white());
-    println!("{}", "║                                                            ║".red());
-    println!("{}", "╠════════════════════════════════════════════════════════════╣".red());
-    println!("{}", "║  WARNING: Neural Shards will NOT be shown again!           ║".red().bold());
-    println!("{}", "║  WARNING: Lose all 3 shards AND device = recovery          ║".red().bold());
-    println!("{}", "║           IMPOSSIBLE.                                      ║".red().bold());
-    println!("{}", "╚════════════════════════════════════════════════════════════╝".red().bold());
-
-    println!();
-    print!("{}", "Press Enter when you have saved your Neural Shards...".yellow());
-    io::stdout().flush()?;
-
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-
+    print_login_success(&login_result);
+    save_session_data(&login_result)?;
     Ok(())
 }
 
@@ -267,9 +180,9 @@ async fn request_challenge(server: &str, machine_id: &Uuid) -> Result<ChallengeR
     Ok(challenge_data)
 }
 
-fn sign_challenge_with_key(
+fn sign_challenge(
     challenge_data: &ChallengeResponse,
-    signing_keypair: &IdentitySigningKey,
+    machine_keypair: &MachineKeyPair,
 ) -> Result<Vec<u8>> {
     println!("\n{}", "Step 4: Signing challenge...".yellow());
 
@@ -281,41 +194,13 @@ fn sign_challenge_with_key(
         serde_json::from_slice(&challenge_bytes).context("Failed to deserialize challenge")?;
 
     let canonical_challenge = zid_crypto::canonicalize_challenge(&challenge);
-    let signature = signing_keypair.sign(&canonical_challenge);
-    println!("{}", "✓ Challenge signed".green());
-    Ok(signature.to_bytes().to_vec())
-}
-
-fn sign_challenge_with_neural_key(
-    challenge_data: &ChallengeResponse,
-    credentials: &ClientCredentials,
-    neural_key: &NeuralKey,
-) -> Result<Vec<u8>> {
-    println!("\n{}", "Step 4: Signing challenge...".yellow());
-
-    let challenge_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&challenge_data.challenge)
-        .context("Failed to decode challenge")?;
-
-    let challenge: zid_crypto::Challenge =
-        serde_json::from_slice(&challenge_bytes).context("Failed to deserialize challenge")?;
-
-    let canonical_challenge = zid_crypto::canonicalize_challenge(&challenge);
-
-    let machine_keypair = derive_machine_keypair(
-        neural_key,
-        &credentials.identity_id,
-        &credentials.machine_id,
-        0,
-        MachineKeyCapabilities::AUTHENTICATE
-            | MachineKeyCapabilities::SIGN
-            | MachineKeyCapabilities::ENCRYPT,
+    let signature = sign_as_machine(
+        machine_keypair,
+        SignaturePurpose::MachineChallenge,
+        &canonical_challenge,
     )?;
-
-    use ed25519_dalek::Signer;
-    let signature = machine_keypair.ed25519_signing_key().sign(&canonical_challenge);
     println!("{}", "✓ Challenge signed".green());
-    Ok(signature.to_bytes().to_vec())
+    Ok(signature)
 }
 
 async fn submit_login(
@@ -356,7 +241,7 @@ fn print_login_success(login_result: &LoginResponse) {
     println!("  Expires At: {}", login_result.expires_at);
     println!(
         "\n  Access Token: {}",
-        &login_result.access_token[..50].dimmed()
+        login_result.access_token[..50].dimmed()
     );
     println!("  {}...", "...".dimmed());
 }
@@ -381,7 +266,7 @@ fn print_email_login_success(login_result: &LoginResponse) {
     println!("  Expires At: {}", login_result.expires_at);
     println!(
         "\n  Access Token: {}",
-        &login_result.access_token[..50].dimmed()
+        login_result.access_token[..50].dimmed()
     );
     println!("  {}...", "...".dimmed());
 

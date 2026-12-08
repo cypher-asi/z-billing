@@ -6,11 +6,13 @@
 //! - Role-based permissions
 //! - Namespace deactivation and deletion
 
+use base64::prelude::*;
 use serde_json::json;
 use uuid::Uuid;
 use zid_crypto::{
-    canonicalize_identity_creation_message, derive_identity_signing_keypair, derive_machine_keypair,
-    generate_neural_key, MachineKeyCapabilities,
+    canonicalize_challenge, canonicalize_identity_creation_message,
+    derive_identity_signing_keypair, derive_machine_keypair, generate_neural_key, sign_as_identity,
+    sign_as_machine, Challenge, MachineKeyCapabilities, MachineKeyPair, SignaturePurpose,
 };
 
 #[path = "../common/mod.rs"]
@@ -19,18 +21,26 @@ use common::server::{send_request, setup_test_environment, TestServer};
 
 /// Helper to create an identity and return (identity_id, access_token)
 async fn create_identity_and_login() -> Result<(Uuid, String), Box<dyn std::error::Error>> {
-    // 1. Generate a Neural Key
-    let neural_key = generate_neural_key();
-
-    // 2. Generate UUIDs
     let identity_id = Uuid::new_v4();
     let machine_id = Uuid::new_v4();
 
-    // 3. Derive the identity signing key
-    let (identity_signing_public_key, identity_signing_keypair) =
+    let (request, machine_keypair) = build_create_identity_request(identity_id, machine_id)?;
+    send_request(reqwest::Method::POST, "/v1/identity", Some(&request)).await?;
+
+    let access_token = login_with_machine_key(machine_id, &machine_keypair).await?;
+    Ok((identity_id, access_token))
+}
+
+/// Helper to build a signed POST /v1/identity body; also returns the machine key pair
+fn build_create_identity_request(
+    identity_id: Uuid,
+    machine_id: Uuid,
+) -> Result<(serde_json::Value, MachineKeyPair), Box<dyn std::error::Error>> {
+    let neural_key = generate_neural_key()?;
+    let (identity_signing_public_key, identity_signing_key) =
         derive_identity_signing_keypair(&neural_key, &identity_id)?;
 
-    // 4. Derive machine key pair
+    // SIGN is required to answer machine login challenges.
     let machine_keypair = derive_machine_keypair(
         &neural_key,
         &identity_id,
@@ -40,71 +50,79 @@ async fn create_identity_and_login() -> Result<(Uuid, String), Box<dyn std::erro
             | MachineKeyCapabilities::SIGN
             | MachineKeyCapabilities::ENCRYPT,
     )?;
+    let machine_public_key = machine_keypair.public_key().to_bytes();
 
-    let pk = machine_keypair.public_key();
-    let machine_signing_pk = pk.ed25519_bytes();
-    let machine_encryption_pk = pk.x25519_bytes();
-
-    // 5. Create authorization message and sign
+    // One timestamp for both the signed message and the request's created_at.
     let created_at = chrono::Utc::now().timestamp() as u64;
     let message = canonicalize_identity_creation_message(
         &identity_id,
         &identity_signing_public_key,
         &machine_id,
-        &machine_signing_pk,
-        &machine_encryption_pk,
+        &machine_public_key,
         created_at,
     );
+    let signature = sign_as_identity(
+        &identity_signing_key,
+        SignaturePurpose::IdentityCreation,
+        &message,
+    )?;
 
-    let signature = identity_signing_keypair.sign(&message);
-
-    // 6. Create identity
     let request = json!({
         "identity_id": identity_id,
         "identity_signing_public_key": hex::encode(&identity_signing_public_key),
-        "authorization_signature": hex::encode(signature.to_bytes()),
+        "authorization_signature": hex::encode(&signature),
         "machine_key": {
             "machine_id": machine_id,
-            "signing_public_key": hex::encode(&machine_signing_pk),
-            "encryption_public_key": hex::encode(&machine_encryption_pk),
+            "public_key": hex::encode(&machine_public_key),
             "capabilities": ["AUTHENTICATE", "SIGN", "ENCRYPT"],
             "device_name": "Test Device",
-            "device_platform": "TEST",
-            "pq_signing_public_key": hex::encode(pk.ml_dsa_bytes()),
-            "pq_encryption_public_key": hex::encode(pk.ml_kem_bytes())
+            "device_platform": "TEST"
         },
         "namespace_name": "Personal",
         "created_at": created_at
     });
+    Ok((request, machine_keypair))
+}
 
-    let _response = send_request(reqwest::Method::POST, "/v1/identity", Some(&request)).await?;
+/// Helper to log in with a machine key and return the access token
+async fn login_with_machine_key(
+    machine_id: Uuid,
+    machine_keypair: &MachineKeyPair,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let path = format!("/v1/auth/challenge?machine_id={}", machine_id);
+    let challenge_response = send_request(reqwest::Method::GET, &path, None).await?;
+    let challenge_id = challenge_response["challenge_id"]
+        .as_str()
+        .ok_or("challenge response missing challenge_id")?;
+    let encoded_challenge = challenge_response["challenge"]
+        .as_str()
+        .ok_or("challenge response missing challenge")?;
 
-    // 7. Get challenge for login
-    let challenge_response = send_request(reqwest::Method::GET, "/v1/auth/challenge", None).await?;
-    let challenge = challenge_response["challenge"].as_str().unwrap();
+    // The server sends the challenge as base64-encoded JSON; the machine signs
+    // its canonical binary form.
+    let challenge: Challenge = serde_json::from_slice(&BASE64_STANDARD.decode(encoded_challenge)?)?;
+    let signature = sign_as_machine(
+        machine_keypair,
+        SignaturePurpose::MachineChallenge,
+        &canonicalize_challenge(&challenge),
+    )?;
 
-    // 8. Sign challenge (Ed25519 only for auth protocol)
-    let challenge_bytes = hex::decode(challenge)?;
-    use ed25519_dalek::Signer;
-    let challenge_signature = machine_keypair.ed25519_signing_key().sign(&challenge_bytes);
-
-    // 9. Login
     let login_request = json!({
-        "identity_id": identity_id,
+        "challenge_id": challenge_id,
         "machine_id": machine_id,
-        "challenge": challenge,
-        "signature": hex::encode(challenge_signature.to_bytes())
+        "signature": hex::encode(&signature)
     });
-
-    let login_response =
-        send_request(reqwest::Method::POST, "/v1/auth/login/machine", Some(&login_request)).await?;
+    let login_response = send_request(
+        reqwest::Method::POST,
+        "/v1/auth/login/machine",
+        Some(&login_request),
+    )
+    .await?;
 
     let access_token = login_response["access_token"]
         .as_str()
-        .unwrap()
-        .to_string();
-
-    Ok((identity_id, access_token))
+        .ok_or("login response missing access_token")?;
+    Ok(access_token.to_string())
 }
 
 /// Helper to send authenticated request
@@ -168,9 +186,15 @@ async fn test_namespace_creation_flow() -> Result<(), Box<dyn std::error::Error>
     println!("✓ Created namespace:");
     println!("{}\n", serde_json::to_string_pretty(&response)?);
 
-    assert_eq!(response["namespace_id"].as_str().unwrap(), namespace_id.to_string());
+    assert_eq!(
+        response["namespace_id"].as_str().unwrap(),
+        namespace_id.to_string()
+    );
     assert_eq!(response["name"].as_str().unwrap(), "Test Namespace");
-    assert_eq!(response["owner_identity_id"].as_str().unwrap(), identity_id.to_string());
+    assert_eq!(
+        response["owner_identity_id"].as_str().unwrap(),
+        identity_id.to_string()
+    );
     assert!(response["active"].as_bool().unwrap());
 
     // Verify the namespace appears in list
@@ -237,7 +261,10 @@ async fn test_add_and_remove_member_flow() -> Result<(), Box<dyn std::error::Err
     println!("✓ Added member:");
     println!("{}\n", serde_json::to_string_pretty(&add_response)?);
 
-    assert_eq!(add_response["identity_id"].as_str().unwrap(), member_id.to_string());
+    assert_eq!(
+        add_response["identity_id"].as_str().unwrap(),
+        member_id.to_string()
+    );
     assert_eq!(add_response["role"].as_str().unwrap(), "member");
 
     // List members
@@ -358,7 +385,10 @@ async fn test_namespace_role_permissions() -> Result<(), Box<dyn std::error::Err
     });
 
     let client = reqwest::Client::new();
-    let url = format!("http://127.0.0.1:9999/v1/namespaces/{}/members", namespace_id);
+    let url = format!(
+        "http://127.0.0.1:9999/v1/namespaces/{}/members",
+        namespace_id
+    );
     let response = client
         .post(&url)
         .header("Authorization", format!("Bearer {}", member_token))

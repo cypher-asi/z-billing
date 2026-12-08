@@ -57,7 +57,6 @@ impl JwtClaims {
         Uuid::parse_str(&self.machine_id)
             .map_err(|_| ApiError::InvalidRequest("Invalid machine_id in token".to_string()))
     }
-
 }
 
 /// Extractor for authenticated requests

@@ -17,21 +17,10 @@ pub fn kv_row(ui: &mut Ui, label: &str, value: &str) {
             .color(colors::TEXT_SECONDARY)
             .size(font_size::SMALL),
     );
-    ui.label(RichText::new(value).color(TEXT_PRIMARY).size(font_size::BODY));
-    ui.end_row();
-}
-
-pub fn kv_row_mono(ui: &mut Ui, label: &str, value: &str) {
-    ui.label(
-        RichText::new(label.to_uppercase())
-            .color(colors::TEXT_SECONDARY)
-            .size(font_size::SMALL),
-    );
     ui.label(
         RichText::new(value)
             .color(TEXT_PRIMARY)
-            .font(egui::FontId::monospace(font_size::BODY)),
+            .size(font_size::BODY),
     );
     ui.end_row();
 }
-

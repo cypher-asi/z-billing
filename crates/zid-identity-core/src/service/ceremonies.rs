@@ -4,6 +4,7 @@ use crate::{errors::*, traits::IdentityCore, types::*};
 use std::collections::HashSet;
 use tracing::info;
 use uuid::Uuid;
+use zid_crypto::SignaturePurpose;
 use zid_policy::PolicyEngine;
 use zid_storage::{
     traits::BatchExt, Storage, CF_IDENTITIES, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY,
@@ -41,7 +42,12 @@ where
         }
 
         let message = Self::build_freeze_message(identity_id, &reason, &approvals);
-        self.verify_approval_signatures(&message, &approvals, &active_machines)?;
+        self.verify_approval_signatures(
+            SignaturePurpose::FreezeApproval,
+            &message,
+            &approvals,
+            &active_machines,
+        )?;
 
         self.persist_freeze(identity_id, identity, &reason).await
     }
@@ -78,7 +84,12 @@ where
             message.extend_from_slice(&first_approval.timestamp.to_be_bytes());
         }
 
-        self.verify_approval_signatures(&message, &approvals, &active_machines)?;
+        self.verify_approval_signatures(
+            SignaturePurpose::UnfreezeApproval,
+            &message,
+            &approvals,
+            &active_machines,
+        )?;
 
         // Unfreeze
         let mut updated_identity = identity;
@@ -111,13 +122,8 @@ where
         }
 
         Self::validate_revocation_permission(&machine, revoked_by)?;
-        self.evaluate_revocation_policy(
-            &machine,
-            machine_id,
-            &ip_address,
-            &user_agent,
-        )
-        .await?;
+        self.evaluate_revocation_policy(&machine, machine_id, &ip_address, &user_agent)
+            .await?;
         self.persist_revocation(machine_id, &mut machine, &reason)
             .await
     }
@@ -188,7 +194,12 @@ where
                 message.extend_from_slice(&first_approval.timestamp.to_be_bytes());
             }
 
-            self.verify_approval_signatures(&message, &approvals, &active_machines)?;
+            self.verify_approval_signatures(
+                SignaturePurpose::RecoveryApproval,
+                &message,
+                &approvals,
+                &active_machines,
+            )?;
         }
 
         // Enroll recovery machine
@@ -288,8 +299,14 @@ where
             .unwrap_or(50);
 
         // Fetch entity states for policy evaluation
-        let identity: Option<Identity> = self.storage.get(CF_IDENTITIES, &machine.identity_id).await?;
-        let namespace: Option<Namespace> = self.storage.get(CF_NAMESPACES, &machine.namespace_id).await?;
+        let identity: Option<Identity> = self
+            .storage
+            .get(CF_IDENTITIES, &machine.identity_id)
+            .await?;
+        let namespace: Option<Namespace> = self
+            .storage
+            .get(CF_NAMESPACES, &machine.namespace_id)
+            .await?;
 
         let policy_context = zid_policy::PolicyContext {
             identity_id: machine.identity_id,
@@ -384,7 +401,12 @@ where
             message.extend_from_slice(&first_approval.timestamp.to_be_bytes());
         }
 
-        self.verify_approval_signatures(&message, approvals, active_machines)?;
+        self.verify_approval_signatures(
+            SignaturePurpose::RotationApproval,
+            &message,
+            approvals,
+            active_machines,
+        )?;
         Ok(())
     }
 

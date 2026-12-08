@@ -147,7 +147,7 @@ impl<S: Storage + 'static> PolicyEngine for PolicyEngineImpl<S> {
             .await
             .ok()
             .flatten()
-            .unwrap_or_else(|| ReputationRecord {
+            .unwrap_or(ReputationRecord {
                 identity_id,
                 score: 50,
                 successful_attempts: 0,
@@ -257,8 +257,8 @@ mod tests {
             K: serde::Serialize + Send + Sync,
             V: serde::de::DeserializeOwned,
         {
-            let key_bytes = bincode::serialize(key)
-                .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            let key_bytes =
+                bincode::serialize(key).map_err(|e| StorageError::Serialization(e.to_string()))?;
             let storage_key = format!("{}:{}", cf, hex::encode(&key_bytes));
 
             let data = self.data.read().unwrap();
@@ -277,8 +277,8 @@ mod tests {
             K: serde::Serialize + Send + Sync,
             V: serde::Serialize + Send + Sync,
         {
-            let key_bytes = bincode::serialize(key)
-                .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            let key_bytes =
+                bincode::serialize(key).map_err(|e| StorageError::Serialization(e.to_string()))?;
             let value_bytes = bincode::serialize(value)
                 .map_err(|e| StorageError::Serialization(e.to_string()))?;
             let storage_key = format!("{}:{}", cf, hex::encode(&key_bytes));
@@ -292,8 +292,8 @@ mod tests {
         where
             K: serde::Serialize + Send + Sync,
         {
-            let key_bytes = bincode::serialize(key)
-                .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            let key_bytes =
+                bincode::serialize(key).map_err(|e| StorageError::Serialization(e.to_string()))?;
             let storage_key = format!("{}:{}", cf, hex::encode(&key_bytes));
 
             let mut data = self.data.write().unwrap();
@@ -305,8 +305,8 @@ mod tests {
         where
             K: serde::Serialize + Send + Sync,
         {
-            let key_bytes = bincode::serialize(key)
-                .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            let key_bytes =
+                bincode::serialize(key).map_err(|e| StorageError::Serialization(e.to_string()))?;
             let storage_key = format!("{}:{}", cf, hex::encode(&key_bytes));
 
             let data = self.data.read().unwrap();
@@ -345,7 +345,12 @@ mod tests {
 
     #[async_trait]
     impl Batch for MockBatch {
-        fn put_raw(&mut self, _cf: &str, _key: Vec<u8>, _value: Vec<u8>) -> zid_storage::Result<()> {
+        fn put_raw(
+            &mut self,
+            _cf: &str,
+            _key: Vec<u8>,
+            _value: Vec<u8>,
+        ) -> zid_storage::Result<()> {
             Ok(())
         }
 
@@ -460,7 +465,8 @@ mod tests {
         // Create first engine instance, record attempts
         {
             let engine = PolicyEngineImpl::new(Arc::clone(&storage));
-            let identity_id = uuid::Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap();
+            let identity_id =
+                uuid::Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap();
 
             engine
                 .record_attempt(identity_id, Operation::Login, true)
@@ -478,10 +484,14 @@ mod tests {
         // Create new engine instance with same storage, verify reputation persisted
         {
             let engine = PolicyEngineImpl::new(Arc::clone(&storage));
-            let identity_id = uuid::Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap();
+            let identity_id =
+                uuid::Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap();
 
             let rep = engine.get_reputation(identity_id).await.unwrap();
-            assert!(rep >= 50, "Reputation should persist across engine instances");
+            assert!(
+                rep >= 50,
+                "Reputation should persist across engine instances"
+            );
         }
     }
 
@@ -510,7 +520,10 @@ mod tests {
     #[tokio::test]
     async fn test_reputation_calculation_edge_cases() {
         // 0/0 - neutral score
-        assert_eq!(PolicyEngineImpl::<MockStorage>::calculate_reputation(0, 0), 50);
+        assert_eq!(
+            PolicyEngineImpl::<MockStorage>::calculate_reputation(0, 0),
+            50
+        );
 
         // All success - high score
         let all_success = PolicyEngineImpl::<MockStorage>::calculate_reputation(100, 0);
@@ -522,7 +535,10 @@ mod tests {
 
         // Mixed - should penalize failures
         let mixed = PolicyEngineImpl::<MockStorage>::calculate_reputation(50, 50);
-        assert!(mixed < 50, "Mixed results with failures should be below neutral");
+        assert!(
+            mixed < 50,
+            "Mixed results with failures should be below neutral"
+        );
     }
 
     #[test]

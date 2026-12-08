@@ -200,7 +200,10 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
         ApiError::InvalidRequest(error_str)
     } else if error_str.contains("Refresh token reuse") {
         // Refresh token reuse is a security violation - return 403 Forbidden
-        ApiError::Forbidden("Refresh token reuse detected. All tokens in this family have been revoked.".to_string())
+        ApiError::Forbidden(
+            "Refresh token reuse detected. All tokens in this family have been revoked."
+                .to_string(),
+        )
     } else {
         ApiError::Internal(error)
     }

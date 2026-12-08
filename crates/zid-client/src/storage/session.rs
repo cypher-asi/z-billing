@@ -61,5 +61,6 @@ pub fn prompt_neural_shard() -> Result<ShamirShare> {
     io::stdin().read_line(&mut input)?;
     let input = input.trim();
 
-    ShamirShare::from_hex(input).map_err(|e| anyhow::anyhow!("Invalid Neural Shard format: {:?}", e))
+    ShamirShare::from_hex(input)
+        .map_err(|e| anyhow::anyhow!("Invalid Neural Shard format: {:?}", e))
 }

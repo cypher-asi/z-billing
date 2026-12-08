@@ -55,11 +55,9 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/health", get(api::health::health_check))
         .route("/ready", get(api::health::readiness_check))
         // Identity management (self-sovereign creation)
-        .route("/v1/identity", get(api::identity::get_current_identity).post(api::identity::create_identity))
-        // DID lookup (must come before :identity_id to avoid matching)
         .route(
-            "/v1/identity/did/*did",
-            get(api::identity::get_identity_by_did),
+            "/v1/identity",
+            get(api::identity::get_current_identity).post(api::identity::create_identity),
         )
         .route(
             "/v1/identity/:identity_id",
@@ -163,8 +161,14 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         // Authentication
         .route("/v1/auth/challenge", get(api::auth::get_challenge))
         .route("/v1/auth/login/machine", post(api::auth::login_machine))
-        .route("/v1/auth/login/email/init", post(api::auth::login_email_init))
-        .route("/v1/auth/login/email/finish", post(api::auth::login_email_finish))
+        .route(
+            "/v1/auth/login/email/init",
+            post(api::auth::login_email_init),
+        )
+        .route(
+            "/v1/auth/login/email/finish",
+            post(api::auth::login_email_finish),
+        )
         .route(
             "/v1/auth/login/wallet",
             post(api::auth_wallet::login_wallet),
@@ -175,10 +179,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             post(api::auth::oauth_complete),
         )
         // Credentials
-        .route(
-            "/v1/credentials",
-            get(api::credentials::list_credentials),
-        )
+        .route("/v1/credentials", get(api::credentials::list_credentials))
         .route(
             "/v1/credentials/email/register/init",
             post(api::credentials::add_email_credential_init),

@@ -281,7 +281,10 @@ pub async fn add_wallet_credential(
         .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
 
     Ok(Json(AddCredentialResponse {
-        message: format!("Wallet credential '{}' added successfully", req.wallet_address),
+        message: format!(
+            "Wallet credential '{}' added successfully",
+            req.wallet_address
+        ),
     }))
 }
 
@@ -325,5 +328,7 @@ pub async fn set_primary_credential(
     _auth: AuthenticatedUser,
     Path((_method_type, _method_id)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(serde_json::json!({ "message": "Primary credential updated" })))
+    Ok(Json(
+        serde_json::json!({ "message": "Primary credential updated" }),
+    ))
 }

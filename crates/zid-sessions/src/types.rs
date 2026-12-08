@@ -173,7 +173,9 @@ pub enum RevocationEventType {
 }
 
 // Re-export utilities from zid-crypto
-pub use zid_crypto::{base64_url_decode, base64_url_encode, current_timestamp, generate_random_bytes};
+pub use zid_crypto::{
+    base64_url_decode, base64_url_encode, current_timestamp, generate_random_bytes,
+};
 
 /// Helper function to compute SHA256 hash.
 ///

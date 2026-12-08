@@ -93,26 +93,26 @@ pub(crate) fn configure_theme(ctx: &egui::Context) {
     visuals.faint_bg_color = colors::SURFACE_RAISED;
 
     visuals.widgets.noninteractive.bg_fill = colors::SURFACE_DARK;
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
     visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::ZERO;
 
     visuals.widgets.inactive.bg_fill = colors::SURFACE_INTERACTIVE;
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::ZERO;
 
     visuals.widgets.hovered.bg_fill = colors::SURFACE_INTERACTIVE;
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::ZERO;
 
     visuals.widgets.active.bg_fill = colors::SURFACE_RAISED;
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::WHITE);
     visuals.widgets.active.corner_radius = egui::CornerRadius::ZERO;
 
     visuals.selection.bg_fill = colors::ACCENT.linear_multiply(0.2);
-    visuals.selection.stroke = egui::Stroke::new(1.0, colors::ACCENT);
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, colors::ACCENT);
 
     visuals.window_corner_radius = egui::CornerRadius::ZERO;
-    visuals.window_stroke = egui::Stroke::new(1.0, colors::BORDER);
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, colors::BORDER);
 
     ctx.set_visuals(visuals);
 
@@ -123,26 +123,21 @@ pub(crate) fn configure_theme(ctx: &egui::Context) {
     style.spacing.interact_size.y = 20.0;
 
     use egui::{FontId, TextStyle};
-    style.text_styles.insert(
-        TextStyle::Body,
-        FontId::proportional(font_size::BODY),
-    );
-    style.text_styles.insert(
-        TextStyle::Button,
-        FontId::proportional(font_size::BUTTON),
-    );
-    style.text_styles.insert(
-        TextStyle::Heading,
-        FontId::proportional(font_size::HEADING),
-    );
-    style.text_styles.insert(
-        TextStyle::Small,
-        FontId::proportional(font_size::SMALL),
-    );
-    style.text_styles.insert(
-        TextStyle::Monospace,
-        FontId::monospace(font_size::BODY),
-    );
+    style
+        .text_styles
+        .insert(TextStyle::Body, FontId::proportional(font_size::BODY));
+    style
+        .text_styles
+        .insert(TextStyle::Button, FontId::proportional(font_size::BUTTON));
+    style
+        .text_styles
+        .insert(TextStyle::Heading, FontId::proportional(font_size::HEADING));
+    style
+        .text_styles
+        .insert(TextStyle::Small, FontId::proportional(font_size::SMALL));
+    style
+        .text_styles
+        .insert(TextStyle::Monospace, FontId::monospace(font_size::BODY));
 
     ctx.set_style(style);
 }

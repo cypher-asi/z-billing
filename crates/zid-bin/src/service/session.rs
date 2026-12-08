@@ -45,7 +45,7 @@ pub struct RefreshResponse {
 pub async fn login_machine(
     client: &HttpClient,
     machine_id: &Uuid,
-    keypair: &zid_crypto::IdentitySigningKey,
+    keypair: &zid_crypto::MachineKeyPair,
 ) -> Result<SessionTokens, AppError> {
     let challenge_resp: ChallengeResponse = client
         .get(&format!("/v1/auth/challenge?machine_id={}", machine_id))
@@ -60,7 +60,7 @@ pub async fn login_machine(
         .map_err(|e| AppError::CryptoError(format!("Challenge parse failed: {e}")))?;
 
     let canonical = zid_crypto::canonicalize_challenge(&challenge);
-    let sig = crypto_adapter::sign_bytes(keypair, &canonical);
+    let sig = crypto_adapter::sign_challenge(keypair, &canonical)?;
 
     let body = MachineLoginBody {
         machine_id: *machine_id,
@@ -87,7 +87,10 @@ pub async fn refresh(
 
 pub async fn revoke(client: &HttpClient, session_id: Uuid) -> Result<(), AppError> {
     client
-        .post_no_response("/v1/session/revoke", &serde_json::json!({ "session_id": session_id }))
+        .post_no_response(
+            "/v1/session/revoke",
+            &serde_json::json!({ "session_id": session_id }),
+        )
         .await
 }
 
@@ -97,33 +100,8 @@ pub async fn login_machine_after_create(
     passphrase: &str,
     creds: &crate::state::StoredCredentials,
 ) -> Result<SessionTokens, AppError> {
-    let kek = crypto_adapter::derive_kek(passphrase, &creds.kek_salt)?;
-    let nonce: [u8; 24] = creds
-        .machine_key_nonce
-        .as_slice()
-        .try_into()
-        .map_err(|_| AppError::StorageError("Invalid nonce length".into()))?;
-    let seed_bytes = crypto_adapter::decrypt_machine_seed(
-        &kek,
-        &creds.encrypted_machine_signing_seed,
-        &nonce,
-        &creds.identity_id,
-    )?;
-    let signing_key = if seed_bytes.len() == 64 {
-        let ed_seed: [u8; 32] = seed_bytes[..32].try_into()
-            .map_err(|_| AppError::CryptoError("Invalid seed length".into()))?;
-        let pq_seed: [u8; 32] = seed_bytes[32..].try_into()
-            .map_err(|_| AppError::CryptoError("Invalid seed length".into()))?;
-        zid_crypto::IdentitySigningKey::from_seeds(ed_seed, pq_seed)
-    } else if seed_bytes.len() == 32 {
-        let ed_seed: [u8; 32] = seed_bytes.try_into()
-            .map_err(|_| AppError::CryptoError("Invalid seed length".into()))?;
-        zid_crypto::IdentitySigningKey::from_seeds(ed_seed, [0u8; 32])
-    } else {
-        return Err(AppError::CryptoError("Invalid seed length".into()));
-    };
-
-    login_machine(client, machine_id, &signing_key).await
+    let keypair = crate::service::key_shard::unlock_machine_keypair(creds, passphrase)?;
+    login_machine(client, machine_id, &keypair).await
 }
 
 pub fn tokens_to_view_model(tokens: &SessionTokens) -> SessionViewModel {

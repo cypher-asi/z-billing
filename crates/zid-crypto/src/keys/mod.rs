@@ -1,23 +1,21 @@
 //! Key types and capabilities.
 //!
-//! PQ-Hybrid key generation and derivation is handled by the `zid` crate.
-//! This module provides zero-auth specific key types and re-exports zid types.
+//! Key generation and derivation is handled by the `zid` crate; this module
+//! re-exports its key types.
 
-// Re-export zid types
 pub use zid::{
-    MachineKeyCapabilities, MachineKeyPair, MachinePublicKey,
-    IdentitySigningKey, IdentityVerifyingKey, HybridSignature,
-    IdentityId, MachineId, NeuralKey,
+    IdentityId, IdentitySigningKey, IdentityVerifyingKey, MachineId, MachineKeyCapabilities,
+    MachineKeyPair, MachinePublicKey, NeuralKey,
 };
 
 use crate::{constants::*, errors::*};
 
-/// Generate a new [`NeuralKey`] using the OS CSPRNG.
+/// Generate a new [`NeuralKey`] from the OS CSPRNG.
 ///
-/// Convenience wrapper around [`NeuralKey::generate`] that supplies
-/// `rand::thread_rng()` so callers don't need a `rand` import.
-pub fn generate_neural_key() -> NeuralKey {
-    NeuralKey::generate(&mut rand::thread_rng())
+/// zid redraws samples that fail its entropy checks; its error is mapped into
+/// this crate's [`CryptoError`].
+pub fn generate_neural_key() -> Result<NeuralKey> {
+    NeuralKey::generate().map_err(|e| CryptoError::RandomGenerationFailed(e.to_string()))
 }
 
 /// Generate a cryptographically random nonce for XChaCha20-Poly1305

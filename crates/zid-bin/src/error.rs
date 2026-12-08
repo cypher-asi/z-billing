@@ -73,4 +73,3 @@ impl From<reqwest::Error> for AppError {
         }
     }
 }
-

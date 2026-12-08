@@ -1,0 +1,67 @@
+//! Test fixtures: identities and machines with real zid keys.
+
+use uuid::Uuid;
+use zid_crypto::{
+    canonicalize_identity_creation_message, derive_identity_signing_keypair,
+    derive_machine_keypair, generate_neural_key, sign_as_identity, MachineKeyCapabilities,
+    SignaturePurpose,
+};
+
+use crate::types::{current_timestamp, CreateIdentityRequest, MachineKey};
+
+/// A machine record with a freshly derived machine public key.
+pub(crate) fn machine_key(identity_id: Uuid, machine_id: Uuid) -> MachineKey {
+    let device_root = generate_neural_key().unwrap();
+    let capabilities = MachineKeyCapabilities::FULL_DEVICE;
+    let keypair =
+        derive_machine_keypair(&device_root, &identity_id, &machine_id, 0, capabilities).unwrap();
+    MachineKey {
+        machine_id,
+        identity_id,
+        namespace_id: identity_id,
+        public_key: keypair.public_key().to_bytes(),
+        capabilities,
+        epoch: 0,
+        created_at: current_timestamp(),
+        expires_at: None,
+        last_used_at: None,
+        device_name: "test-device".to_string(),
+        device_platform: "test".to_string(),
+        revoked: false,
+        revoked_at: None,
+    }
+}
+
+/// A correctly signed request creating a new identity with one machine.
+pub(crate) fn create_identity_request() -> CreateIdentityRequest {
+    let neural_key = generate_neural_key().unwrap();
+    let identity_id = Uuid::new_v4();
+    let (identity_signing_public_key, identity_signing_key) =
+        derive_identity_signing_keypair(&neural_key, &identity_id).unwrap();
+    let machine_key = machine_key(identity_id, Uuid::new_v4());
+    // The request's timestamp is what the server checks the signature against.
+    let created_at = machine_key.created_at;
+
+    let message = canonicalize_identity_creation_message(
+        &identity_id,
+        &identity_signing_public_key,
+        &machine_key.machine_id,
+        &machine_key.public_key,
+        created_at,
+    );
+    let authorization_signature = sign_as_identity(
+        &identity_signing_key,
+        SignaturePurpose::IdentityCreation,
+        &message,
+    )
+    .unwrap();
+
+    CreateIdentityRequest {
+        identity_id,
+        identity_signing_public_key,
+        machine_key,
+        authorization_signature,
+        namespace_name: Some("test-namespace".to_string()),
+        created_at,
+    }
+}

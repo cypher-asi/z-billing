@@ -48,7 +48,7 @@ pub fn badge(ui: &mut Ui, label: &str, color: Color32) {
         .fill(color.linear_multiply(0.15))
         .inner_margin(egui::Margin::symmetric(6i8, 2i8))
         .corner_radius(0.0)
-        .stroke(egui::Stroke::new(1.0, color.linear_multiply(0.3)));
+        .stroke(egui::Stroke::new(1.0_f32, color.linear_multiply(0.3)));
     frame.show(ui, |ui| {
         ui.label(
             RichText::new(label.to_uppercase())
