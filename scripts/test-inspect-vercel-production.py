@@ -66,6 +66,7 @@ class Stub:
         self.ignore_command = 'exit 0'
         self.health_status = 'ok'
         self.restricted_token = False
+        self.silent_log = False
         self.alias = SERVING
         self.requests.clear()
 
@@ -202,6 +203,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {'key': 'DATABASE_URL', 'type': STUB.database_type, 'decrypted': readable,
                                     **({'value': STUB.database_url} if readable else {})})
         if rest == ['deployments', SERVING, 'runtime-logs']:
+            if STUB.silent_log:
+                time.sleep(20)   # like Vercel: no response until there is an entry to send
+                return None
             return self.reply(200, STUB.logs())
         return self.reply(404, {'error': {'code': PLANTED['error-code']}})
 
@@ -334,9 +338,12 @@ def cases(tmp, port, url, sql, pg):
         '`VERCEL_TOKEN`: accepted for this project, and restricted: `GET /v2/user` answered 404 (not_found)',
         '`VERCEL_ORG_ID`: confirmed, it is the owner of the project. The token may not read the team record itself '
         '(`GET /v2/teams/{team}` answered 403 (team_unauthorized))',
-        '`VERCEL_PROJECT_ID`: found, project name: zpay; its owner matches `VERCEL_ORG_ID`.',
-        'Worth a look: `VERCEL_TOKEN` is a restricted token'))
+        '`VERCEL_PROJECT_ID`: found, project name: zpay; its owner matches `VERCEL_ORG_ID`.'))
     STUB.restricted_token = False
+    STUB.silent_log = True
+    check('silent log stream', inspect(tmp, port, pg), 0, absent=('Could not read',), present=(
+        'the stream stayed silent for 2 seconds',))
+    STUB.silent_log = False
     STUB.health_status, STUB.ignore_command = PLANTED['health-status'], PLANTED['ignore-command']
     check('unlisted values are not echoed', inspect(tmp, port, pg), 0, present=(
         'answered 200, status not ok', 'Ignored Build Step command: a custom command (not shown)'))

@@ -60,12 +60,12 @@
     {
       "id": "auto-gate",
       "content": "Apply the gate: hold phase 2 if migrations are missing or a secret fails, else ship it",
-      "state": "in_progress"
+      "state": "completed"
     },
     {
       "id": "auto-verify",
       "content": "Watch the first automatic deploy, read its state and commit, call /health, and report",
-      "state": "pending"
+      "state": "in_progress"
     },
     {
       "id": "inspect-fix",
@@ -73,6 +73,6 @@
       "state": "completed"
     }
   ],
-  "updated_ms": 1796696370230,
+  "updated_ms": 1796696742515,
   "created_ms": 1796694139450
 }
