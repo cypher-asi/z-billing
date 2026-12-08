@@ -31,9 +31,18 @@ Rules this script keeps, because the repository and its run logs are public:
   through `scrub`, which removes the token, both IDs and the database URL and
   its parts.
 
-Exit status: 0 when every section could be read and all expected migrations
-are applied; 1 otherwise. The report goes to stdout and, under GitHub Actions,
-to the job summary. Tested by scripts/test-inspect-vercel-production.py.
+The database is reached through the optional `INSPECT_DATABASE_URL` (a
+read-only URL kept as a GitHub secret) when it is set, else through the
+Production `DATABASE_URL` the Vercel API returns. A Sensitive `DATABASE_URL`
+is write-only in Vercel; with no `INSPECT_DATABASE_URL` the migration check
+is then skipped with a warning, not a failure.
+
+Exit status: 0 when every check that could run passed: the credentials work,
+a READY deployment serves the production host, `/health` answers 200 with
+status ok, every section could be read, and, when the database could be
+reached, all expected migrations are applied. 1 otherwise. The report goes to
+stdout and, under GitHub Actions, to the job summary. Tested by
+scripts/test-inspect-vercel-production.py.
 
 With `--confirm-release https://<deployment>.vercel.app` (and GITHUB_SHA set)
 it does one thing instead, for the release job in .github/workflows/ci.yml:
@@ -94,6 +103,8 @@ _secrets = set()
 _blocking = []   # findings that make a release unsafe
 _unread = []     # sections that could not be read
 _notes = []      # findings worth a look that do not stop a release by themselves
+_warnings = []   # checks that were expected not to run; shown, but the run stays green
+DATABASE_SKIPPED = 'database not checked (sensitive variable)'
 
 
 def protect(value, minimum=4):
@@ -528,6 +539,8 @@ def report_domain(api, project, production_url, deployments):
         serving = target.get('id') if isinstance(target.get('id'), str) else None
         title = 'Project\'s current production deployment'
     if not serving:
+        out('- **No deployment serves the production domain.**')
+        _blocking.append('no deployment was found serving the production domain')
         return None
     detail = api.get('/v13/deployments/{deployment}', deployment=serving)
     if not detail.ok:
@@ -539,6 +552,8 @@ def report_domain(api, project, production_url, deployments):
     out(f'- {title}: {state_of(data)}, target {target_of(data)}, '
         f'source {word(data.get("source"), SOURCES, unset="unknown")}, commit `{commit(sha)}` on {branch(ref)}, '
         f'created {when(created_of(data))}')
+    if (data.get('readyState') or data.get('state')) != 'READY':
+        _blocking.append(f'the deployment serving the production domain is {state_of(data)}, not READY')
     settings = as_dict(data.get('projectSettings'))
     if 'rootDirectory' in settings:
         out(f'- Root Directory when it was built: {root_directory(settings.get("rootDirectory"))}')
@@ -717,6 +732,10 @@ def report_health_and_logs(api, project_id, serving, production_url, seconds):
         else:
             detail = f', status {word(answer, ("ok",), "not ok")}' if code == 200 else ''
         out(f'- `GET /health` on the production host answered {code if 100 <= code <= 599 else "nothing"}{detail}')
+    failing = sum(1 for code, _, answer in pokes if code != 200 or answer != 'ok')
+    if failing:
+        _blocking.append(f'`GET /health` on the production host did not answer 200 with status ok '
+                         f'({failing} of {len(pokes)} requests)')
     if not serving:
         out('- Runtime log not read: no deployment was identified for the domain.')
         return
@@ -789,8 +808,12 @@ def read_value(api, project_id, entry):
     return value if pg_environment(value) else None
 
 
-def report_variables(api, project_id):
-    """List the code's variables by name and return the Production DATABASE_URL, if readable."""
+def report_variables(api, project_id, have_inspect_url=False):
+    """List the code's variables by name and return the Production DATABASE_URL, if readable.
+
+    `have_inspect_url`: `INSPECT_DATABASE_URL` is set, so an unreadable
+    Production value does not stop the migration check.
+    """
     out()
     out('## Environment variables')
     listing = api.get('/v10/projects/{project}/env', project=project_id)
@@ -822,10 +845,19 @@ def report_variables(api, project_id):
         return None
     value = read_value(api, project_id, production[0])
     if value is None:
-        out(f'- `DATABASE_URL` for Production is stored as type {word(production[0].get("type"), VARIABLE_TYPES)} '
-            'and Vercel did not return a usable PostgreSQL URL for it. Secret (Sensitive) variables are '
-            'write-only, so the database cannot be reached through this token.')
-        _unread.append('database (Production DATABASE_URL is not readable through the Vercel API)')
+        kind = word(production[0].get('type'), VARIABLE_TYPES)
+        out(f'- `DATABASE_URL` for Production is stored as type {kind} and Vercel did not return a usable '
+            'PostgreSQL URL for it.'
+            + (' Sensitive variables are write-only, so no token can read it; that is expected.'
+               if kind == 'sensitive' else ''))
+        if have_inspect_url:
+            out('- The migration check uses the `INSPECT_DATABASE_URL` secret instead.')
+        elif kind == 'sensitive':
+            out('- The migration check is skipped. Set the GitHub secret `INSPECT_DATABASE_URL` to a read-only '
+                'URL of the production database to run it.')
+            _warnings.append(DATABASE_SKIPPED)
+        else:
+            _unread.append('database (Production DATABASE_URL is not readable through the Vercel API)')
     if not preview:
         out('- Preview deployments have no `DATABASE_URL` of their own (branch-specific values aside).')
     elif any(e in production for e in preview):
@@ -996,12 +1028,30 @@ def query_database(database_url, tables):
     return rows, None
 
 
-def report_migrations(database_url):
+def report_migrations(vercel_url, inspect_url=''):
     out()
     out('## Database migrations')
     expected = expected_migrations()
     out(f'- Expected from `crates/z-billing-store/migrations`: versions {ranges(expected)} ({len(expected)} files).')
-    if database_url is None:
+    if inspect_url:
+        if pg_environment(inspect_url) is None:
+            out('- **Not read:** `INSPECT_DATABASE_URL` is set but is not a PostgreSQL URL with a host and a user '
+                '(value not shown).')
+            _unread.append('database (`INSPECT_DATABASE_URL` is not a usable PostgreSQL URL)')
+            return
+        out('- Read through the GitHub secret `INSPECT_DATABASE_URL`.')
+        if vercel_url and database_identity(vercel_url) != database_identity(inspect_url):
+            out('- `INSPECT_DATABASE_URL` names a different host, port or database from Production\'s `DATABASE_URL`.')
+            _notes.append('`INSPECT_DATABASE_URL` does not name the database Production\'s `DATABASE_URL` names')
+        database_url = inspect_url
+    elif vercel_url:
+        out('- Read through the Production `DATABASE_URL` returned by the Vercel API.')
+        database_url = vercel_url
+    elif DATABASE_SKIPPED in _warnings:
+        out('- **Not checked:** Production\'s `DATABASE_URL` is a sensitive variable and `INSPECT_DATABASE_URL` '
+            'is not set.')
+        return
+    else:
         out('- **Not read:** no usable production database URL (see above).')
         return
     objects_by_version = expected_objects()
@@ -1146,6 +1196,12 @@ def main():
     token, org_id, project_id, production_url = (
         setting(name) for name in ('VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID', 'VERCEL_PRODUCTION_URL'))
     production_url = production_url.rstrip('/')
+    # Optional read-only database URL from a GitHub secret. Registered with `scrub`
+    # (whole and in parts) before anything is printed; never validated out loud.
+    inspect_url = os.environ.get('INSPECT_DATABASE_URL', '').strip()
+    protect(inspect_url, minimum=6)
+    if inspect_url:
+        pg_environment(inspect_url)
     for value in (token, org_id, project_id):
         protect(value, minimum=6)
     if not (token and org_id and project_id):
@@ -1171,22 +1227,30 @@ def main():
         sys.exit(confirm_release(api, project, production_url, sys.argv[2], sha, seconds * 4))
     # Variables come first so the database URL's parts are registered with `scrub`
     # before anything else from outside is reported.
-    database_url = section('environment variables', report_variables, api, project['id'])
+    database_url = section('environment variables', report_variables, api, project['id'], bool(inspect_url))
     section('project settings', report_settings, project)
     deployments = section('deployments', report_deployments, api, project['id']) or []
     serving = section('production domain', report_domain, api, project, production_url, deployments)
     section('health and runtime log', report_health_and_logs, api, project['id'], serving, production_url, seconds)
-    section('database migrations', report_migrations, database_url)
+    section('database migrations', report_migrations, database_url, inspect_url)
     out()
     out('## Result')
     for item in _unread:
         out(f'- Could not read: {item}.')
     for item in _blocking:
         out(f'- Blocks a release: {item}.')
+    for item in _warnings:
+        out(f'- Warning: {item}.')
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            # A run annotation with fixed text only; stderr keeps it out of the summary.
+            print(f'::warning title=Vercel production inspection::{item}', file=sys.stderr, flush=True)
     for item in _notes:
         out(f'- Worth a look: {item}.')
     if not _unread and not _blocking:
-        out('- Every section was read and all expected migrations are applied.')
+        if _warnings:
+            out('- Every check that could run passed; the warnings above name what was not checked.')
+        else:
+            out('- Every section was read and all expected migrations are applied.')
     sys.exit(1 if _unread or _blocking else 0)
 
 
