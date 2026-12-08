@@ -1,6 +1,9 @@
 # zid-server image for the Vercel Container runtime (see vercel.json).
+# Vercel's Container preset builds this file because of its name: a root
+# Dockerfile.vercel wins over the Rust preset, which would otherwise run
+# `cargo build` in Vercel's own build image.
 # Build context is the workspace root: zid-server depends on sibling crates.
-#   docker build -f crates/zid-server/Dockerfile .
+#   docker build -f Dockerfile.vercel .
 
 FROM rust:1-bookworm AS builder
 # clang and cmake build librocksdb-sys; libssl-dev serves reqwest's native TLS.

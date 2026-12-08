@@ -1,0 +1,8 @@
+target/
+data/
+*.db/
+.env
+.env.local
+.session/
+.zid/
+.cargo/config.toml
