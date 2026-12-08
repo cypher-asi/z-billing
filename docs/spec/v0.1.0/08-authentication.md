@@ -156,6 +156,8 @@ Authorization: Bearer test-token:550e8400-e29b-41d4-a716-446655440000
 |----------------------|------------------------------------------|
 | `SERVICE_API_KEY`    | Shared secret for service authentication |
 
+> Note: the setting is now named `ZPAY_API_KEY`; `SERVICE_API_KEY` is read as a deprecated fallback.
+
 ### ServiceAuth Extractor
 
 ```rust

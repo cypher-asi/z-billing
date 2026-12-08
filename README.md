@@ -49,7 +49,7 @@ curl http://localhost:8080/health
 | `AUTH_BASE_URL` | No | Auth0/ZID domain for JWKS (default: `https://zid.zero.tech`) |
 | `AUTH_AUDIENCE` | No | JWT audience (default: `z-billing`) |
 | `AUTH_COOKIE_SECRET` | No | Shared secret for HS256 token validation (same as aura-network) |
-| `SERVICE_API_KEY` | Yes | Service-to-service auth key (aura-router uses this) |
+| `ZPAY_API_KEY` | Yes | Service-to-service auth key, the shared secret callers such as aura-router send in `X-API-Key`. The deprecated name `SERVICE_API_KEY` is read when `ZPAY_API_KEY` is unset or empty |
 | `ADMIN_API_KEY` | No | Admin key for manual credit operations |
 | `STRIPE_API_KEY` | No | Stripe secret key for payment processing |
 | `STRIPE_WEBHOOK_SECRET` | No | Stripe webhook signing secret |
@@ -68,7 +68,7 @@ curl http://localhost:8080/health
 
 **User endpoints** (balance, purchases) accept a JWT in the `Authorization: Bearer <token>` header. Both RS256 (Auth0 JWKS) and HS256 (shared secret) tokens are accepted — same token format as aura-network and aura-storage.
 
-**Service endpoints** (usage reporting) use `X-API-Key` and `X-Service-Name` headers. aura-router uses this to check balances and report usage.
+**Service endpoints** (usage reporting) use `X-API-Key` and `X-Service-Name` headers. aura-router uses this to check balances and report usage. `X-API-Key` must equal `ZPAY_API_KEY`.
 
 **Admin endpoints** (manual credit operations) use `X-Admin-Key` header.
 

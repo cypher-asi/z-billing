@@ -312,7 +312,9 @@ def cases(tmp, port, url, sql, pg):
         'host is a domain of this project: verified yes, redirects elsewhere no',
         'host is aliased to deployment dpl_SERVINGa, which belongs to this project',
         'It was created with 3 environment variable names, 1 of them among the project\'s 3 today. '
+        # The deployment has only the deprecated name of ZPAY_API_KEY, which still supplies the key.
         'Has: `SERVICE_API_KEY`. Does not have: `DATABASE_URL`, `STRIPE_API_KEY`, `STRIPE_WEBHOOK_SECRET`.',
+        'Not set for Production: `ZPAY_API_KEY`',
         '`GET /health` on the production host answered 500, `x-vercel-error: FUNCTION_INVOCATION_FAILED`',
         'Runtime log of the serving deployment: 5 lines in 2 seconds (error 3, info 1, other 1)',
         'Recognised cause: **`DATABASE_URL` is not set for the function** (x2)',
