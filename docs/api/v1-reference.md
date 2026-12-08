@@ -337,48 +337,55 @@ Unfreeze a previously frozen identity. Requires multi-party approval.
 
 ### POST /v1/identity/recovery
 
-Perform identity recovery ceremony. Used when the Neural Key is lost and must be reconstructed from shards.
+Recover a self-sovereign identity onto a new machine, e.g. after losing every device. The identity keeps its ID; the new machine is enrolled and every other machine of the identity is revoked.
 
-**Authentication:** Bearer token required
+**Authentication:** None. The request is authorized by the identity key: the client rebuilds it from 3 Neural Shards and signs the canonical recovery message (`version || identity_id || machine_id || len || machine_public_key || capabilities || timestamp || nonce`) under the signing purpose `zauth-identity-recovery`.
 
 **Request Body:**
 
 ```json
 {
-  "new_identity_signing_public_key": "a1b2c3d4...",
-  "approver_machine_ids": [
-    "660e8400-e29b-41d4-a716-446655440001",
-    "770e8400-e29b-41d4-a716-446655440002"
-  ],
-  "approval_signatures": [
-    "e5f6g7h8...",
-    "i9j0k1l2..."
-  ]
+  "identity_id": "550e8400-e29b-41d4-a716-446655440000",
+  "machine_key": {
+    "machine_id": "660e8400-e29b-41d4-a716-446655440001",
+    "public_key": "02...",
+    "capabilities": ["AUTHENTICATE", "SIGN", "ENCRYPT"],
+    "device_name": "Replacement Laptop",
+    "device_platform": "linux"
+  },
+  "timestamp": 1733700000,
+  "nonce": "9f86d081...",
+  "signature": "..."
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `new_identity_signing_public_key` | string | Yes | New Ed25519 public key (hex, 64 chars) |
-| `approver_machine_ids` | array | Yes | Machine IDs providing approval |
-| `approval_signatures` | array | Yes | Signatures from approvers (hex, 128 chars each) |
+| `identity_id` | UUID | Yes | Identity to recover (kept unchanged) |
+| `machine_key` | object | Yes | New machine; its key comes from a fresh device root on that machine |
+| `timestamp` | integer | Yes | Unix seconds; accepted within 300 s of server time |
+| `nonce` | string | Yes | 32 random bytes (hex); each nonce is accepted once |
+| `signature` | string | Yes | Identity signature over the recovery message (hex) |
 
 **Response (200 OK):**
 
 ```json
 {
-  "success": true,
-  "message": "Identity recovered successfully"
+  "identity_id": "550e8400-e29b-41d4-a716-446655440000",
+  "machine_id": "660e8400-e29b-41d4-a716-446655440001"
 }
 ```
 
 **Errors:**
 
-| Code | Description |
-|------|-------------|
-| `UNAUTHORIZED` | Missing or invalid token |
-| `INVALID_REQUEST` | Missing required fields |
-| `INVALID_SIGNATURE` | Approval signature verification failed |
+| Status | Code | Description |
+|--------|------|-------------|
+| 400 | `INVALID_SIGNATURE` | Signature does not verify for this identity, machine key, timestamp and nonce |
+| 400 | `INVALID_REQUEST` | Timestamp outside the window, malformed fields, or managed identity |
+| 403 | `IDENTITY_FROZEN` | Frozen identities cannot be recovered |
+| 403 | `FORBIDDEN` | Disabled or deleted identity |
+| 404 | `NOT_FOUND` | Unknown identity |
+| 409 | `CONFLICT` | Nonce already used (replay) or machine ID already exists |
 
 ---
 

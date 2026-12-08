@@ -57,7 +57,9 @@ cargo run -p client -- login-email --email EMAIL --password PASSWORD --machine-i
 
 # Machine Management
 cargo run -p client -- list-machines
-cargo run -p client -- enroll-machine [--device-name NAME] [--platform PLATFORM]
+cargo run -p client -- request-enrollment --identity-id ID [--device-name NAME]   # on the new machine
+cargo run -p client -- enroll-machine --request FILE_OR_TOKEN                      # on a signed-in machine
+cargo run -p client -- recover --identity-id ID -S SHARD -S SHARD -S SHARD          # no login needed
 cargo run -p client -- revoke-machine MACHINE_ID [--reason "Lost device"]
 
 # Token Operations
