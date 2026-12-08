@@ -96,4 +96,5 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_PRODUCTION_URL: ${{ vars.VERCEL_PRODUCTION_URL }}
+          INSPECT_DATABASE_URL: ${{ secrets.INSPECT_DATABASE_URL }}
         run: scripts/inspect-vercel-production.py
