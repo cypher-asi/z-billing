@@ -7,19 +7,15 @@ name: PostgreSQL tests
 # or a running API stay excluded. No secrets are used; the database password
 # below exists only inside this job's service container.
 #
-# Kept apart from ci.yml so the release workflow is not touched.
+# Called by ci.yml (job `postgres-tests`) on pull requests, pushes to main and
+# manual releases, so these tests are part of the same run as the build and
+# `deploy-production` waits for them: a commit that fails them is not
+# released. It has no triggers of its own; the caller's concurrency applies.
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: postgres-tests-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

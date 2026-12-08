@@ -3,10 +3,15 @@ name: CI
 # Pull requests use `pull_request`, never `pull_request_target`: PR runs get a
 # read-only token and no repository or environment secrets.
 #
-# Production releases are manual: an operator runs this workflow on `main`
-# (workflow_dispatch) and types the commit SHA they reviewed. That run builds
-# and tests the commit, then deploys the prebuilt output it tested. Pushes and
-# merges to main only run CI.
+# Every commit that lands on `main` is released to Vercel production by this
+# workflow, and only by it: the push run builds and tests the commit, and if
+# every test job passed and the commit is still the tip of `main`, deploys the
+# prebuilt output it tested. A red commit is never deployed. Vercel's own Git
+# deployments stay off (`vercel.json`), so each commit gets one deployment.
+#
+# A manual run (workflow_dispatch) on `main` re-releases the tip of `main` the
+# same way; the operator types its SHA to confirm which commit they mean.
+# See docs/vercel-rust-preview.md ("GitHub Actions").
 on:
   pull_request:
     branches: [main]
@@ -15,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       commit:
-        description: Full SHA of the reviewed main commit to release (must be the current tip of main)
+        description: Full SHA of the main commit to release again (must be the current tip of main)
         required: true
         type: string
 
@@ -37,7 +42,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
-      # Set only on release runs; deploy-production checks it.
+      # Set only on runs for main (push or manual); deploy-production checks it.
       prebuilt_sha256: ${{ steps.package.outputs.sha256 }}
     steps:
       - name: Check out
@@ -112,11 +117,11 @@ jobs:
       - name: Smoke test the prebuilt function
         run: scripts/test-vercel-bridge.py .vercel/output/functions/api/billing.func/executable
 
-      # Release runs hand the tested output to deploy-production as a tarball
+      # Runs for main hand the tested output to deploy-production as a tarball
       # (artifacts drop file modes and hidden files) pinned by its SHA-256.
       - name: Package prebuilt output
         id: package
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         run: |
           tar -C .vercel -czf "$RUNNER_TEMP/vercel-output.tgz" output
           sha="$(sha256sum "$RUNNER_TEMP/vercel-output.tgz" | cut -d ' ' -f 1)"
@@ -124,7 +129,7 @@ jobs:
           echo "Prebuilt output for $GITHUB_SHA: SHA-256 $sha" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload prebuilt output
-        if: ${{ github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vercel-output
@@ -132,19 +137,78 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Production release. Runs only for a manual workflow_dispatch on main, after
-  # `ci` passed for the same commit in the same run; it is skipped for pull
-  # requests and pushes, so merging to main never deploys and PR jobs never
-  # load this environment. It deploys the output `ci` built and smoke-tested
-  # with `vercel deploy --prebuilt`: Vercel runs no build step, so the
-  # project's Ignored Build Step setting cannot cancel it. These checks live in
-  # this file; the environment's branch policy (main only) is what stops an
-  # edited copy of the workflow on another branch from reaching the secrets.
+  # Every `#[ignore]` test that needs a disposable PostgreSQL server. Part of
+  # this run, not a workflow of its own, so deploy-production can wait for it.
+  postgres-tests:
+    name: PostgreSQL tests
+    uses: ./.github/workflows/postgres-tests.yml
+    permissions:
+      contents: read
+
+  # Decides whether this run may release, before it queues for the production
+  # lock. No secrets, no environment. A push run whose commit is no longer the
+  # tip of main is superseded: it sets deploy=false and deploy-production is
+  # skipped, because a newer run will release the newer commit. This has to
+  # happen out here: GitHub keeps one waiting job per concurrency group and a
+  # newly queued job replaces it, so a late run for an older commit must never
+  # queue for the lock, or it could push out the newest commit's waiting job.
+  release-gate:
+    name: Release gate
+    needs: [ci, postgres-tests]
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'cypher-asi/zpay' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+    steps:
+      - name: Release only the tip of main
+        id: gate
+        env:
+          REQUESTED_COMMIT: ${{ inputs.commit }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::production releases only run on main"
+            exit 1
+          fi
+          if [ "$WORKFLOW_REF" != "$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" ]; then
+            echo "::error::workflow definition '$WORKFLOW_REF' is not ci.yml on main"
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$REQUESTED_COMMIT" != "$GITHUB_SHA" ]; then
+            echo "::error::requested commit '$REQUESTED_COMMIT' is not the main commit this run tested ($GITHUB_SHA)"
+            exit 1
+          fi
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "Release gate: $GITHUB_SHA passed every test job and is the tip of main." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "::error::main moved to $tip after this run started; release the new tip instead"
+            exit 1
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not released: main moved to $tip while $GITHUB_SHA was being tested. The run for $tip releases it."
+            echo "Not released: main moved to $tip while $GITHUB_SHA was being tested. The run for that commit releases it." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Production release. Runs for a push to main and for a manual run on main,
+  # after `ci` and `postgres-tests` passed for the same commit in the same run
+  # and `release-gate` found it at the tip of main; pull requests skip it, so
+  # PR jobs never load this environment. It deploys the output `ci` built and
+  # smoke-tested with `vercel deploy --prebuilt`: Vercel runs no build step, so
+  # the project's Ignored Build Step setting cannot cancel it. These checks
+  # live in this file; the environment's branch policy (main only) is what
+  # stops an edited copy of the workflow on another branch from reaching the
+  # secrets. One release runs at a time and none is cancelled midway.
   # See docs/vercel-rust-preview.md ("GitHub Actions").
   deploy-production:
     name: Deploy to Vercel production
-    needs: ci
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'cypher-asi/zpay' }}
+    needs: [ci, postgres-tests, release-gate]
+    if: ${{ needs.release-gate.outputs.deploy == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'cypher-asi/zpay' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: zpay-vercel-production-env
@@ -154,36 +218,30 @@ jobs:
       group: vercel-production
       cancel-in-progress: false
     steps:
-      # The typed SHA must be the commit this run checked out and tested, and
-      # still the tip of main, so a release never ships a commit the operator
-      # did not name or one main has moved past.
-      - name: Refuse anything but the named main commit
+      # This job may have waited for an earlier release. If main moved in the
+      # meantime, a push run stops here without deploying (the newer commit's
+      # run releases it) and a manual run fails.
+      - name: Check main has not moved
+        id: tip
         env:
-          REQUESTED_COMMIT: ${{ inputs.commit }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] || [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error::production deploys only run from a manual dispatch on main"
-            exit 1
-          fi
-          if [ "$WORKFLOW_REF" != "$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" ]; then
-            echo "::error::workflow definition '$WORKFLOW_REF' is not ci.yml on main"
-            exit 1
-          fi
-          if [ "$REQUESTED_COMMIT" != "$GITHUB_SHA" ]; then
-            echo "::error::requested commit '$REQUESTED_COMMIT' is not the main commit this run tested ($GITHUB_SHA)"
-            exit 1
-          fi
           tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
-          if [ "$tip" != "$GITHUB_SHA" ]; then
-            echo "::error::main moved to $tip after this run started; release the new tip instead"
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "::error::main moved to $tip while this release waited; release the new tip instead"
             exit 1
+          else
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not released: main moved to $tip while this release waited. The run for $tip releases it."
+            echo "Not released: main moved to $tip while this release waited. The run for that commit releases it." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # Fail before anything is deployed if a setting is missing. Secrets are
       # only tested for presence here; their values never reach this step.
       - name: Check release settings
+        if: ${{ steps.tip.outputs.proceed == 'true' }}
         env:
           HAS_VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN != '' }}
           HAS_VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID != '' }}
@@ -208,18 +266,21 @@ jobs:
           exit "$status"
 
       - name: Check out the commit CI passed
+        if: ${{ steps.tip.outputs.proceed == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Download the tested prebuilt output
+        if: ${{ steps.tip.outputs.proceed == 'true' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: vercel-output
           path: ${{ runner.temp }}/vercel-artifact
 
       - name: Verify and unpack the prebuilt output
+        if: ${{ steps.tip.outputs.proceed == 'true' }}
         env:
           EXPECTED_SHA256: ${{ needs.ci.outputs.prebuilt_sha256 }}
         run: |
@@ -235,22 +296,62 @@ jobs:
           test -x .vercel/output/functions/api/billing.func/executable
 
       - name: Install Vercel CLI
+        if: ${{ steps.tip.outputs.proceed == 'true' }}
         run: scripts/install-vercel-build-tools.sh "$RUNNER_TEMP/vercel-tools" --cli-only
 
       # Uploads only .vercel/output. Vercel creates the deployment from it
-      # without a build step, then assigns the production domains.
+      # without a build step, then assigns the production domains. This
+      # repository's logs are public, so deployment and dashboard URLs are
+      # masked in the CLI's messages; the messages themselves stay, because a
+      # refused token or project is diagnosed from them. The deployment URL
+      # goes to the next step through a file, not a step output, which the
+      # log would print.
       - name: Deploy prebuilt output to Vercel production
+        if: ${{ steps.tip.outputs.proceed == 'true' }}
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
-          url="$("$VERCEL_CLI" deploy --prebuilt --prod --yes \
-            --token "$VERCEL_TOKEN" --meta "githubCommitSha=$GITHUB_SHA")"
-          echo "Production deployment for $GITHUB_SHA: $url" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          url="$("$VERCEL_CLI" deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN" \
+            --meta "githubCommitSha=$GITHUB_SHA" --meta "githubCommitRef=main" \
+            2> "$RUNNER_TEMP/vercel-deploy.log")" || status=$?
+          sed -E -e 's#https://[A-Za-z0-9.-]+\.vercel\.app[A-Za-z0-9./_-]*#[deployment URL hidden]#g' \
+            -e 's#https://vercel\.com/[A-Za-z0-9./_-]+#[dashboard URL hidden]#g' \
+            "$RUNNER_TEMP/vercel-deploy.log" >&2
+          rm -f "$RUNNER_TEMP/vercel-deploy.log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::vercel deploy failed with exit status $status; nothing was released by this run"
+            exit "$status"
+          fi
+          case "$url" in
+            https://*.vercel.app) ;;
+            *)
+              echo "::error::vercel deploy did not print a deployment URL"
+              exit 1
+              ;;
+          esac
+          printf '%s' "$url" > "$RUNNER_TEMP/deployment-url"
+          echo "Deployed $GITHUB_SHA to Vercel production." >> "$GITHUB_STEP_SUMMARY"
+
+      # Read-only (GET requests): the deployment must be READY, built from
+      # this commit, and the one the production host now points at. After an
+      # Instant Rollback Vercel stops assigning domains to new deployments;
+      # this step then fails and says so, instead of a green run that changed
+      # nothing.
+      - name: Confirm the production domain serves this deployment
+        if: ${{ steps.tip.outputs.proceed == 'true' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VERCEL_PRODUCTION_URL: ${{ vars.VERCEL_PRODUCTION_URL }}
+        run: scripts/inspect-vercel-production.py --confirm-release "$(cat "$RUNNER_TEMP/deployment-url")"
 
       # Read-only: GET /health is static and touches no database.
       - name: Production health check
+        if: ${{ steps.tip.outputs.proceed == 'true' }}
         env:
           VERCEL_PRODUCTION_URL: ${{ vars.VERCEL_PRODUCTION_URL }}
         run: |

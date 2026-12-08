@@ -1,6 +1,6 @@
 # Vercel Rust preview
 
-The repository-root billing adapter exists and has been exercised locally. It is not approved for cloud use. No deployment, push or cloud change was made, and no services were left running.
+The repository-root billing adapter (`api/billing.rs`) is what production runs. Every commit that lands on `main` and passes CI is deployed to Vercel production by GitHub Actions; see [GitHub Actions](#github-actions). The sections before it record how the adapter was checked locally before any deploy.
 
 ## Connection status
 
@@ -76,49 +76,82 @@ The prebuilt executable also passed `scripts/test-vercel-bridge.py`. Not verifie
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` runs on pull requests into `main`, on pushes to `main`, and on a manual run (`workflow_dispatch`) for production releases:
+**Release model (the owner's decision):** every commit that lands on `main` is deployed to Vercel production automatically, by GitHub Actions and not by Vercel's Git integration. Vercel's own Git deployments stay off, so each commit gets exactly one production deployment. This replaced the earlier manual-only release.
 
-- **`ci` (Build and test):** installs clang, libclang and a C++ toolchain (for `librocksdb-sys`) plus PostgreSQL and `iproute2`, then runs `cargo build --workspace --all-targets --locked`, `cargo test --workspace --locked` (including `tests/vercel_config.rs`, below), `cargo build --locked -p z-billing-vercel --bin billing` and `scripts/test-vercel-bridge.py`. It then builds the production output with `scripts/build-vercel-prebuilt.sh` and smoke-tests that executable. On a release run it also uploads the output as a tarball and reports its SHA-256. It uses no secrets. PRs run under `pull_request` (not `pull_request_target`), so they get a read-only token and no environment secrets.
-- **`deploy-production` (manual release):** runs only when an operator starts the workflow by hand (`workflow_dispatch`) on `main`, after `ci` passed in the same run, in the GitHub environment `zpay-vercel-production-env`. It refuses unless the run is on `main`, the workflow file is `ci.yml` from `main`, the typed SHA is the commit the run tested and that commit is still the tip of `main`. It checks that the secrets and variable below are set, downloads the output `ci` built, verifies its SHA-256, deploys it with `vercel deploy --prebuilt --prod`, then runs `scripts/check-vercel-health.sh` against the production URL. Pull requests and pushes skip it, so merging to `main` never deploys and PR jobs never load the environment.
+`.github/workflows/ci.yml` runs on pull requests into `main`, on pushes to `main`, and on a manual run (`workflow_dispatch`):
 
-The `ci.yml@main` and tip-of-`main` checks live in the workflow file. Someone who can push a branch could dispatch an edited copy of the workflow from that branch with the checks removed. Only the environment's branch policy stops that copy from reaching the secrets, which is why step 2 below is required.
+- **`ci` (Build and test):** installs clang, libclang and a C++ toolchain (for `librocksdb-sys`) plus PostgreSQL and `iproute2`, then runs `cargo build --workspace --all-targets --locked`, `cargo test --workspace --locked` (including `tests/vercel_config.rs`, below), `cargo build --locked -p z-billing-vercel --bin billing` and `scripts/test-vercel-bridge.py`. It then builds the production output with `scripts/build-vercel-prebuilt.sh` and smoke-tests that executable. On runs for `main` it also uploads the output as a tarball and reports its SHA-256. It uses no secrets. PRs run under `pull_request` (not `pull_request_target`), so they get a read-only token and no environment secrets.
+- **`postgres-tests` (PostgreSQL tests):** calls `.github/workflows/postgres-tests.yml`, which runs every ignored test that needs a disposable PostgreSQL server. It is part of the same run so a release can wait for it.
+- **`release-gate`:** runs on `main` only, after both test jobs passed, with no secrets. It lets the run release only if its commit is still the tip of `main`. A push run whose commit has been overtaken is marked "not released" and stops there, green; the newer commit's run releases instead.
+- **`deploy-production`:** runs only when the gate says so, in the GitHub environment `zpay-vercel-production-env`. It checks once more that `main` has not moved, checks that the secrets and variable below are set, downloads the output `ci` built, verifies its SHA-256 and deploys it with `vercel deploy --prebuilt --prod`. Then it confirms through the Vercel API that the new deployment is READY, was built from this commit and is the one the production host points at (`scripts/inspect-vercel-production.py --confirm-release`), and runs `scripts/check-vercel-health.sh` against the production URL. Pull requests skip it, so PR jobs never load the environment.
 
-### Before the first release (owner)
+What this guarantees:
 
-1. **Environment secrets and variable.** In **GitHub → Settings → Environments → `zpay-vercel-production-env`**, set:
+| Guarantee | How |
+|---|---|
+| A commit reaches production only if CI passed for that exact commit. | `deploy-production` needs `ci`, `postgres-tests` and `release-gate` from the same run, and deploys the very output `ci` built and smoke-tested, pinned by SHA-256. A red commit never gets there. |
+| One production deployment per commit. | Only this job deploys. Vercel's Git deployments are off three ways (see [below](#vercel-git-deployments-are-disabled)). Re-running the job or releasing by hand creates another deployment of the same commit, on purpose. |
+| Merges that land close together do not race. | One release runs at a time (`concurrency: vercel-production`, never cancelled midway). Only the tip of `main` may queue for it, and it checks the tip again once it holds the lock, so production ends on the newest commit and never goes back to an older one. |
+| A failed deploy or health check is visible. | Either makes the run red. So does a deployment that did not take over the production host. |
+
+The `ci.yml@main` and tip-of-`main` checks live in the workflow file. Someone who can push a branch could dispatch an edited copy of the workflow from that branch with the checks removed. Only the environment's branch policy stops that copy from reaching the secrets, which is why requirement 2 below matters.
+
+Two consequences of "only the tip is released" are worth knowing:
+
+- When several merges land within one CI run's duration, the earlier commits are not deployed one by one. Their runs end green with a "not released" note and the newest commit is deployed. Production skips intermediate commits; it does not lag behind.
+- If the tip of `main` is red, nothing is released until a green commit lands on top of it, even if the commit before it was green and was skipped as overtaken. Fix forward or revert; the next green tip is released.
+
+### What a release needs (standing requirements)
+
+These must hold for every release, automatic or manual. The read-only inspection workflow below reports most of them.
+
+1. **Environment secrets and variable.** In **GitHub → Settings → Environments → `zpay-vercel-production-env`**:
 
    | Kind | Name | Value |
    |---|---|---|
-   | Secret | `VERCEL_TOKEN` | A Vercel access token scoped to the team that owns the project. |
+   | Secret | `VERCEL_TOKEN` | A Vercel access token that can read the project and create deployments in it. The token in place is restricted: the inspection found it reads the project but not its user or team. The CLI's `deploy` command has a fallback for exactly that refusal (403 `team_unauthorized`). |
    | Secret | `VERCEL_ORG_ID` | The team ID (`team_...`), from **Vercel → Team Settings → General**. |
    | Secret | `VERCEL_PROJECT_ID` | The project ID (`prj_...`), from **Project Settings → General**. |
-   | Variable | `VERCEL_PRODUCTION_URL` | The production base URL the health check calls, such as `https://zpay.zero.tech` or the project's production `*.vercel.app` domain. HTTPS, no path. It must not sit behind Vercel Authentication. |
+   | Variable | `VERCEL_PRODUCTION_URL` | The production base URL the health check calls: `https://zpay.zero.tech`. HTTPS, no path. It must not sit behind Vercel Authentication. |
 
    Nothing else is read from GitHub. `GITHUB_TOKEN` is provided automatically with read-only access.
-2. **Restrict the environment to `main`.** On the same page, set **Deployment branches and tags** to **Selected branches and tags** and add only `main`. Optionally add **Required reviewers**, so each release waits for a second person. The environment has no protection rules today.
-3. **Vercel project settings.** These are what the workflow needs:
+2. **The environment allows only `main`.** **Deployment branches and tags** is set to **Selected branches and tags** with only `main`. It has no required reviewers and no wait timer. Adding either would hold every automatic release: a required reviewer makes each merge wait for an approval in the run, and a wait timer delays each release by that long. Add them only if that is wanted.
+3. **Vercel project settings.**
 
    | Setting | Value | Why |
    |---|---|---|
-   | Root Directory | `./` (repository root) | Required. The CLI applies the project's Root Directory to `vercel build` and `vercel deploy` ([Root Directory](https://vercel.com/docs/builds/configure-a-build#root-directory): "This setting also applies to Vercel CLI"), so with a subdirectory it would look for `.vercel/output` there and the deploy would fail. Vercel also reads `vercel.json` from the Root Directory, so with `crates/z-billing-service` the root `vercel.json`, its route and `git.deploymentEnabled` were all ignored. |
-   | Include files outside the root directory | Any | Not used at the repository root. |
-   | Framework Preset | Other | Not used by prebuilt deploys; the build script sets no framework. |
-   | Build, Output, Install command overrides | Off | Not used by prebuilt deploys; `vercel.json` sets the output directory. |
-   | Node.js Version | Any | The function is a Rust executable; prebuilt deploys run no Node build. |
-   | Ignored Build Step | "Don't build anything" is fine | Prebuilt deploys have no build step for it to cancel (see below). |
-   | Git connection | Disconnected, or connected with automatic deployments off | Either is fine: the workflow uploads files and needs no Git connection. Disconnecting is the strongest off switch. |
-   | Production environment variables | `DATABASE_URL` and the service settings in the README | Read by the function at runtime. The workflow never reads or sets them. |
-4. **Database migrations.** The function does not run migrations on startup, so the production database must already have every migration in `crates/z-billing-store/migrations`, through `0016_wilder_wild_spent.sql`, before the first deploy. Apply them through the team's usual migration path; the workflow never touches the database. A read-only check: `SELECT version FROM _sqlx_migrations WHERE success ORDER BY version;` must list 1-7, 9-12 and 14-16 (there are no files 0008 and 0013). The inspection workflow below runs that check against production and reports the result.
+   | Root Directory | `./` (repository root) | Required, and in place. The CLI applies the project's Root Directory to `vercel deploy` ([Root Directory](https://vercel.com/docs/builds/configure-a-build#root-directory): "This setting also applies to Vercel CLI"), so with a subdirectory it would look for `.vercel/output` there and the deploy would fail. Vercel also reads `vercel.json` from the Root Directory. |
+   | Framework Preset, build overrides, Node.js Version | Any | Not used by prebuilt deploys. The project's preset is `rust`; the build script sets none. |
+   | Ignored Build Step | "Don't build anything" (`exit 0`), in place | Prebuilt deploys have no build step for it to cancel (see below). |
+   | Git connection | Connected with automatic deployments off, in place | The workflow uploads files and needs no Git connection. |
+   | Production domains | Assigned automatically | A new production deployment must take over `zpay.zero.tech`. Vercel turns this off after an Instant Rollback; see "Getting back to the last good deployment". |
+   | Production environment variables | `DATABASE_URL` and the service settings in the README | Read by the function at runtime. The workflow never reads or sets them. A deployment gets the variables that exist when it is created, so a variable added later needs a new release. |
+4. **Database migrations come first.** The function does not run migrations on startup. A change that needs a new migration in `crates/z-billing-store/migrations` is released the moment it merges, so apply the migration to the production database **before** merging the change. Today the files are versions 1-7, 9-12 and 14-16: fourteen files, the newest `0016_wilder_wild_spent.sql` (there are no files 0008 and 0013). A read-only check: `SELECT version FROM _sqlx_migrations WHERE success ORDER BY version;` must list exactly those. The release job does not check this, because that would put the production database URL on the runner for every deploy. The inspection workflow runs the check when it can reach the database, which today it cannot (see the known gaps below).
 
-### Releasing to production
+Known gaps when automatic releases were switched on (2026-12-08), recorded so nobody has to rediscover them:
 
-A production release is an explicit, manual trigger of a reviewed, CI-passed `main` commit. Automatic deploys on merge were rejected because the owner requires that merging to `main` must not deploy. A permanent off switch was also rejected, because releases still need a path.
+- **Migration state was unknown.** `DATABASE_URL` is stored in Vercel as a Sensitive variable, which the API never returns, so the inspection could not read the database. The coordinator decided the first automatic release should not wait for it: production was already answering HTTP 500 on every request from a deployment made before the adapter existed, and that deployment had no `DATABASE_URL` at all. `/health` touches no database, so a green health check says nothing about migrations.
+- **`SERVICE_API_KEY` is not set on the Vercel project.** The function starts and `/health` answers without it, but every call authenticated with `X-API-Key` is refused with 401: `POST /v1/usage`, `/v1/usage/batch`, `/v1/usage/quote`, `/v1/usage/check`, and `POST /v1/credits/signup-grant`, `/daily-grant` and `/referral-grant`. Set it under **Vercel → Project → Settings → Environment Variables** (Production) and release again.
+- **Preview deployments would use the production database.** One `DATABASE_URL` variable targets both Production and Preview. Previews are switched off, so nothing uses it today. Give Preview its own database before previews are ever turned back on.
 
-1. Confirm the four steps above. In particular, the production database has migrations through 0016.
-2. Pick the reviewed commit at the tip of `main` and copy its full SHA.
-3. Open **Actions → CI → Run workflow**, choose branch `main` and paste the SHA into `commit`. Or run `gh workflow run ci.yml --repo cypher-asi/zpay --ref main -f commit=<sha>`.
-4. The run builds and tests that commit and its prebuilt output (`ci`). `deploy-production` starts only after `ci` passes, and waits for approval if the environment requires reviewers. If `main` moved after you copied the SHA, the release stops; start it again with the new tip.
-5. The run summary shows the deployment URL and the health check result. A failed health check fails the run, but the deployment is already live: roll back in Vercel (**Deployments → Instant Rollback**) if needed.
+### Releasing by hand
+
+The automatic release needs nothing from anyone. To release the tip of `main` again (after fixing a secret, a Vercel setting or an environment variable, or after a failed deploy):
+
+1. Copy the full SHA of the tip of `main`.
+2. Open **Actions → CI → Run workflow**, choose branch `main` and paste the SHA into `commit`. Or run `gh workflow run ci.yml --repo cypher-asi/zpay --ref main -f commit=<sha>`.
+3. The run builds and tests that commit again, then deploys it. If `main` moved after you copied the SHA, the run fails; start it again with the new tip.
+
+Only the tip can be released this way. Re-running the failed `deploy-production` job of the tip's own run does the same without rebuilding, for as long as its artifact is kept (7 days). To put an older commit back in production, use one of the two ways below.
+
+### Getting back to the last good deployment
+
+A failed health check fails the run, but by then the new deployment is already live. Two ways back:
+
+- **Instant Rollback (fast, no rebuild).** In Vercel, open the project → **Deployments**, find the last good Production deployment → **⋮ → Instant Rollback** (or `vercel rollback`). The domain points at the old deployment within seconds. Be aware of the side effect: after a rollback Vercel stops assigning the production domain to new deployments, so later releases deploy but do not go live, and their runs fail at "Confirm the production domain serves this deployment" saying so. To resume, promote a deployment (**Deployments → ⋮ → Promote**, or the **Manage** button on the production tile); that switches automatic assignment back on. A rolled-back deployment keeps the environment variables it was created with.
+- **Revert the commit (slower, keeps `main` and production the same).** Revert the bad commit through the merge queue. The revert is a new commit on `main`, so it is built, tested and released like any other.
+
+After an Instant Rollback, `main` is ahead of production until a fixed commit is released and promoted. Prefer the revert unless production is down.
 
 ### Inspecting production (read-only)
 
@@ -163,10 +196,10 @@ What it never does or prints, and why:
 
 ### Vercel Git deployments are disabled
 
-The Vercel project is linked to `cypher-asi/zpay`. With the link alone, Vercel's Git integration would deploy every push to the production branch to production and every other branch to a preview. Production has no sandbox (live Neon database, `zpay-vercel-production-env`), so deploys must go only through `deploy-production`, which is started by hand and visible in Actions. Three guards turn the Git integration's deploys off:
+The Vercel project is linked to `cypher-asi/zpay`. With the link alone, Vercel's Git integration would deploy every push to the production branch to production and every other branch to a preview, without waiting for CI and next to the deployment `deploy-production` makes. Production has no sandbox (live Neon database, `zpay-vercel-production-env`), so deploys go only through `deploy-production`, which runs after the tests and is visible in Actions. Until 2026-12-07 17:10Z the integration did deploy every merge and every pushed branch; those deployments are still listed in Vercel. Three guards keep it off now:
 
-- **Dashboard (owner):** Ignored Build Step is "Don't build anything", and the Git connection can be removed entirely. These cover every branch, whatever its files say.
-- **Repository:** `vercel.json` sets `"git": { "deploymentEnabled": false }`. The boolean `false` turns off automatic deployments for all branches. The object form (`{ "branch": false }`) only covers listed branches and leaves the rest on, so it is not used. `tests/vercel_config.rs` (run by `cargo test --workspace` in `ci`) fails if the setting is removed or changed to the object form, if another Vercel config file (`vercel.ts`, `vercel.toml`, ...) appears beside `vercel.json`, or if the output directory or the route to `/api/billing` changes.
+- **Dashboard (owner):** the Git option that creates deployments is disabled and Ignored Build Step is "Don't build anything" (both confirmed by the inspection). These cover every branch, whatever its files say.
+- **Repository:** `vercel.json` sets `"git": { "deploymentEnabled": false }`. The project's Root Directory is the repository root, so this is the file Vercel reads. The boolean `false` turns off automatic deployments for all branches. The object form (`{ "branch": false }`) only covers listed branches and leaves the rest on, so it is not used. `tests/vercel_config.rs` (run by `cargo test --workspace` in `ci`) fails if the setting is removed or changed to the object form, if another Vercel config file (`vercel.ts`, `vercel.toml`, ...) appears beside `vercel.json`, or if the output directory or the route to `/api/billing` changes.
 - **Workflow:** `deploy-production` deploys prebuilt output only, so its releases do not depend on Vercel building anything.
 
 What Vercel's docs say, and what they leave open:
@@ -178,6 +211,6 @@ What Vercel's docs say, and what they leave open:
 
 ## Review and deployment scope
 
-The owner confirmed that review-branch pushes and merges for `cypher-asi/zpay` cannot trigger deployments. This permits normal code review and merge, not deployment or cloud configuration changes. Keep Vercel Git deployment disabled and static output restricted.
+Pushing a review branch deploys nothing. Merging to `main` releases to production through `deploy-production` once CI passes. Keep Vercel Git deployment disabled and static output restricted.
 
-Source uploads are restricted by the root `.vercelignore`, an allowlist: only `api/`, `crates/`, `.cargo/`, `Cargo.toml`, `Cargo.lock`, `vercel.json` and `vercel-static/` are sent, and `target`, `.secrets` and `.env*` are excluded at any depth. Add a path there before the Rust build depends on it. `deploy-production` makes no source upload: `--prebuilt` sends only `.vercel/output`. `zpay.zero.tech` is the intended domain only; these checks do not verify a domain binding or hosted ingress.
+Source uploads are restricted by the root `.vercelignore`, an allowlist: only `api/`, `crates/`, `.cargo/`, `Cargo.toml`, `Cargo.lock`, `vercel.json` and `vercel-static/` are sent, and `target`, `.secrets` and `.env*` are excluded at any depth. Add a path there before the Rust build depends on it. `deploy-production` makes no source upload: `--prebuilt` sends only `.vercel/output`. `zpay.zero.tech` is a verified domain of the Vercel project (confirmed by the inspection).

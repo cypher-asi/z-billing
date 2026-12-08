@@ -45,22 +45,22 @@
     {
       "id": "auto-ci",
       "content": "Change ci.yml: deploy on push to main, release-gate job, promotion check",
-      "state": "pending"
+      "state": "completed"
     },
     {
       "id": "auto-postgres",
       "content": "Make postgres-tests.yml reusable and call it from ci.yml as a deploy prerequisite",
-      "state": "pending"
+      "state": "completed"
     },
     {
       "id": "auto-docs",
       "content": "Rewrite the release sections of docs/vercel-rust-preview.md and fix stale 'manual' comments",
-      "state": "pending"
+      "state": "completed"
     },
     {
       "id": "auto-gate",
       "content": "Apply the gate: hold phase 2 if migrations are missing or a secret fails, else ship it",
-      "state": "pending"
+      "state": "in_progress"
     },
     {
       "id": "auto-verify",
@@ -70,9 +70,9 @@
     {
       "id": "inspect-fix",
       "content": "Fix the inspection script (restricted-token wording, old binary's startup stages, deployment env check), land it and dispatch once more",
-      "state": "in_progress"
+      "state": "completed"
     }
   ],
-  "updated_ms": 1796695713689,
+  "updated_ms": 1796696370230,
   "created_ms": 1796694139450
 }
