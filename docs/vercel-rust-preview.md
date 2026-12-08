@@ -142,11 +142,11 @@ What the report covers:
 
 | Section | What it reads | What it tells you |
 |---|---|---|
-| Credentials | `GET /v2/user`, `/v2/teams/{id}`, `/v9/projects/{id}` | Which of `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` fails, with the HTTP status and Vercel's error code. |
+| Credentials | `GET /v2/user`, `/v2/teams/{id}`, `/v9/projects/{id}` | Which of `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` fails, with the HTTP status and Vercel's error code. A restricted token that reads the project but not its user or team is reported as working: the project's owner confirms the team ID. |
 | Project settings | The project record | Root Directory, build overrides, Ignored Build Step, the Git connection, and whether the root `vercel.json` (and so `git.deploymentEnabled`) is the file Vercel reads. |
 | Deployments | `GET /v7/deployments` (newest 100) | Target, state, source (`git` or `cli`), commit and time of each; whether a Production deployment in state READY exists; and recent `main` commits lined up with their deployments. |
 | Production domain | Project domains, `GET /v4/aliases/{host}`, the serving deployment | Whether the host in `VERCEL_PRODUCTION_URL` is a domain of the project, which deployment serves it, its commit, and whether it was created with `DATABASE_URL`. |
-| Health and runtime log | `GET /health` twice while following the deployment's runtime log | The status of `/health` and, when it fails, the cause it can recognise (no `DATABASE_URL`, database unreachable, missing glibc, panic, and so on). |
+| Health and runtime log | `GET /health` twice while following the deployment's runtime log | The status of `/health` and, when it fails, the cause it can recognise (no `DATABASE_URL`, database unreachable, missing glibc, panic, and so on) and how far startup got. |
 | Environment variables | `GET /v10/projects/{id}/env` | For variables the code reads: name, type and targets. Whether Preview shares Production's `DATABASE_URL`. |
 | Database migrations | The decrypted Production `DATABASE_URL`, then `psql` | Applied, failed, changed and missing versions against `crates/z-billing-store/migrations`, and whether the tables and columns the files create exist. |
 

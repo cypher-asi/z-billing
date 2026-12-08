@@ -25,22 +25,22 @@
     {
       "id": "inspect-docs",
       "content": "Document the inspection workflow in docs/vercel-rust-preview.md",
-      "state": "in_progress"
+      "state": "completed"
     },
     {
       "id": "inspect-ship",
       "content": "Ship phase 1 through the merge queue and confirm it is on main",
-      "state": "pending"
+      "state": "completed"
     },
     {
       "id": "inspect-run",
       "content": "Dispatch the inspection once from main, wait, and check the log for leaked values",
-      "state": "pending"
+      "state": "completed"
     },
     {
       "id": "inspect-report",
       "content": "Send COO9 the findings for the three questions, the 500 and the Preview database",
-      "state": "pending"
+      "state": "completed"
     },
     {
       "id": "auto-ci",
@@ -66,8 +66,13 @@
       "id": "auto-verify",
       "content": "Watch the first automatic deploy, read its state and commit, call /health, and report",
       "state": "pending"
+    },
+    {
+      "id": "inspect-fix",
+      "content": "Fix the inspection script (restricted-token wording, old binary's startup stages, deployment env check), land it and dispatch once more",
+      "state": "in_progress"
     }
   ],
-  "updated_ms": 1796694713654,
+  "updated_ms": 1796695713689,
   "created_ms": 1796694139450
 }
