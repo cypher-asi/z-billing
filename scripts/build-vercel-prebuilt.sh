@@ -5,10 +5,17 @@
 # step and the project's Ignored Build Step setting cannot cancel the release.
 #
 # Needs: the Vercel CLI (VERCEL_CLI, default `vercel`), rustup with a stable
-# toolchain, cargo-zigbuild and zig on PATH, objdump, python3. It needs no
-# Vercel token and pulls no project environment variables: the billing
+# toolchain, cargo-zigbuild and zig on PATH, objdump, python3, node. It needs
+# no Vercel token and pulls no project environment variables: the billing
 # function reads its settings at runtime, so the build uses fixed project
 # settings written here instead of `vercel pull`.
+#
+# The operator console shell is built first with `node build.mjs` in
+# operator-app/ (plain Node, vendored integrity-checked React, no package
+# manager and no install step). Only its page and five allowlisted assets are
+# staged into vercel-static/operator/, under one content-addressed version
+# directory; vercel.json serves exactly those and routes everything else,
+# /operator/api/* included, to the billing function.
 #
 # @vercel/rust cross-compiles prebuilt builds with
 # `cargo zigbuild --target x86_64-unknown-linux-gnu --release`, so the
@@ -29,12 +36,91 @@ fail() {
   exit 1
 }
 
-for tool in "$vercel_cli" cargo cargo-zigbuild objdump python3; do
+for tool in "$vercel_cli" cargo cargo-zigbuild objdump python3 node; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool not found on PATH"
 done
 if ! command -v zig >/dev/null 2>&1 && ! python3 -m ziglang version >/dev/null 2>&1; then
   fail "zig not found (install zig, or the ziglang Python package)"
 fi
+
+# Operator console shell: build it from a clean dist/, then stage only
+# index.html and the five allowlisted assets. Each React LICENSE is appended
+# to its bundle as a preserved /*! */ comment, symlinks are refused, and the
+# set is fingerprinted with one SHA-256 version directory (the SHA-256 of a
+# sha256sum-style manifest of the five files, sorted by name;
+# tests/operator_packaging.py recomputes it). index.html is rewritten from
+# /operator/assets/<file> to /operator/assets/<version>/<file>. Nothing else
+# from operator-app/ (sources, tests, dev servers) is copied.
+[ -f operator-app/build.mjs ] || fail "operator-app/build.mjs missing"
+(cd operator-app && rm -rf dist && node build.mjs)
+rm -rf vercel-static/operator
+operator_version="$(python3 - operator-app/dist vercel-static/operator <<'PY'
+import hashlib, os, pathlib, re, stat, sys
+dist, dest = map(pathlib.Path, sys.argv[1:3])
+ASSETS = ('api.js', 'app.js', 'react-dom.production.min.js', 'react.production.min.js', 'style.css')
+LICENSES = {'react.production.min.js': 'react.LICENSE', 'react-dom.production.min.js': 'react-dom.LICENSE'}
+PREFIX = '/operator/assets/'
+
+def fail(message):
+    sys.exit(f'error: {message}')
+
+def require_dir(path):
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        fail(f'{path} missing; operator-app/build.mjs did not write it')
+    if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+        fail(f'{path} is not a plain directory (symlinks are refused)')
+
+def read_regular(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        fail(f'{path} missing; operator-app/build.mjs did not write it')
+    except OSError as error:
+        fail(f'{path} cannot be read without following a symlink: {error}')
+    with os.fdopen(fd, 'rb') as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            fail(f'{path} is not a regular file')
+        return handle.read()
+
+require_dir(dist)
+require_dir(dist / 'assets')
+files = {}
+for name in ASSETS:
+    body = read_regular(dist / 'assets' / name)
+    if name in LICENSES:
+        notice = read_regular(dist / 'assets' / LICENSES[name]).decode('utf-8').strip()
+        if not notice:
+            fail(f'{LICENSES[name]} is empty')
+        notice = notice.replace('*/', '*\\/')
+        body = body.rstrip(b'\n') + b'\n/*! ' + notice.encode('utf-8') + b' */\n'
+    files[name] = body
+
+manifest = ''.join(f'{hashlib.sha256(files[name]).hexdigest()}  {name}\n' for name in sorted(files))
+version = hashlib.sha256(manifest.encode('ascii')).hexdigest()
+
+html = read_regular(dist / 'index.html').decode('utf-8')
+if PREFIX not in html:
+    fail(f'index.html references nothing under {PREFIX}')
+if re.search(re.escape(PREFIX) + r'[a-f0-9]{64}/', html):
+    fail('index.html already references versioned assets')
+html = html.replace(PREFIX, f'{PREFIX}{version}/')
+
+require_dir(dest.parent)
+if os.path.lexists(dest):
+    fail(f'{dest} still exists')
+(dest / 'assets' / version).mkdir(parents=True)
+outputs = {dest / 'index.html': html.encode('utf-8')}
+outputs.update({dest / 'assets' / version / name: body for name, body in files.items()})
+for path, body in outputs.items():
+    with open(path, 'xb') as handle:
+        handle.write(body)
+    os.chmod(path, 0o644)
+print(f'operator shell: {dest}/index.html, assets/{version}/ ({len(files)} files)', file=sys.stderr)
+print(version)
+PY
+)"
 
 # Fixed project settings: no framework, repository root, every build setting
 # taken from vercel.json. The IDs are placeholders; the deploy step links the
@@ -66,9 +152,10 @@ func="$out/functions/api/billing.func"
 [ -f "$out/builds.json" ] || fail "$out/builds.json missing; vercel build did not finish"
 [ -f "$func/.vc-config.json" ] || fail "$func/.vc-config.json missing; api/billing was not built"
 
-python3 - "$out" "$func" <<'PY'
+python3 - "$out" "$func" "$operator_version" <<'PY'
 import json, os, pathlib, shutil, sys
 out, func = map(pathlib.Path, sys.argv[1:3])
+operator_version = sys.argv[3]
 
 def fail(message):
     sys.exit(f'error: {message}')
@@ -103,14 +190,30 @@ dests = [route.get('dest') for route in config.get('routes', []) if isinstance(r
 if '/api/billing' not in dests:
     fail(f'config.json has no route to /api/billing: {dests}')
 
-# Static output must stay empty (vercel-static holds only .gitkeep), so no
-# source or build files are ever served.
+# Static output holds only .gitkeep and the staged operator shell: its page
+# and the five fingerprinted assets, so no source or build files are served.
 static = out / 'static'
-extra = sorted(str(p.relative_to(static)) for p in static.rglob('*') if p.is_file() and p.name != '.gitkeep') if static.exists() else []
-if extra:
-    fail(f'unexpected static files: {extra}')
+expected = {'operator/index.html'} | {
+    f'operator/assets/{operator_version}/{name}'
+    for name in ('api.js', 'app.js', 'react-dom.production.min.js', 'react.production.min.js', 'style.css')
+}
+found = set()
+if static.exists():
+    for path in static.rglob('*'):
+        relative = str(path.relative_to(static))
+        if path.is_symlink():
+            fail(f'static output contains a symlink: {relative}')
+        if path.is_file() and relative != '.gitkeep':
+            found.add(relative)
+if found != expected:
+    fail(f'unexpected static files: {sorted(found - expected)}; missing: {sorted(expected - found)}')
 print(f"function: {func}/executable ({vc['runtime']}, {vc.get('architecture', 'x86_64')})")
 PY
+
+# Follows the shell's references through vercel.json and checks every one
+# reaches an allowlisted fingerprinted asset with no inline script, external
+# URL, fixture marker or secret.
+python3 tests/operator_packaging.py --static "$out/static"
 
 binary="$func/executable"
 header="$(objdump -f "$binary")" || fail "objdump could not read $binary"

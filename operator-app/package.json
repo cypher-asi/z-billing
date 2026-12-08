@@ -1,0 +1,16 @@
+{
+  "name": "zpay-operator-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Operator console client for the zpay fixture (React 18, vendored UMD build, no bundler).",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

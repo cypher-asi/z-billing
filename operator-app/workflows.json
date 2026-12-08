@@ -1,0 +1,251 @@
+[
+  {
+    "id": "account",
+    "title": "Read account",
+    "category": "Accounts",
+    "kind": "read",
+    "description": "Reads the fixture holder's native account (id, plan, status). The simulation reads a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs nests api_routes at /v1: .route(\"/accounts/me\", get(accounts::get_account)).",
+    "routes": ["GET /v1/accounts/me"]
+  },
+  {
+    "id": "balance",
+    "title": "Read credit balance",
+    "category": "Credits",
+    "kind": "read",
+    "description": "Reads the fixture holder's native credit balance in cents. The simulation reads a disposable in-memory fixture ledger; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/credits/balance\", get(credits::get_balance)) under /v1.",
+    "routes": ["GET /v1/credits/balance"]
+  },
+  {
+    "id": "transactions",
+    "title": "Read transactions and payments",
+    "category": "Credits",
+    "kind": "read",
+    "description": "Reads recent ledger entries scoped to the fixture holder only; payment history is represented by those same fixture entries. The simulation reads a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/credits/transactions\", get(credits::list_transactions)) and .route(\"/payments\", get(credits::list_payments)) under /v1.",
+    "routes": ["GET /v1/credits/transactions", "GET /v1/payments"]
+  },
+  {
+    "id": "usage-quote",
+    "title": "Quote and check usage",
+    "category": "Usage",
+    "kind": "read",
+    "description": "Quotes a fixed usage request and checks it against the balance without debiting; the balance must be unchanged afterwards. The simulation reads a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs usage_routes nested at /v1/usage: .route(\"/quote\", post(usage::quote_usage)), .route(\"/check\", post(usage::check_balance)).",
+    "routes": ["POST /v1/usage/quote", "POST /v1/usage/check"]
+  },
+  {
+    "id": "billing-reports",
+    "title": "Internal billing reports",
+    "category": "Reports",
+    "kind": "read",
+    "description": "Builds aggregate-only counts over fixture subscription and payment rows (no per-user rows or identifiers). The simulation reads a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/internal/billing/top-og-candidates\", top_og_candidates::get_report(..)) (a GET MethodRouter) and .route(\"/internal/billing/subscription-payments\", get(subscription_payments::report)).",
+    "routes": ["GET /internal/billing/top-og-candidates", "GET /internal/billing/subscription-payments"]
+  },
+  {
+    "id": "zos-identity",
+    "title": "Fixture identity check",
+    "category": "Identity",
+    "kind": "read",
+    "description": "Re-verifies the local Ed25519 fixture credential for fixture-holder and, independently, the fixture operator grant. It never contacts real zauth/zid or a zOS session verifier. The simulation is a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/compat/auth.rs defines the User/Internal extractors used by /api/* and /internal/* routes; there is no dedicated identity route, so this workflow lists none.",
+    "routes": []
+  },
+  {
+    "id": "credits-grant",
+    "title": "Operator credit grant",
+    "category": "Credits",
+    "kind": "write",
+    "description": "Posts a fixed 500-cent grant to the fixture holder's ledger and records a ledger entry. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/credits/add\", post(credits::admin_add_credits)) under /v1.",
+    "routes": ["POST /v1/credits/add"]
+  },
+  {
+    "id": "credit-funding",
+    "title": "Credit purchase and auto-refill",
+    "category": "Credits",
+    "kind": "write",
+    "description": "Issues a fixture purchase checkout (no balance change), posts funding once only from an intact fixture-signed payment event (replay deduped, tampered rejected) and stores an auto-refill configuration without charging. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/credits/purchase\", post(credits::purchase_credits)), .route(\"/credits/auto-refill\", post(credits::configure_auto_refill)) under /v1.",
+    "routes": ["POST /v1/credits/purchase", "POST /v1/credits/auto-refill"]
+  },
+  {
+    "id": "credit-rewards",
+    "title": "Signup, daily and referral rewards",
+    "category": "Credits",
+    "kind": "write",
+    "description": "Posts signup, daily and referral rewards at most once per fixed key; replays are deduped and self-referral is denied. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/credits/signup-grant\", ..), .route(\"/credits/daily-grant\", ..), .route(\"/credits/referral-grant\", ..) under /v1.",
+    "routes": ["POST /v1/credits/signup-grant", "POST /v1/credits/daily-grant", "POST /v1/credits/referral-grant"]
+  },
+  {
+    "id": "usage-metering",
+    "title": "Usage reporting and debit",
+    "category": "Usage",
+    "kind": "write",
+    "description": "Reports fixed usage events: a debit for the exact remaining balance succeeds, an insufficient debit is denied and a replayed event is idempotent. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs usage_routes nested at /v1/usage: .route(\"/\", post(usage::report_usage)), .route(\"/batch\", post(usage::report_usage_batch)).",
+    "routes": ["POST /v1/usage", "POST /v1/usage/batch"]
+  },
+  {
+    "id": "native-subscription",
+    "title": "Native subscription lifecycle",
+    "category": "Subscriptions",
+    "kind": "write",
+    "description": "Issues a fixture checkout that does not change the plan; only an intact fixture-signed event activates Pro, a tampered event is rejected, and cancellation requires an active renewal. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/subscriptions/checkout\", ..), .route(\"/subscriptions/portal\", ..), .route(\"/subscriptions/me\", get(subscriptions::status)) under /v1.",
+    "routes": ["POST /v1/subscriptions/checkout", "POST /v1/subscriptions/portal", "GET /v1/subscriptions/me"]
+  },
+  {
+    "id": "zos-subscription",
+    "title": "zOS-compatible subscription",
+    "category": "Subscriptions",
+    "kind": "write",
+    "description": "Runs the zOS-compatible status, zero-pro and cancel contract: a pending subscription does not entitle, only an intact fixture-signed invoice event does, a tampered event is rejected, and cancellation requires an active renewal. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/compat/subscriptions/http.rs mutations(): .route(\"/status\", get(status)), .route(\"/zero-pro\", post(zero_pro)), .route(\"/cancel\", post(cancel_subscription)); nested at /api/subscriptions in routes.rs.",
+    "routes": ["GET /api/subscriptions/status", "POST /api/subscriptions/zero-pro", "POST /api/subscriptions/cancel"]
+  },
+  {
+    "id": "compat-credit-wallet",
+    "title": "Compatibility credit wallet",
+    "category": "Compatibility wallet",
+    "kind": "write",
+    "description": "Reads tiers, issues a checkout session (no balance change), credits a fixture-signed completion once and debits the caller's own wallet; a debit against another holder's wallet is denied without revealing whether it exists. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/compat/credits.rs routes(): /api/credits/tiers (GET), /api/credits/checkout-session (POST), /api/credits/balance (GET), /api/credits/debit (POST).",
+    "routes": ["GET /api/credits/tiers", "POST /api/credits/checkout-session", "GET /api/credits/balance", "POST /api/credits/debit"]
+  },
+  {
+    "id": "payment-methods",
+    "title": "Synthetic payment methods",
+    "category": "Payment methods",
+    "kind": "write",
+    "description": "Attaches, selects and removes synthetic payment-method references; no card data is accepted or stored. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/compat/payment_methods.rs routes(): /api/payment-methods get(list).post(add); /api/payment-methods/:id get(retrieve).delete(remove).",
+    "routes": ["GET /api/payment-methods", "POST /api/payment-methods", "GET /api/payment-methods/:id", "DELETE /api/payment-methods/:id"]
+  },
+  {
+    "id": "autobuy-plans",
+    "title": "Wilder autobuy plans",
+    "category": "Wilder autobuys",
+    "kind": "write",
+    "description": "Creates an autobuy plan and walks pause, resume and cancel; invalid transitions (pause twice, resume while active, any change after cancel) are rejected. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/compat/wilder_autobuys.rs routes_at(): nest(\"/api/wilder-packs/autobuys\") with / get.post, /:id get.patch.delete, /:id/pause, /:id/resume, /:id/cancel (POST) and /:id/runs (GET).",
+    "routes": [
+      "GET /api/wilder-packs/autobuys",
+      "POST /api/wilder-packs/autobuys",
+      "GET /api/wilder-packs/autobuys/:id",
+      "PATCH /api/wilder-packs/autobuys/:id",
+      "DELETE /api/wilder-packs/autobuys/:id",
+      "POST /api/wilder-packs/autobuys/:id/pause",
+      "POST /api/wilder-packs/autobuys/:id/resume",
+      "POST /api/wilder-packs/autobuys/:id/cancel",
+      "GET /api/wilder-packs/autobuys/:id/runs"
+    ]
+  },
+  {
+    "id": "autobuy-scheduler",
+    "title": "Autobuy scheduler run",
+    "category": "Wilder autobuys",
+    "kind": "write",
+    "description": "Runs the scheduler at a fixed fixture clock: only due, active plan occurrences run, each at most once; paused, cancelled and future plans are skipped. No payment or fulfillment call is made. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/compat/scheduler/mod.rs routes(): /internal/wilder-packs/run-scheduler (POST), /internal/wilder-packs/scheduler-status (GET).",
+    "routes": ["POST /internal/wilder-packs/run-scheduler", "GET /internal/wilder-packs/scheduler-status"]
+  },
+  {
+    "id": "order-records",
+    "title": "Internal order records",
+    "category": "Orders",
+    "kind": "write",
+    "description": "Records a fixed order once and lists orders; a duplicate order id or an invalid amount is rejected. The simulation writes a disposable in-memory fixture; it is not provider settlement or production authorization.",
+    "evidence": "crates/z-billing-service/src/compat/orders.rs routes(): /internal/orders get(list).post(record).",
+    "routes": ["GET /internal/orders", "POST /internal/orders"]
+  },
+  {
+    "id": "service-health",
+    "title": "Service health",
+    "category": "Platform",
+    "kind": "protocol",
+    "description": "Reference only: public liveness probe of the billing service. No browser action is offered; the fixture console does not call the real service.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/health\", get(health::health)).",
+    "routes": ["GET /health"]
+  },
+  {
+    "id": "balance-stream",
+    "title": "Balance WebSocket stream",
+    "category": "Platform",
+    "kind": "protocol",
+    "description": "Reference only: WebSocket upgrade that streams balance updates, authenticated by a JWT query parameter. No browser action is offered from the fixture console.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/ws/balance\", get(ws::ws_balance)).",
+    "routes": ["GET /ws/balance"]
+  },
+  {
+    "id": "checkout-return",
+    "title": "Hosted checkout return pages",
+    "category": "Provider protocol",
+    "kind": "protocol",
+    "description": "Reference only: static pages the hosted checkout redirects to. A return is not proof of payment; no browser action is offered.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/checkout/success\", get(checkout_pages::success)), .route(\"/checkout/cancelled\", get(checkout_pages::cancelled)).",
+    "routes": ["GET /checkout/success", "GET /checkout/cancelled"]
+  },
+  {
+    "id": "provider-events",
+    "title": "Stripe and Lago signed webhooks",
+    "category": "Provider protocol",
+    "kind": "protocol",
+    "description": "Reference only: provider-signed webhook ingress (Stripe signature, Lago signature). Only the provider may deliver these; the console never forges or replays them.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/webhooks/stripe\", post(webhooks::stripe_webhook)), .route(\"/webhooks/lago\", post(webhooks::lago_webhook)); Stripe events also dispatch through compat/stripe_events.rs.",
+    "routes": ["POST /webhooks/stripe", "POST /webhooks/lago"]
+  },
+  {
+    "id": "wilder-fulfillment",
+    "title": "Wilder pack fulfillment (outbound)",
+    "category": "Provider protocol",
+    "kind": "protocol",
+    "description": "Reference only: the scheduler's outbound, idempotency-keyed POST to the Wilder fulfillment webhook after a payment. It has no inbound route and no browser action.",
+    "evidence": "crates/z-billing-service/src/compat/scheduler/provider.rs posts to WILDER_PACKS_FULFILLMENT_WEBHOOK_URL (/api/autobuy-fulfillment) with Idempotency-Key and X-Webhook-Secret.",
+    "routes": []
+  },
+  {
+    "id": "zos-entitlement-callback",
+    "title": "zOS Pro status callback (outbound)",
+    "category": "Provider protocol",
+    "kind": "protocol",
+    "description": "Reference only: outbound notification to zOS when Pro entitlement changes. It has no inbound route and no browser action.",
+    "evidence": "crates/z-billing-service/src/compat/stripe_events.rs sync_pro() posts to {zos_api_url}/internal/billing/pro-status-changed.",
+    "routes": []
+  },
+  {
+    "id": "account-lifecycle",
+    "title": "Account registration and deletion",
+    "category": "Accounts",
+    "kind": "blocked",
+    "description": "Blocked: account creation and deletion are not exposed in the fixture console. Identity-bound lifecycle changes need the real holder identity flow.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/accounts\", post(accounts::create_account)), .route(\"/accounts/me\", delete(accounts::delete_account)) under /v1.",
+    "routes": ["POST /v1/accounts", "DELETE /v1/accounts/me"]
+  },
+  {
+    "id": "staging-billing-check",
+    "title": "Staging billing check (test mode)",
+    "category": "Release holds",
+    "kind": "blocked",
+    "description": "Blocked: the env-gated test-mode billing check page is only mounted when BILLING_CHECK_ENABLED=true with an sk_test_ key and an https origin. The fixture console does not proxy it.",
+    "evidence": "crates/z-billing-service/src/handlers/operator.rs routes(): conditional /operator/billing-check (GET) and /operator/billing-check/{readback,checkout,portal} (POST); merged first in routes.rs.",
+    "routes": [
+      "GET /operator/billing-check",
+      "POST /operator/billing-check/readback",
+      "POST /operator/billing-check/checkout",
+      "POST /operator/billing-check/portal"
+    ]
+  },
+  {
+    "id": "live-billing-hold",
+    "title": "Live billing (release hold)",
+    "category": "Release holds",
+    "kind": "blocked",
+    "description": "Blocked: live billing is on release hold. Its routes exist only in a #[cfg(test)] module and are never mounted, so no ingress route is listed and no browser action is offered.",
+    "evidence": "crates/z-billing-service/src/handlers/mod.rs declares `#[cfg(test)] mod live;`; handlers/live.rs routes() is not merged by routes.rs create_router.",
+    "routes": []
+  }
+]

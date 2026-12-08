@@ -1,0 +1,41 @@
+{
+  "generatedBy": "vendor/build_vendor.py",
+  "packages": {
+    "react": {
+      "version": "18.3.1",
+      "tarball": "https://registry.npmjs.org/react/-/react-18.3.1.tgz",
+      "integrity": "sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==",
+      "license": "MIT",
+      "files": [
+        {
+          "source": "package/LICENSE",
+          "path": "react/LICENSE",
+          "sha512": "547627636339a25d7bf811b98143032ab2c43e0ccc5fe236656a98b98a009312a9abf2f05ab7a898695bbf0d09e727640385c3d7368d1545f13625215696019b"
+        },
+        {
+          "source": "package/umd/react.production.min.js",
+          "path": "react/react.production.min.js",
+          "sha512": "415b3c2e8e3717d952b81ca469d0dbd284970cbfc16d9e7cf2ead6542470488a1ec10bff1308357fce262b753bf746d9d057e115ad584905262211bea4844a7a"
+        }
+      ]
+    },
+    "react-dom": {
+      "version": "18.3.1",
+      "tarball": "https://registry.npmjs.org/react-dom/-/react-dom-18.3.1.tgz",
+      "integrity": "sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==",
+      "license": "MIT",
+      "files": [
+        {
+          "source": "package/LICENSE",
+          "path": "react-dom/LICENSE",
+          "sha512": "547627636339a25d7bf811b98143032ab2c43e0ccc5fe236656a98b98a009312a9abf2f05ab7a898695bbf0d09e727640385c3d7368d1545f13625215696019b"
+        },
+        {
+          "source": "package/umd/react-dom.production.min.js",
+          "path": "react-dom/react-dom.production.min.js",
+          "sha512": "e9ad75d3bad3940e2062980702a6f02c0b719968a905d24572af32e52fda4e07b7069f95024940066d8b3be2a0e75bce591f49319ab53af8e5e6da65b8da5379"
+        }
+      ]
+    }
+  }
+}
