@@ -8,13 +8,16 @@
 # whose libstdc++ no longer pulls in <cstdint> transitively.
 #
 # Deploys: pull requests get a Vercel preview, and a push to main deploys
-# to production once every check job has passed. They read the repository
-# secrets VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID; without them
-# (not yet added, or a fork's pull request) the deploy jobs are skipped and
-# CI still passes. `vercel deploy` uploads the source (minus .vercelignore)
+# to production once every check job has passed. They read VERCEL_TOKEN,
+# VERCEL_ORG_ID and VERCEL_PROJECT_ID, which are secrets of the GitHub
+# environment zauth-vercel-production-env (so both deploy jobs name it);
+# without them (a fork's pull request) the deploy steps are skipped and CI
+# still passes. `vercel deploy` uploads the source (minus .vercelignore)
 # and Vercel builds the Dockerfile.vercel container remotely, as a Git
 # integration deployment does: a prebuilt deploy would need Vercel's
-# registry token, which only its own builders get.
+# registry token, which only its own builders get. .git is not uploaded,
+# so the commit for the web app footer goes in as GITHUB_SHA and
+# GITHUB_REPOSITORY build env (Dockerfile.vercel build args).
 name: CI
 
 on:
@@ -137,19 +140,22 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  vercel-secrets:
-    name: Vercel secrets
+  deploy-preview:
+    name: Vercel preview
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      available: ${{ steps.check.outputs.available }}
+    timeout-minutes: 60
+    environment: zauth-vercel-production-env
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      # The PR's own commit, not the temporary merge commit, so the footer
+      # links to a commit that exists on GitHub.
+      COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Check for the Vercel secrets
-        id: check
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        id: secrets
         run: |
           missing=""
           for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
@@ -157,40 +163,29 @@ jobs:
           done
           if [ -n "$missing" ]; then
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Vercel deploy skipped::Repository secrets not set:$missing"
+            echo "::notice title=Vercel deploy skipped::Secrets not set:$missing"
           else
             echo "available=true" >> "$GITHUB_OUTPUT"
-            echo "Vercel secrets are set; deploy jobs will run."
           fi
-
-  deploy-preview:
-    name: Vercel preview
-    needs: vercel-secrets
-    if: github.event_name == 'pull_request' && needs.vercel-secrets.outputs.available == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-    steps:
       - uses: actions/checkout@v7
+        if: steps.secrets.outputs.available == 'true'
       - uses: actions/setup-node@v7
+        if: steps.secrets.outputs.available == 'true'
         with:
           node-version: 22
       - name: Deploy preview
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        if: steps.secrets.outputs.available == 'true'
         run: |
           url="$(npx --yes "$VERCEL_CLI" deploy --yes --archive=tgz \
+            --build-env "GITHUB_SHA=$COMMIT_SHA" \
+            --build-env "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" \
             --token "$VERCEL_TOKEN")"
-          echo "Preview deployment: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Preview deployment of $COMMIT_SHA: $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
   deploy-production:
     name: Vercel production
-    needs: [vercel-secrets, fmt, clippy, test, msrv, web]
-    if: >-
-      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      needs.vercel-secrets.outputs.available == 'true'
+    needs: [fmt, clippy, test, msrv, web]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # One production deploy at a time, never cancelled half way.
@@ -198,18 +193,34 @@ jobs:
       group: vercel-production
       cancel-in-progress: false
     environment:
-      name: production
+      name: zauth-vercel-production-env
       url: ${{ env.PRODUCTION_URL }}
     env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
     steps:
+      - name: Check for the Vercel secrets
+        id: secrets
+        run: |
+          missing=""
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Vercel deploy skipped::Secrets not set:$missing"
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v7
+        if: steps.secrets.outputs.available == 'true'
       # Merges land faster than CI runs; a run whose commit is no longer
       # the head of main leaves the deploy to the newer run, so an older
       # commit never replaces a newer one in production.
       - name: Check that this commit is still the head of main
         id: head
+        if: steps.secrets.outputs.available == 'true'
         run: |
           head="$(git ls-remote origin refs/heads/main | cut -f1)"
           if [ "$head" = "$GITHUB_SHA" ]; then
@@ -224,12 +235,12 @@ jobs:
           node-version: 22
       - name: Deploy to production
         if: steps.head.outputs.current == 'true'
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           url="$(npx --yes "$VERCEL_CLI" deploy --prod --yes --archive=tgz \
+            --build-env "GITHUB_SHA=$GITHUB_SHA" \
+            --build-env "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" \
             --token "$VERCEL_TOKEN")"
-          echo "Production deployment: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Production deployment of $GITHUB_SHA: $url" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check ${{ env.PRODUCTION_URL }}/health
         if: steps.head.outputs.current == 'true'
         run: |
