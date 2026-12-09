@@ -66,10 +66,6 @@ pub enum AuthMethodsError {
     #[error("Invalid credentials")]
     InvalidCredentials,
 
-    /// Email credential not found
-    #[error("Email credential not found: {0}")]
-    EmailCredentialNotFound(String),
-
     /// Machine ID required
     #[error("Machine ID required: {hint}")]
     MachineIdRequired {
@@ -245,15 +241,6 @@ pub enum AuthMethodsError {
     #[error("Invalid RSA key: {0}")]
     InvalidRsaKey(String),
 
-    /// Email mismatch (provider email changed)
-    #[error("Email mismatch: stored={stored}, token={token}")]
-    EmailMismatch {
-        /// Email stored in database
-        stored: String,
-        /// Email from OAuth token
-        token: String,
-    },
-
     /// Wallet signature invalid
     #[error("Wallet signature invalid: {0}")]
     WalletSignatureInvalid(String),
@@ -305,6 +292,23 @@ pub enum AuthMethodsError {
     /// The identity's sign-up email address is not verified yet
     #[error("Email address not verified")]
     EmailNotVerified,
+
+    /// The identity has no such sign-in method
+    #[error("Sign-in method not found: {credential_type} {identifier}")]
+    SignInMethodNotFound {
+        /// Kind of method asked for (`email`, `oauth`, `wallet`)
+        credential_type: String,
+        /// Address or provider asked for
+        identifier: String,
+    },
+
+    /// Removing the method would leave the identity no way to sign in
+    #[error("Cannot remove the last sign-in method; add another one first")]
+    LastSignInMethod,
+
+    /// Another removal for the identity is in progress
+    #[error("Another sign-in method change is in progress; try again")]
+    CredentialChangeInProgress,
 
     /// Other error
     #[error("Other error: {0}")]

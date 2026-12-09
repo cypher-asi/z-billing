@@ -21,6 +21,7 @@ use zid_storage::Storage;
 
 use super::oauth::oauth_link_key;
 use super::oauth_helpers::new_oauth_link;
+use super::oauth_index::{oauth_index_entry, oauth_index_key};
 use super::wallet::new_wallet_credential;
 use super::{
     AuthMethodsService, CF_AUTH_CREDENTIALS, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY,
@@ -142,11 +143,10 @@ where
 
         let link = new_oauth_link(provider, identity_id, profile.clone());
         batch.insert(CF_OAUTH_LINKS, &oauth_link_key(provider, &method_id), &link)?;
-        let identity_index_key = format!("{}:{}", identity_id, provider.as_str());
         batch.put(
             CF_OAUTH_LINKS_BY_IDENTITY,
-            &identity_index_key,
-            &link.link_id,
+            &oauth_index_key(identity_id, provider),
+            &oauth_index_entry(&link),
         )?;
         let auth_link = SignUpLink::primary(auth_method_type, &method_id, true);
         stage_auth_link(batch.as_mut(), identity_id, auth_link)?;
@@ -217,34 +217,9 @@ where
         Ok((batch, created))
     }
 
-    /// Get auth method count for an identity
+    /// Number of email, OAuth and wallet sign-in methods of an identity.
     pub async fn get_auth_method_count(&self, identity_id: Uuid) -> Result<usize> {
-        let mut count = 0;
-
-        let email_key = format!("{}:{:?}", identity_id, AuthMethodType::Email);
-        if self.storage.exists(CF_AUTH_LINKS, &email_key).await? {
-            count += 1;
-        }
-
-        for method_type in [
-            AuthMethodType::OAuthGoogle,
-            AuthMethodType::OAuthX,
-            AuthMethodType::OAuthEpic,
-        ] {
-            let key = format!("{}:{:?}", identity_id, method_type);
-            if self.storage.exists(CF_AUTH_LINKS, &key).await? {
-                count += 1;
-            }
-        }
-
-        for method_type in [AuthMethodType::WalletEvm, AuthMethodType::WalletSolana] {
-            let key = format!("{}:{:?}", identity_id, method_type);
-            if self.storage.exists(CF_AUTH_LINKS, &key).await? {
-                count += 1;
-            }
-        }
-
-        Ok(count)
+        Ok(self.sign_in_methods(identity_id).await?.len())
     }
 }
 
