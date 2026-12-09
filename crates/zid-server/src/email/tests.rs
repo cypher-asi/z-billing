@@ -17,15 +17,19 @@ type Seen = Arc<Mutex<Vec<(Option<String>, serde_json::Value)>>>;
 /// Local stand-in for the Resend API answering with `status`.
 async fn mock_resend(status: StatusCode) -> (String, Seen) {
     let seen: Seen = Arc::default();
-    let handler = move |State(seen): State<Seen>, headers: HeaderMap, Json(body)| async move {
+    let handler = move |State(seen): State<Seen>,
+                        headers: HeaderMap,
+                        Json(body): Json<serde_json::Value>| async move {
         let auth = headers
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
+        // Like Resend's validation errors, the answer quotes the recipient.
+        let message = format!("Invalid `to` field: {}", body["to"][0]);
         seen.lock().unwrap().push((auth, body));
         (
             status,
-            Json(serde_json::json!({"id": "email-1", "message": "nope"})),
+            Json(serde_json::json!({"id": "email-1", "message": message})),
         )
     };
     let app = Router::new()
@@ -60,6 +64,9 @@ async fn resend_rejection_is_an_error_with_status() {
         matches!(err, EmailError::Rejected { status: 422, .. }),
         "{err}"
     );
+    let logged = err.to_string();
+    assert!(!logged.contains("user@example.com"), "{logged}");
+    assert!(logged.contains("[recipient]"), "{logged}");
 }
 
 #[tokio::test]
@@ -154,15 +161,94 @@ fn emails_link_to_the_app_pages() {
 }
 
 #[tokio::test]
-async fn mailer_delivers_in_the_background() {
+async fn mailer_has_delivered_when_send_token_returns() {
     let captured = CapturedEmails::default();
     let config = EmailConfig::with_provider(EmailProvider::Capture(captured.clone()));
     let mailer = Mailer::from_config(&config);
     assert_eq!(mailer.status(), "capture");
-    mailer.send_token(issued(EmailTokenPurpose::AttachEmail));
-    let found = captured
-        .wait_for("user@example.com", 1, Duration::from_secs(5))
+    mailer
+        .send_token(issued(EmailTokenPurpose::AttachEmail))
         .await;
-    assert_eq!(found.len(), 1);
-    assert!(found[0].text.contains("/verify-email?token=ab12"));
+    // No waiting: the send finished inside the call, before any response.
+    let sent = captured.all();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].text.contains("/verify-email?token=ab12"));
+}
+
+/// Sender that never answers, like a provider that hangs.
+struct HangingSender;
+
+#[async_trait]
+impl EmailSender for HangingSender {
+    async fn send(&self, _message: &EmailMessage) -> Result<(), EmailError> {
+        std::future::pending().await
+    }
+}
+
+fn mailer_with(sender: Arc<dyn EmailSender>, min_reply: Duration) -> Mailer {
+    Mailer {
+        sender,
+        app_base_url: "https://app.test".into(),
+        provider_name: "test",
+        send_timeout: EMAIL_SEND_TIMEOUT,
+        min_reply,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hanging_provider_is_cut_off_at_the_send_timeout() {
+    let mailer = mailer_with(Arc::new(HangingSender), ENUMERATION_SAFE_MIN_REPLY);
+    let started = Instant::now();
+    let err = mailer.deliver(&message()).await.unwrap_err();
+    assert!(
+        matches!(err, EmailError::Timeout(t) if t == EMAIL_SEND_TIMEOUT),
+        "{err}"
+    );
+    assert_eq!(started.elapsed(), EMAIL_SEND_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn enumeration_safe_replies_take_the_same_time_with_or_without_an_email() {
+    let captured = CapturedEmails::default();
+    let floor = ENUMERATION_SAFE_MIN_REPLY;
+    let mailer = mailer_with(Arc::new(captured.clone()), floor);
+    let cases = [
+        None,
+        Some(issued(EmailTokenPurpose::ResetPassword)),
+        Some(issued(EmailTokenPurpose::VerifySignUp)),
+    ];
+    for token in cases {
+        let started = Instant::now();
+        mailer.send_enumeration_safe(started, token).await;
+        assert_eq!(started.elapsed(), floor);
+    }
+    assert_eq!(captured.all().len(), 2);
+
+    let hanging = mailer_with(Arc::new(HangingSender), floor);
+    let started = Instant::now();
+    let token = Some(issued(EmailTokenPurpose::ResetPassword));
+    hanging.send_enumeration_safe(started, token).await;
+    assert_eq!(started.elapsed(), floor, "a slow provider does not show");
+}
+
+#[test]
+fn recipient_domain_hides_the_mailbox() {
+    let cases = [
+        ("user@example.com", "example.com"),
+        ("a@b@c.org", "c.org"),
+        ("no-at-sign", "unknown"),
+    ];
+    for (address, domain) in cases {
+        assert_eq!(recipient_domain(address), domain, "{address}");
+    }
+}
+
+#[test]
+fn error_bodies_are_cut_on_a_character_boundary() {
+    let cases = [("abc", 5, "abc"), ("abcdef", 3, "abc"), ("aé", 2, "a")];
+    for (text, max, expected) in cases {
+        let mut text = text.to_string();
+        super::resend::truncate_at_char_boundary(&mut text, max);
+        assert_eq!(text, expected);
+    }
 }

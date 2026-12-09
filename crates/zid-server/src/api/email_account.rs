@@ -3,14 +3,16 @@
 //! OPAQUE messages travel as base64 (standard): requests carry opaque-ke's
 //! binary `serialize()` bytes, responses JSON-serialized messages, as in
 //! sign-up and login. Endpoints that take an address from anyone answer
-//! `202 {"status": "accepted"}` whether or not the address exists.
+//! `202 {"status": "accepted"}` whether or not the address exists, after
+//! the same minimum time (see [`crate::email::Mailer::send_enumeration_safe`]).
 
 use axum::{extract::State, http::StatusCode, response::Json};
 use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use tokio::time::Instant;
 use uuid::Uuid;
-use zid_methods::{ChangePasswordFinishRequest, ChangePasswordInitRequest, IssuedEmailToken};
+use zid_methods::{ChangePasswordFinishRequest, ChangePasswordInitRequest};
 use zid_sessions::SessionManager;
 
 use crate::validation::{ensure_max_len, MAX_EMAIL_TOKEN_LENGTH};
@@ -113,12 +115,6 @@ fn accepted() -> (StatusCode, Json<StatusResponse>) {
     (StatusCode::ACCEPTED, Json(body))
 }
 
-fn send_if_issued(state: &AppState, issued: Option<IssuedEmailToken>) {
-    if let Some(issued) = issued {
-        state.mailer.send_token(issued);
-    }
-}
-
 /// After a password reset or change every session of the identity ends,
 /// so a session an attacker held does not survive the new password.
 async fn revoke_sessions(state: &AppState, identity_id: Uuid) -> Result<(), ApiError> {
@@ -151,13 +147,14 @@ pub async fn resend_verification(
     State(state): State<Arc<AppState>>,
     JsonWithErrors(req): JsonWithErrors<EmailRequest>,
 ) -> Result<(StatusCode, Json<StatusResponse>), ApiError> {
+    let started = Instant::now();
     let email = validate_email(&req.email)?;
     let issued = state
         .auth_service
         .resend_email_verification(&email)
         .await
         .map_svc_err()?;
-    send_if_issued(&state, issued);
+    state.mailer.send_enumeration_safe(started, issued).await;
     Ok(accepted())
 }
 
@@ -185,13 +182,14 @@ pub async fn request_password_reset(
     State(state): State<Arc<AppState>>,
     JsonWithErrors(req): JsonWithErrors<EmailRequest>,
 ) -> Result<(StatusCode, Json<StatusResponse>), ApiError> {
+    let started = Instant::now();
     let email = validate_email(&req.email)?;
     let issued = state
         .auth_service
         .request_password_reset(&email)
         .await
         .map_svc_err()?;
-    send_if_issued(&state, issued);
+    state.mailer.send_enumeration_safe(started, issued).await;
     Ok(accepted())
 }
 
