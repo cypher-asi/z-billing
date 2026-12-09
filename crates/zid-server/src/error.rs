@@ -208,7 +208,10 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
             }
             _ => {} // Fall through to string matching for other errors
         }
-        if let Some(api_err) = map_wallet_error(auth_err).or_else(|| map_email_error(auth_err)) {
+        if let Some(api_err) = map_wallet_error(auth_err)
+            .or_else(|| map_email_error(auth_err))
+            .or_else(|| map_credential_error(auth_err))
+        {
             return api_err;
         }
     }
@@ -283,6 +286,18 @@ fn map_email_error(error: &zid_methods::AuthMethodsError) -> Option<ApiError> {
         )),
         E::InvalidEmailToken => Some(ApiError::InvalidToken),
         E::EmailNotVerified => Some(ApiError::EmailNotVerified),
+        _ => None,
+    }
+}
+
+/// Listing, removing and choosing sign-in methods.
+fn map_credential_error(error: &zid_methods::AuthMethodsError) -> Option<ApiError> {
+    use zid_methods::AuthMethodsError as E;
+    match error {
+        E::SignInMethodNotFound { .. } => Some(ApiError::NotFound(error.to_string())),
+        E::LastSignInMethod | E::CredentialChangeInProgress => {
+            Some(ApiError::Conflict(error.to_string()))
+        }
         _ => None,
     }
 }
@@ -377,6 +392,22 @@ mod tests {
         let status = |e: ApiError| e.into_response().status();
         assert_eq!(status(ApiError::EmailNotVerified), StatusCode::FORBIDDEN);
         assert_eq!(status(ApiError::InvalidToken), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn credential_errors_map_to_client_errors() {
+        use zid_methods::AuthMethodsError as E;
+        let map = |error: E| map_service_error(anyhow::Error::new(error));
+        let missing = E::SignInMethodNotFound {
+            credential_type: "oauth".into(),
+            identifier: "epic".into(),
+        };
+        assert!(matches!(map(missing), ApiError::NotFound(_)));
+        assert!(matches!(map(E::LastSignInMethod), ApiError::Conflict(_)));
+        assert!(matches!(
+            map(E::CredentialChangeInProgress),
+            ApiError::Conflict(_)
+        ));
     }
 
     #[test]

@@ -59,8 +59,10 @@ async fn link_email(ctx: &mut Ctx, identity: &SelfCustodyRun) {
     };
     ctx.report
         .check("Email login before verifying the added email fails", early);
+    // A prod server neither logs nor captures email, so the link cannot
+    // be opened from here.
     let why = "needs the link from the verification email; covered by \
-               tests/integration/email_login.rs";
+               tests/integration/credentials.rs and email_account.rs";
     ctx.report
         .skip("GET /v1/credentials lists the linked email", why);
     ctx.report.skip(
