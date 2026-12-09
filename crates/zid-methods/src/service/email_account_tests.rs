@@ -18,7 +18,7 @@ use crate::email_token::*;
 use crate::errors::AuthMethodsError;
 use crate::types::*;
 
-struct NoEvents;
+pub(super) struct NoEvents;
 
 #[async_trait]
 impl EventPublisher for NoEvents {
@@ -29,7 +29,7 @@ impl EventPublisher for NoEvents {
 
 type Policy = PolicyEngineImpl<EncryptedStorage>;
 type Identities = IdentityCoreService<Policy, NoEvents, EncryptedStorage>;
-type Service = AuthMethodsService<Identities, Policy, EncryptedStorage>;
+pub(super) type Service = AuthMethodsService<Identities, Policy, EncryptedStorage>;
 
 fn service_over(
     storage: Arc<EncryptedStorage>,
@@ -47,13 +47,15 @@ fn service_over(
     AuthMethodsService::new(identities, policy, storage, setup)
 }
 
-fn memory_service() -> (Service, Arc<EncryptedStorage>) {
+pub(super) fn memory_service() -> (Service, Arc<EncryptedStorage>) {
     let storage = Arc::new(EncryptedStorage::open_test().unwrap());
     let service = service_over(Arc::clone(&storage), Arc::new(generate_server_setup()));
     (service, storage)
 }
 
-fn start_registration(password: &str) -> opaque_ke::ClientRegistrationStartResult<ZeroAuthOpaque> {
+pub(super) fn start_registration(
+    password: &str,
+) -> opaque_ke::ClientRegistrationStartResult<ZeroAuthOpaque> {
     ClientRegistration::<ZeroAuthOpaque>::start(&mut rand::rngs::OsRng, password.as_bytes())
         .unwrap()
 }
@@ -77,7 +79,7 @@ async fn sign_up(service: &Service, email: &str, password: &str) -> crate::Resul
     Ok(created.identity_id)
 }
 
-fn finish_registration(
+pub(super) fn finish_registration(
     start: opaque_ke::ClientRegistrationStartResult<ZeroAuthOpaque>,
     password: &str,
     response: &EmailRegisterInitResponse,
@@ -96,7 +98,7 @@ fn finish_registration(
 }
 
 /// Whether `password` logs in as `email`; returns the identity if so.
-async fn login(service: &Service, email: &str, password: &str) -> Option<Uuid> {
+pub(super) async fn login(service: &Service, email: &str, password: &str) -> Option<Uuid> {
     let mut rng = rand::rngs::OsRng;
     let start = ClientLogin::<ZeroAuthOpaque>::start(&mut rng, password.as_bytes()).unwrap();
     let init = service
@@ -125,7 +127,11 @@ async fn login(service: &Service, email: &str, password: &str) -> Option<Uuid> {
 }
 
 /// Add `email` from settings; returns the verification token.
-async fn attach(service: &Service, identity_id: Uuid, email: &str) -> Option<IssuedEmailToken> {
+pub(super) async fn attach(
+    service: &Service,
+    identity_id: Uuid,
+    email: &str,
+) -> Option<IssuedEmailToken> {
     let password = "attached password 1";
     let start = start_registration(password);
     let response = service
@@ -151,7 +157,7 @@ async fn attach(service: &Service, identity_id: Uuid, email: &str) -> Option<Iss
         .unwrap()
 }
 
-async fn verified_sign_up(service: &Service, email: &str, password: &str) -> Uuid {
+pub(super) async fn verified_sign_up(service: &Service, email: &str, password: &str) -> Uuid {
     let identity_id = sign_up(service, email, password).await.unwrap();
     let token = service
         .start_email_verification(identity_id, email)
@@ -163,7 +169,7 @@ async fn verified_sign_up(service: &Service, email: &str, password: &str) -> Uui
 }
 
 /// Let the next token for (purpose, identity, email) be issued now.
-async fn end_cooldown(
+pub(super) async fn end_cooldown(
     storage: &EncryptedStorage,
     purpose: EmailTokenPurpose,
     id: Uuid,
@@ -426,7 +432,7 @@ async fn password_reset_replaces_the_password_and_verifies_the_address() {
 }
 
 /// Change-password round trips with `current` as the old password.
-async fn change_password(
+pub(super) async fn change_password(
     service: &Service,
     id: Uuid,
     current: &str,

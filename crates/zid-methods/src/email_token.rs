@@ -7,6 +7,9 @@
 //!   the latest token for its purpose, identity and address, and once: the
 //!   record is flipped to `consumed` with a compare-and-swap, so racing
 //!   redemptions have exactly one winner.
+//! - Attach-email tokens are also indexed per identity
+//!   ([`PendingEmailAttachment`]); a password reset or change deletes every
+//!   one of them, so a link requested before it no longer redeems.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -79,6 +82,16 @@ pub struct ActiveEmailToken {
     pub token_hash: [u8; 32],
     /// When it was issued (unix seconds), for the resend cooldown
     pub issued_at: u64,
+}
+
+/// Unredeemed attach-email token of an identity, so a password reset or
+/// change can find and delete it. Keyed `(identity_id, token_hash)`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingEmailAttachment {
+    /// `BLAKE3(token)` of the attach token
+    pub token_hash: [u8; 32],
+    /// When the token expires (unix seconds); the row is pruned after it
+    pub expires_at: u64,
 }
 
 /// A freshly issued token, to be emailed to `email` and then dropped.

@@ -12,6 +12,8 @@ use zid_policy::PolicyEngine;
 use zid_storage::Storage;
 
 // Sub-modules
+#[cfg(test)]
+mod attach_revocation_tests;
 mod cleanup;
 mod credential_removal;
 mod credentials;
