@@ -5,13 +5,13 @@ use zeroize::Zeroizing;
 
 use super::hkdf_derive_32;
 
-/// Derive JWT signing key seed from service master key
+/// Derive the JWT signing key seed of `key_epoch` from the token-signing key.
 ///
-/// As specified in cryptographic-constants.md § 9.2
-///
-/// Formula: jwt_signing_seed = HKDF(service_master_key, "cypher:auth:jwt:v1" || key_epoch)
+/// Formula: jwt_signing_seed = HKDF(token_signing_key, DOMAIN_JWT_SIGNING || key_epoch).
+/// `token_signing_key` is the server's token-signing purpose key, itself
+/// derived from the service master key; the master is never passed here.
 pub fn derive_jwt_signing_seed(
-    service_master_key: &[u8; 32],
+    token_signing_key: &[u8; 32],
     key_epoch: u64,
 ) -> Result<Zeroizing<[u8; 32]>> {
     // Build info: "cypher:auth:jwt:v1" || key_epoch
@@ -19,7 +19,7 @@ pub fn derive_jwt_signing_seed(
     info.extend_from_slice(DOMAIN_JWT_SIGNING.as_bytes());
     info.extend_from_slice(&key_epoch.to_be_bytes());
 
-    let seed = hkdf_derive_32(service_master_key, &info)?;
+    let seed = hkdf_derive_32(token_signing_key, &info)?;
     Ok(Zeroizing::new(seed))
 }
 

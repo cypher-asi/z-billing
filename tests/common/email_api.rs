@@ -24,6 +24,9 @@ use zid_server::email::{CapturedEmails, EmailConfig, EmailProvider};
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+/// `SERVICE_MASTER_KEY` of the servers started here.
+pub const MASTER_KEY: [u8; 32] = [7u8; 32];
+
 /// A zid-server on a fresh Postgres database, serving on a local port.
 pub struct Api {
     pub http: Client,
@@ -45,12 +48,17 @@ impl Api {
 
     pub async fn start_with_email(email: EmailConfig) -> TestResult<Self> {
         let url = zid_storage::testing::fresh_database_url().await?;
+        Self::start_on_database(&url, email).await
+    }
+
+    /// Server on the existing database at `url`, as after a restart.
+    pub async fn start_on_database(url: &str, email: EmailConfig) -> TestResult<Self> {
         let storage =
-            zid_server::config::StorageConfig::Postgres(zid_storage::testing::test_config(&url));
+            zid_server::config::StorageConfig::Postgres(zid_storage::testing::test_config(url));
         // Binding before spawning means requests queue until the server is up.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
-        let mut config = zid_server::embedded_config(address, [7u8; 32], storage);
+        let mut config = zid_server::embedded_config(address, MASTER_KEY, storage);
         config.email = email;
         tokio::spawn(zid_server::serve(listener, config));
         Ok(Self {
