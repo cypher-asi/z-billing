@@ -11,6 +11,7 @@ mod embedded;
 mod error;
 mod extractors;
 mod http_layers;
+mod ip_limits;
 mod log_privacy;
 mod middleware;
 mod opaque_setup;
@@ -267,6 +268,12 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/cron/rotate-signing-key",
             get(api::cron::rotate_signing_key),
         )
+        // Shared-storage per-IP limits on anonymous endpoints that write
+        // rows; a route layer, so it sees the matched route.
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::ip_limits::anonymous_endpoint_limit_middleware,
+        ))
         // Middleware (order matters: last added = first executed)
         .layer(TraceLayer::new_for_http().make_span_with(DefaultMakeSpan::default()))
         .layer(DefaultBodyLimit::max(validation::MAX_REQUEST_BODY_BYTES))
