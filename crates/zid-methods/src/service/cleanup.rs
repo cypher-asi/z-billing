@@ -37,6 +37,8 @@ pub struct CleanupStats {
     pub wallet_nonces_removed: usize,
     /// Number of expired email verification and password-reset tokens removed
     pub email_tokens_removed: usize,
+    /// Number of idle login-attempt rows and ended per-IP windows removed
+    pub rate_limit_rows_removed: usize,
     /// Total duration of cleanup in milliseconds
     pub duration_ms: u64,
 }
@@ -75,6 +77,7 @@ where
             .await?;
         let wallet_nonces_removed = self.cleanup_expired_wallet_nonces(current_time).await?;
         let email_tokens_removed = self.cleanup_expired_email_tokens(current_time).await?;
+        let rate_limit_rows_removed = self.cleanup_rate_limit_rows(current_time).await?;
 
         let duration_ms = start.elapsed().as_millis() as u64;
 
@@ -85,34 +88,10 @@ where
             opaque_login_states_removed,
             wallet_nonces_removed,
             email_tokens_removed,
+            rate_limit_rows_removed,
             duration_ms,
         };
-
-        let has_removals = stats.nonces_removed > 0
-            || stats.challenges_removed > 0
-            || stats.oauth_states_removed > 0
-            || stats.opaque_login_states_removed > 0
-            || stats.wallet_nonces_removed > 0
-            || stats.email_tokens_removed > 0;
-
-        if has_removals {
-            info!(
-                nonces = stats.nonces_removed,
-                challenges = stats.challenges_removed,
-                oauth_states = stats.oauth_states_removed,
-                opaque_login_states = stats.opaque_login_states_removed,
-                wallet_nonces = stats.wallet_nonces_removed,
-                email_tokens = stats.email_tokens_removed,
-                duration_ms = stats.duration_ms,
-                "Cleanup completed"
-            );
-        } else {
-            debug!(
-                duration_ms = stats.duration_ms,
-                "Cleanup completed with no expired entries"
-            );
-        }
-
+        log_cleanup(&stats);
         Ok(stats)
     }
 
@@ -254,6 +233,35 @@ where
         }
 
         Ok(removed)
+    }
+}
+
+fn log_cleanup(stats: &CleanupStats) {
+    let has_removals = stats.nonces_removed > 0
+        || stats.challenges_removed > 0
+        || stats.oauth_states_removed > 0
+        || stats.opaque_login_states_removed > 0
+        || stats.wallet_nonces_removed > 0
+        || stats.email_tokens_removed > 0
+        || stats.rate_limit_rows_removed > 0;
+
+    if has_removals {
+        info!(
+            nonces = stats.nonces_removed,
+            challenges = stats.challenges_removed,
+            oauth_states = stats.oauth_states_removed,
+            opaque_login_states = stats.opaque_login_states_removed,
+            wallet_nonces = stats.wallet_nonces_removed,
+            email_tokens = stats.email_tokens_removed,
+            rate_limit_rows = stats.rate_limit_rows_removed,
+            duration_ms = stats.duration_ms,
+            "Cleanup completed"
+        );
+    } else {
+        debug!(
+            duration_ms = stats.duration_ms,
+            "Cleanup completed with no expired entries"
+        );
     }
 }
 

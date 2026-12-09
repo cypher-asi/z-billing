@@ -20,6 +20,7 @@ mod email_account;
 mod email_account_tests;
 mod email_tokens;
 mod identity_creation;
+mod login_limits;
 mod machine;
 #[cfg(test)]
 mod machine_tests;
@@ -92,6 +93,8 @@ where
     pub(self) opaque_server_setup: Arc<opaque_ke::ServerSetup<zid_crypto::ZeroAuthOpaque>>,
     /// Domain, chains and nonce lifetime of wallet sign-in messages.
     pub(self) wallet_auth: crate::wallet_auth::WalletAuthConfig,
+    /// Per-email and per-account email login attempt limits.
+    pub(self) login_limits: zid_policy::LoginLimitConfig,
     /// Base URL of a local mock provider that replaces real endpoints.
     #[cfg(test)]
     pub(self) test_oauth_endpoint_base: Option<String>,
@@ -150,6 +153,7 @@ where
             service_master_key: Zeroizing::new(service_master_key),
             opaque_server_setup,
             wallet_auth: crate::wallet_auth::WalletAuthConfig::default(),
+            login_limits: zid_policy::LoginLimitConfig::default(),
             #[cfg(test)]
             test_oauth_endpoint_base: None,
         }
@@ -159,6 +163,17 @@ where
     pub fn with_wallet_auth_config(mut self, config: crate::wallet_auth::WalletAuthConfig) -> Self {
         self.wallet_auth = config;
         self
+    }
+
+    /// Use `config` for email login attempt limits instead of the defaults.
+    pub fn with_login_limits(mut self, config: zid_policy::LoginLimitConfig) -> Self {
+        self.login_limits = config;
+        self
+    }
+
+    /// Email login attempt limits over this service's storage.
+    pub(crate) fn login_limiter(&self) -> zid_policy::LoginLimiter<'_, S> {
+        zid_policy::LoginLimiter::new(self.storage.as_ref(), &self.login_limits)
     }
 
     /// Create a virtual machine for email-only authentication

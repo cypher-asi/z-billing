@@ -10,6 +10,7 @@ use zid_identity_core::{IdentityCore, IdentityStatus};
 use zid_policy::{Operation, PolicyContext, PolicyEngine, Verdict};
 use zid_storage::Storage;
 
+use super::login_limits::LoginGate;
 use super::{AuthMethodsService, CF_AUTH_CREDENTIALS, CF_OPAQUE_LOGIN_STATE};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
@@ -31,19 +32,25 @@ where
             email_hash_for_log(&request.email)
         );
 
-        let email_lower = request.email.trim().to_lowercase();
-        let credential: Option<EmailCredential> =
-            self.storage.get(CF_AUTH_CREDENTIALS, &email_lower).await?;
-
-        let password_file = credential
-            .as_ref()
-            .map(|c| decode_password_file(&c.opaque_record))
-            .transpose()?;
-
         let credential_request = opaque_ke::CredentialRequest::<ZeroAuthOpaque>::deserialize(
             &request.credential_request,
         )
         .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+
+        let email_lower = request.email.trim().to_lowercase();
+        let credential: Option<EmailCredential> =
+            self.storage.get(CF_AUTH_CREDENTIALS, &email_lower).await?;
+        let gate = self
+            .admit_login_attempt(&email_lower, credential.as_ref().map(|c| c.identity_id))
+            .await?;
+
+        // A locked account is answered like an unknown address (see
+        // `login_limits`): no password file, so no guess can be checked.
+        let password_file = credential
+            .as_ref()
+            .filter(|_| gate == LoginGate::Open)
+            .map(|c| decode_password_file(&c.opaque_record))
+            .transpose()?;
 
         let mut rng = rand::rngs::OsRng;
         let server_login_result = opaque_ke::ServerLogin::start(
@@ -142,14 +149,27 @@ where
         )
         .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
 
-        server_login
+        if server_login
             .finish(finalization, opaque_ke::ServerLoginParameters::default())
-            .map_err(|_| AuthMethodsError::InvalidCredentials)?;
+            .is_err()
+        {
+            self.record_failed_login(&state.email).await;
+            return Err(AuthMethodsError::InvalidCredentials);
+        }
 
-        self.storage
+        let credential: EmailCredential = self
+            .storage
             .get(CF_AUTH_CREDENTIALS, &state.email)
             .await?
-            .ok_or(AuthMethodsError::InvalidCredentials)
+            .ok_or(AuthMethodsError::InvalidCredentials)?;
+        // The password is proven, so earlier attempts were not guesses.
+        if let Err(e) = self
+            .clear_login_attempts(&state.email, credential.identity_id)
+            .await
+        {
+            tracing::warn!(error = %e, "Could not clear login attempts");
+        }
+        Ok(credential)
     }
 
     // ========================================================================

@@ -69,6 +69,8 @@ where
         })
         .await?;
         self.mark_email_link_verified(identity_id, email).await?;
+        // A new password makes earlier guesses moot; unlock the owner.
+        self.clear_login_attempts(email, identity_id).await?;
         info!(identity_id = %identity_id, "Password reset");
         Ok(identity_id)
     }

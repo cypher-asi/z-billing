@@ -98,3 +98,8 @@ harness = true
 name = "email_account"
 path = "integration/email_account.rs"
 harness = true
+
+[[test]]
+name = "login_limits"
+path = "integration/login_limits.rs"
+harness = true

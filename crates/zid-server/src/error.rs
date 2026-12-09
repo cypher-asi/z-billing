@@ -38,10 +38,11 @@ pub enum ApiError {
     #[error("Conflict: {0}")]
     Conflict(String),
 
-    /// Rate limit exceeded
-    #[allow(dead_code)] // Used by future rate limit enforcement.
+    /// Too many requests or login attempts; answered with `Retry-After`.
+    /// The body never says which limit applied, so a limited login does not
+    /// reveal whether an account exists.
     #[error("Rate limited")]
-    RateLimited,
+    RateLimited { retry_after_secs: u64 },
 
     #[error("Identity frozen")]
     IdentityFrozen,
@@ -70,6 +71,10 @@ pub enum ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let retry_after = match &self {
+            ApiError::RateLimited { retry_after_secs } => Some(*retry_after_secs),
+            _ => None,
+        };
         let (status, code, message, details) = match self {
             ApiError::InvalidRequest(msg) => {
                 (StatusCode::BAD_REQUEST, "INVALID_REQUEST", msg, None)
@@ -95,7 +100,7 @@ impl IntoResponse for ApiError {
             ),
             ApiError::NotFound(msg) => (StatusCode::NOT_FOUND, "NOT_FOUND", msg, None),
             ApiError::Conflict(msg) => (StatusCode::CONFLICT, "CONFLICT", msg, None),
-            ApiError::RateLimited => (
+            ApiError::RateLimited { .. } => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "RATE_LIMITED",
                 "Too many requests".to_string(),
@@ -144,7 +149,13 @@ impl IntoResponse for ApiError {
             },
         });
 
-        (status, body).into_response()
+        let mut response = (status, body).into_response();
+        if let Some(secs) = retry_after {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, secs.max(1).into());
+        }
+        response
     }
 }
 
@@ -202,6 +213,11 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
             }
             zid_methods::AuthMethodsError::OAuthLinkRevoked => {
                 return ApiError::Forbidden(auth_err.to_string());
+            }
+            zid_methods::AuthMethodsError::TooManyLoginAttempts { retry_after_secs } => {
+                return ApiError::RateLimited {
+                    retry_after_secs: *retry_after_secs,
+                };
             }
             zid_methods::AuthMethodsError::PolicyDenied(reason) => {
                 return policy_refusal(reason);
@@ -377,6 +393,17 @@ mod tests {
         let status = |e: ApiError| e.into_response().status();
         assert_eq!(status(ApiError::EmailNotVerified), StatusCode::FORBIDDEN);
         assert_eq!(status(ApiError::InvalidToken), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn locked_logins_answer_429_with_retry_after() {
+        let error = zid_methods::AuthMethodsError::TooManyLoginAttempts {
+            retry_after_secs: 42,
+        };
+        let response = map_service_error(anyhow::Error::new(error)).into_response();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        let retry_after = response.headers().get(axum::http::header::RETRY_AFTER);
+        assert_eq!(retry_after.and_then(|v| v.to_str().ok()), Some("42"));
     }
 
     #[test]

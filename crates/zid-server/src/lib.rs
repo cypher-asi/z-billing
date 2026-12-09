@@ -10,6 +10,7 @@ mod database_config;
 mod embedded;
 mod error;
 mod extractors;
+mod ip_limits;
 mod middleware;
 mod opaque_setup;
 mod request_context;
@@ -276,6 +277,12 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/v1/events/stream", get(api::integrations::event_stream))
         // Scheduled maintenance (Vercel Cron, see vercel.json)
         .route("/cron/cleanup", get(api::cron::cleanup))
+        // Shared-storage per-IP limits on anonymous endpoints that write
+        // rows; a route layer, so it sees the matched route.
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::ip_limits::anonymous_endpoint_limit_middleware,
+        ))
         // Middleware (order matters: last added = first executed)
         .layer(TraceLayer::new_for_http().make_span_with(DefaultMakeSpan::default()))
         .layer(build_cors_layer(&state.config.cors_allowed_origins))

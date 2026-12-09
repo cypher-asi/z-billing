@@ -189,6 +189,12 @@ fn evict_oldest(limits: &mut HashMap<String, LimitState>) {
     }
 }
 
+/// The kind of a rate limit key (`ip`, `identity`, ...) for logs. Keys carry
+/// client IPs and identifiers, which logs must not print.
+fn key_kind(key: &str) -> &str {
+    key.split_once(':').map_or("unknown", |(kind, _)| kind)
+}
+
 impl Default for RateLimiter {
     fn default() -> Self {
         Self::new()
@@ -364,7 +370,11 @@ impl<S: Storage> PersistentRateLimiter<S> {
 
         // Delete from storage
         if let Err(e) = self.storage.delete(CF_RATE_LIMITS, &key.to_string()).await {
-            tracing::warn!(key = key, error = %e, "Failed to delete rate limit from storage");
+            tracing::warn!(
+                key_kind = key_kind(key),
+                error = %e,
+                "Failed to delete rate limit from storage"
+            );
         }
     }
 
@@ -376,7 +386,7 @@ impl<S: Storage> PersistentRateLimiter<S> {
             .await
         {
             tracing::warn!(
-                key = key,
+                key_kind = key_kind(key),
                 error = %e,
                 "Failed to persist rate limit state, continuing with in-memory only"
             );
@@ -460,6 +470,16 @@ impl<S: Storage + 'static> AsyncRateLimiter for PersistentRateLimiter<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logged_key_kind_hides_the_ip_or_identifier() {
+        assert_eq!(key_kind("ip:203.0.113.7"), "ip");
+        assert_eq!(
+            key_kind("identity:00000000-0000-0000-0000-000000000000"),
+            "identity"
+        );
+        assert_eq!(key_kind("no-prefix"), "unknown");
+    }
 
     #[test]
     fn test_rate_limit_allow() {
