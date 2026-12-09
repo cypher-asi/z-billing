@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { errorCode, errorMessage } from '@/api/client'
 import { resendVerification } from '@/api/emailAccount'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
+import { ButtonLink } from '@/components/ButtonLink'
 import { EmailLinkForm } from '@/components/EmailLinkForm'
 import { Layout } from '@/components/Layout'
 import { Loading } from '@/components/Loading'
+import { PageTitle } from '@/components/PageTitle'
 import { verifyEmailOnce } from '@/flows/password'
 import { forgetLinkToken, linkToken } from '@/lib/linkToken'
 import { useEmailStatus } from '@/session/useEmailStatus'
@@ -29,7 +30,7 @@ export function VerifyEmail() {
 
   return (
     <Layout narrow>
-      <h1>Verify your email</h1>
+      <PageTitle>Verify your email</PageTitle>
       {view.status === 'verifying' && <Loading label="Verifying your email address…" />}
       {view.status === 'verified' && <Verified email={view.email} />}
       {view.status === 'error' && (
@@ -90,13 +91,13 @@ function Verified({ email }: { email: string }) {
         <strong>{email}</strong> is verified. You can sign in with it.
       </Alert>
       {session ? (
-        <Link to="/account" className="btn btn-primary">
+        <ButtonLink to="/account">
           Go to your account
-        </Link>
+        </ButtonLink>
       ) : (
-        <Link to="/signin" className="btn btn-primary">
+        <ButtonLink to="/signin">
           Sign in
-        </Link>
+        </ButtonLink>
       )}
     </div>
   )

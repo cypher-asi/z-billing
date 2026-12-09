@@ -18,6 +18,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@cypher-asi/zui": "https://codeload.github.com/cypher-asi/zui/tar.gz/9e3d587cffb5ca61accbd5ee3ad1ae41dfb6c238",
+    "@dnd-kit/core": "^6.3.1",
+    "@fontsource/inter": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.0"

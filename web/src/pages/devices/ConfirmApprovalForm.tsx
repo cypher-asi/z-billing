@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { Text } from '@cypher-asi/zui'
 import { ActionError } from '@/components/ActionError'
 import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
@@ -45,11 +46,11 @@ export function ConfirmApprovalForm({ vault, summary, code, request, onApproved,
       </p>
       <ActionError error={error} code={errorCode} />
       <Field label="This device's passphrase" type="password" autoComplete="current-password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} />
-      <p className="muted small">
+      <Text variant="muted" size="sm">
         {summary.has_shards
           ? 'Approving needs your account key, rebuilt from this browser plus one recovery phrase.'
           : 'Approving needs your account key, rebuilt from three recovery phrases.'}
-      </p>
+      </Text>
       <PhraseFields phrases={phrases} onChange={setPhrases} />
       <div className="row">
         <Button type="submit" busy={busy} disabled={!passphrase}>

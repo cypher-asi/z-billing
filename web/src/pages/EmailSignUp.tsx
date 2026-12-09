@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
 import { NewSecretFields, type NewSecretValue } from '@/components/NewSecretFields'
+import { PageTitle } from '@/components/PageTitle'
 import { signUpWithEmail } from '@/flows/account'
 import { useAction } from '@/lib/hooks'
 import { newSecretProblem } from '@/lib/newSecret'
@@ -39,12 +41,12 @@ export function EmailSignUp({ onBack }: { onBack: () => void }) {
 
   return (
     <form onSubmit={submit} noValidate>
-      <h1>Create an account with email</h1>
-      <p className="muted">zid keeps your account keys for you; you sign in with email and password.</p>
+      <PageTitle>Create an account with email</PageTitle>
+      <Text variant="muted">zid keeps your account keys for you; you sign in with email and password.</Text>
       {error && <Alert kind="error">{error}</Alert>}
       <Field label="Email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} error={emailError} />
       <NewSecretFields label="Password" value={password} onChange={setPassword} error={passwordError} />
-      <p className="muted small">Your password never leaves this browser (OPAQUE), so zid can't see or recover it.</p>
+      <Text variant="muted" size="sm">Your password never leaves this browser (OPAQUE), so zid can't see or recover it.</Text>
       <div className="row">
         <Button type="submit" busy={busy}>
           {busy ? 'Creating account…' : 'Create account'}

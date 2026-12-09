@@ -1,7 +1,9 @@
 import { useNavigate } from 'react-router-dom'
+import { Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { CopyButton } from '@/components/CopyButton'
+import { PageTitle } from '@/components/PageTitle'
 import type { PreparedEnrollment } from '@/crypto/types'
 import { signInWithDevice } from '@/flows/account'
 import { ApiError } from '@/api/client'
@@ -38,8 +40,8 @@ export function JoinWaiting({ prepared, passphrase }: JoinWaitingProps) {
 
   return (
     <div>
-      <h1>Approve this browser</h1>
-      <ol>
+      <PageTitle>Approve this browser</PageTitle>
+      <ol className="steps">
         <li>On a device already signed in to your account, open zid and go to Devices.</li>
         <li>Choose “Approve a new device” and paste this code.</li>
         <li>Check that both devices show the same security code.</li>
@@ -55,9 +57,9 @@ export function JoinWaiting({ prepared, passphrase }: JoinWaitingProps) {
       <Button block busy={busy} onClick={trySignIn}>
         {busy ? 'Checking…' : 'I approved it, sign me in'}
       </Button>
-      <p className="muted small">
+      <Text variant="muted" size="sm">
         You can close this page; once approved, sign in on this browser with your device passphrase.
-      </p>
+      </Text>
     </div>
   )
 }
