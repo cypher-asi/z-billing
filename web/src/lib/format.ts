@@ -1,4 +1,5 @@
 /** Display helpers. */
+import type { OAuthProvider } from '@/api/oauth'
 
 export function formatDate(value: string | number | null | undefined): string {
   if (value === null || value === undefined || value === '') return '—'
@@ -11,10 +12,27 @@ export function shortId(id: string): string {
   return id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
 }
 
-const PROVIDER_NAMES: Record<string, string> = { google: 'Google', x: 'X', epic: 'Epic Games' }
+const PROVIDER_NAMES: Record<string, string> = {
+  google: 'Google',
+  x: 'X',
+  epic: 'Epic Games',
+  epic_games: 'Epic Games',
+  epicgames: 'Epic Games',
+}
 
 export function providerName(provider: string): string {
   return PROVIDER_NAMES[provider.toLowerCase()] ?? provider
+}
+
+const PROVIDER_SLUGS: Record<string, OAuthProvider> = { google: 'google', x: 'x', epic: 'epic', epic_games: 'epic', epicgames: 'epic' }
+
+/**
+ * The provider slug of a listed OAuth credential. The server lists links by
+ * its enum name ("Google", "X", "EpicGames"), which is not always a name its
+ * own DELETE route accepts ("EpicGames" is not), so removal uses the slug.
+ */
+export function credentialProvider(methodId: string): OAuthProvider | null {
+  return PROVIDER_SLUGS[methodId.toLowerCase()] ?? null
 }
 
 export function tierLabel(tier: string): string {
