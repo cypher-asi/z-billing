@@ -107,6 +107,26 @@ async fn cron(ctx: &mut Ctx) {
         "GET /cron/cleanup with CRON_SECRET runs cleanup",
         authorized,
     );
+    let rotation = rotate_signing_key(ctx, &secret).await;
+    ctx.report.check(
+        "GET /cron/rotate-signing-key with CRON_SECRET checks the key age",
+        rotation,
+    );
+}
+
+/// The daily rotation trigger: refused without the secret, then answers
+/// whether it rotated (normally not: the key is younger than the period).
+async fn rotate_signing_key(ctx: &Ctx, secret: &str) -> Result<String> {
+    ctx.api
+        .get("/cron/rotate-signing-key", Some("not-the-secret"))
+        .await?
+        .expect_error(401)?;
+    let body = ctx
+        .api
+        .get("/cron/rotate-signing-key", Some(secret))
+        .await?
+        .expect(200)?;
+    Ok(format!("answer: {}", short(&body)))
 }
 
 /// Integrations are off on Vercel (INTEGRATIONS_ENABLED=false): expect 404.

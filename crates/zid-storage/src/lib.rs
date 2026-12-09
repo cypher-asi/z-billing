@@ -69,6 +69,7 @@ pub mod errors;
 mod key_migration;
 #[cfg(feature = "rocksdb")]
 pub mod rocksdb_impl;
+pub mod sweep;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod traits;

@@ -5,7 +5,7 @@ use uuid::Uuid;
 use zid_identity_core::IdentityCore;
 use zid_storage::Storage;
 
-use super::{base64_url_encode, SessionService};
+use super::{base64_url_encode, keyring::kid_for_epoch, SessionService};
 
 impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
     /// Introspect a token and return its status and claims
@@ -98,23 +98,22 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         })
     }
 
-    /// Get JWKS for token verification
+    /// Get JWKS for token verification: every key valid now, so verifiers
+    /// accept tokens of the previous key during its grace period.
     pub(crate) async fn get_jwks_internal(&self) -> Result<JwksResponse> {
-        let keys = self.signing_keys.read().await;
-        let mut jwks_keys = Vec::new();
-
-        for (kid, signing_key) in keys.iter() {
-            if matches!(signing_key.status, KeyStatus::Active | KeyStatus::Rotating) {
-                jwks_keys.push(JsonWebKey {
-                    kty: "OKP".to_string(),
-                    use_: Some("sig".to_string()),
-                    alg: Some("EdDSA".to_string()),
-                    kid: Some(kid.clone()),
-                    crv: "Ed25519".to_string(),
-                    x: base64_url_encode(&signing_key.public_key),
-                });
-            }
-        }
+        self.reload_key_ring_if_stale().await?;
+        let ring = self.key_ring.read().await;
+        let jwks_keys = ring
+            .valid_keys(current_timestamp(), self.key_grace_secs())
+            .map(|entry| JsonWebKey {
+                kty: "OKP".to_string(),
+                use_: Some("sig".to_string()),
+                alg: Some("EdDSA".to_string()),
+                kid: Some(kid_for_epoch(entry.key.epoch)),
+                crv: "Ed25519".to_string(),
+                x: base64_url_encode(&entry.key.public_key),
+            })
+            .collect();
 
         Ok(JwksResponse { keys: jwks_keys })
     }

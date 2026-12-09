@@ -276,6 +276,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/v1/events/stream", get(api::integrations::event_stream))
         // Scheduled maintenance (Vercel Cron, see vercel.json)
         .route("/cron/cleanup", get(api::cron::cleanup))
+        .route(
+            "/cron/rotate-signing-key",
+            get(api::cron::rotate_signing_key),
+        )
         // Middleware (order matters: last added = first executed)
         .layer(TraceLayer::new_for_http().make_span_with(DefaultMakeSpan::default()))
         .layer(build_cors_layer(&state.config.cors_allowed_origins))
@@ -293,21 +297,41 @@ pub fn create_router(state: Arc<AppState>) -> Router {
 /// Name of the environment variable that switches cleanup to the cron endpoint.
 pub use api::cron::CRON_SECRET_ENV;
 
-/// Start the in-process loop that removes expired nonces, challenges and
-/// OAuth/OPAQUE login states, preventing unbounded growth of replay data.
+/// Interval of the in-process maintenance loop.
+const MAINTENANCE_INTERVAL_SECS: u64 = 300;
+
+/// Start the in-process loop that runs the cron jobs (cleanup of every
+/// family and the scheduled signing-key rotation) every five minutes.
 ///
 /// Long-lived processes (self-hosted server, desktop app) call this once.
-/// Serverless deployments skip it and rely on `GET /cron/cleanup` instead.
-pub fn spawn_cleanup_task(state: &AppState) {
+/// Serverless deployments skip it and rely on the `/cron/*` routes instead.
+pub fn spawn_cleanup_task(state: &Arc<AppState>) {
+    let state = Arc::clone(state);
     // Detached on purpose: the loop lives as long as the runtime.
-    drop(zid_methods::start_cleanup_task(
-        state.auth_service.clone(),
-        zid_methods::DEFAULT_CLEANUP_INTERVAL_SECS,
-    ));
+    drop(tokio::spawn(async move {
+        let mut interval =
+            tokio::time::interval(std::time::Duration::from_secs(MAINTENANCE_INTERVAL_SECS));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            run_maintenance_once(&state).await;
+        }
+    }));
     tracing::info!(
-        interval_secs = zid_methods::DEFAULT_CLEANUP_INTERVAL_SECS,
-        "Started background cleanup task"
+        interval_secs = MAINTENANCE_INTERVAL_SECS,
+        "Started background maintenance task"
     );
+}
+
+/// One pass of the maintenance jobs; failures are logged, the loop goes on.
+async fn run_maintenance_once(state: &AppState) {
+    let settings = api::cron::maintenance::MaintenanceSettings::from_env();
+    if let Err(error) = api::cron::maintenance::run_cleanup(state, &settings).await {
+        tracing::warn!(?error, "Background cleanup failed");
+    }
+    if let Err(error) = api::cron::maintenance::run_rotation(state, &settings).await {
+        tracing::warn!(?error, "Background signing key rotation failed");
+    }
 }
 
 /// Settings of an embedded server (also a base for tests).

@@ -1,7 +1,9 @@
 //! Session manager service implementation.
 
+mod cleanup;
 mod index_keys;
 mod introspection;
+mod keyring;
 mod keys;
 mod lifecycle;
 mod revocation;
@@ -9,14 +11,16 @@ mod tokens;
 
 use crate::{errors::*, traits::*, types::*, EventPublisher, NoOpEventPublisher};
 use async_trait::async_trait;
-use std::collections::HashMap;
+use keyring::KeyRing;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 use zid_identity_core::IdentityCore;
 use zid_storage::{column_families::*, Storage};
 
+pub use cleanup::SessionCleanupStats;
 pub use tokens::{base64_url_encode, generate_random_bytes, sha256};
 
 /// Session manager service implementation
@@ -28,8 +32,9 @@ pub struct SessionService<S: Storage, I: IdentityCore, E: EventPublisher> {
     pub(super) default_audience: Vec<String>,
     pub(super) access_token_ttl: u64,  // seconds
     pub(super) refresh_token_ttl: u64, // seconds
-    pub(super) signing_keys: Arc<RwLock<HashMap<String, JwtSigningKey>>>,
-    pub(super) current_key_id: Arc<RwLock<String>>,
+    /// Snapshot of the stored signing keys, reloaded so that rotations made
+    /// by other instances are seen.
+    key_ring: Arc<RwLock<KeyRing>>,
     pub(super) service_master_key: Zeroizing<[u8; 32]>,
 }
 
@@ -82,51 +87,14 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             default_audience,
             access_token_ttl,
             refresh_token_ttl,
-            signing_keys: Arc::new(RwLock::new(HashMap::new())),
-            current_key_id: Arc::new(RwLock::new(String::new())),
+            key_ring: Arc::new(RwLock::new(KeyRing::from_rows(Vec::new(), Instant::now()))),
             service_master_key: Zeroizing::new(service_master_key),
         }
     }
 
-    /// Initialize the service with initial signing key
+    /// Load the signing keys, creating the first one if storage has none.
     pub async fn initialize(&self) -> Result<()> {
-        // Check if we have any signing keys
-        let existing_keys = self.load_signing_keys().await?;
-
-        if existing_keys.is_empty() {
-            // Generate initial signing key
-            let key = self.generate_signing_key(0).await?;
-            let kid = format!("key_epoch_{}", key.epoch);
-
-            // Store in database
-            self.store_signing_key(&key).await?;
-
-            // Update in-memory cache
-            let mut keys = self.signing_keys.write().await;
-            keys.insert(kid.clone(), key);
-
-            let mut current_key = self.current_key_id.write().await;
-            *current_key = kid;
-        } else {
-            // Load existing keys
-            let mut keys = self.signing_keys.write().await;
-            let mut current_kid = String::new();
-
-            for key in existing_keys {
-                let kid = format!("key_epoch_{}", key.epoch);
-                if key.status == KeyStatus::Active {
-                    current_kid = kid.clone();
-                }
-                keys.insert(kid, key);
-            }
-
-            if !current_kid.is_empty() {
-                let mut current_key = self.current_key_id.write().await;
-                *current_key = current_kid;
-            }
-        }
-
-        Ok(())
+        self.ensure_signing_key().await
     }
 
     /// Get refresh token record

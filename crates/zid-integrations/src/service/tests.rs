@@ -439,3 +439,44 @@ async fn test_identity_disabled_uses_frozen_scope() {
     assert!(has_event_scope(&service, EventType::IdentityFrozen));
     assert!(has_event_scope(&service, EventType::IdentityDisabled));
 }
+
+#[tokio::test]
+async fn cleanup_expired_applies_the_retention() {
+    let (service, _temp) = create_test_service().await;
+    let namespace_id = Uuid::new_v4();
+    for _ in 0..3 {
+        let event = RevocationEvent {
+            event_id: Uuid::nil(),
+            event_type: EventType::MachineRevoked,
+            namespace_id,
+            identity_id: Uuid::new_v4(),
+            machine_id: None,
+            session_id: None,
+            sequence: 0,
+            timestamp: 0,
+            reason: "test".to_string(),
+        };
+        service.publish_event(event).await.unwrap();
+    }
+    service
+        .mark_event_processed(Uuid::new_v4(), Uuid::new_v4())
+        .await
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let now = current_timestamp();
+
+    let kept = service.cleanup_expired(now, deadline, 3600).await.unwrap();
+    assert_eq!(
+        (kept.events_removed, kept.processed_event_ids_removed),
+        (0, 0)
+    );
+    assert!(kept.complete);
+    let removed = service
+        .cleanup_expired(now + 3600, deadline, 3600)
+        .await
+        .unwrap();
+    assert_eq!(
+        (removed.events_removed, removed.processed_event_ids_removed),
+        (3, 1)
+    );
+}

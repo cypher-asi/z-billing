@@ -493,3 +493,22 @@ Choices made while building, one line each, with the phase that made them.
   `next` is `None`. A whole family is paged with the prefix `&()` (empty
   bincode). The trait has slow but correct defaults, so the legacy
   `RocksDbStorage` (which overrides the CAS atomically) works until P3.
+- P5: paged cleanup is one helper, `zid_storage::sweep`, used by every
+  family. A run stopped by the budget (`CLEANUP_BUDGET_SECS`, default 50)
+  reports `complete: false`; the next run starts from the beginning again
+  (no stored cursor), which is enough because removed rows are gone. The
+  `/cron/cleanup` schedule stays hourly as already deployed; the rotation
+  cron runs daily at 03:30 UTC.
+- P5: signing keys live in a `KeyRing` reloaded every 60 s and on a kid
+  newer than the current key (at most once a second, so made-up kids cannot
+  force storage scans). A key's validity comes from epochs alone: the
+  newest non-retired key signs; an older one verifies until its successor
+  is `access_token_ttl + 120 s` old, and is then removed by cleanup. The
+  legacy `Rotating` status and `expires_at` are ignored. New keys are stored
+  under `epoch:{n:020}` with `put_if_absent`, so racing instances store one
+  key per epoch; rows keyed by `key_id` from earlier releases still load.
+- P5: used (rotated) refresh tokens are kept until they expire, revoked ones
+  for `REVOKED_TOKEN_RETENTION_SECS` after `revoked_at`. Wallet nonces and
+  email tokens are still read whole (short-lived, small), to stay out of the
+  files the email work owns. Without `CRON_SECRET` the in-process loop runs
+  both cron jobs every 5 minutes.
