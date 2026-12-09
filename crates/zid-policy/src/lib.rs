@@ -12,6 +12,6 @@ pub mod types;
 
 pub use engine::{PolicyEngine, PolicyEngineImpl};
 pub use errors::{PolicyError, Result};
-pub use evaluator::PolicyEvaluator;
+pub use evaluator::{PolicyEvaluator, IDENTITY_FROZEN_REASON, MACHINE_REVOKED_REASON};
 pub use rate_limit::{AsyncRateLimiter, LimitState, PersistentRateLimiter, RateLimiter};
 pub use types::*;

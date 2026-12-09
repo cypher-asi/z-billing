@@ -17,7 +17,7 @@ use crate::{
     error::{map_service_error, ApiError},
     extractors::AuthenticatedUser,
     state::AppState,
-    validation::validate_email,
+    validation::{validate_email, validate_oauth_callback},
 };
 
 // ============================================================================
@@ -87,6 +87,7 @@ pub async fn add_email_credential_init(
         "OPAQUE email credential attachment init"
     );
 
+    let email = validate_email(&req.email)?;
     let registration_request = BASE64_STANDARD
         .decode(&req.registration_request)
         .map_err(|_| ApiError::InvalidRequest("Invalid base64 for registration_request".into()))?;
@@ -96,7 +97,7 @@ pub async fn add_email_credential_init(
         .email_credential_register_init(
             identity_id,
             EmailRegisterInitRequest {
-                email: req.email.clone(),
+                email,
                 registration_request,
             },
         )
@@ -199,6 +200,7 @@ pub async fn complete_oauth_link(
     let identity_id = auth.claims.identity_id()?;
     require_verified_email(&state, identity_id).await?;
     let provider = parse_oauth_provider(&provider_str)?;
+    validate_oauth_callback(&req.code, &req.state, &req.code_verifier)?;
 
     let oauth_request = zid_methods::OAuthCompleteRequest {
         provider,
