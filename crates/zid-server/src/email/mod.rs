@@ -11,8 +11,12 @@
 //! startup and for every email it cannot send, and `/ready` reports
 //! `"email": "not_configured"`.
 //!
-//! Emails are sent from a background task ([`Mailer::send_token`]) so the
-//! response time of an endpoint does not reveal whether an address exists.
+//! Emails are sent inside the request ([`Mailer::send_token`]), bounded by
+//! [`EMAIL_SEND_TIMEOUT`]: on Vercel an instance may be frozen once its
+//! response is out, so work left for after the response can be lost.
+//! Endpoints that must not reveal whether an address has an account use
+//! [`Mailer::send_enumeration_safe`], which pads every reply to a fixed
+//! minimum longer than the slowest send.
 
 mod config;
 mod resend;
@@ -25,7 +29,19 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
+use tokio::time::Instant;
 use zid_methods::IssuedEmailToken;
+
+/// Longest wait for the provider to accept one email.
+pub const EMAIL_SEND_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Shortest reply of endpoints that must not reveal whether an address has
+/// an account: the send timeout plus room for the database work, so a reply
+/// that sent an email takes as long as one that did not.
+pub const ENUMERATION_SAFE_MIN_REPLY: Duration = Duration::from_millis(3500);
+
+// The padding must outlast the slowest send, or a slow provider would show.
+const _: () = assert!(ENUMERATION_SAFE_MIN_REPLY.as_millis() > EMAIL_SEND_TIMEOUT.as_millis());
 
 /// One email to one recipient.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,9 +62,12 @@ pub enum EmailError {
     /// No provider credentials are configured
     #[error("email sending is not configured: set {RESEND_API_KEY_ENV}")]
     NotConfigured,
-    /// The provider could not be reached or timed out
+    /// The provider could not be reached
     #[error("email provider request failed: {0}")]
     Transport(String),
+    /// The provider did not answer within the send timeout
+    #[error("email provider did not answer within {0:?}")]
+    Timeout(Duration),
     /// The provider refused the message
     #[error("email provider rejected the message ({status}): {body}")]
     Rejected {
@@ -139,12 +158,14 @@ impl EmailSender for CapturedEmails {
     }
 }
 
-/// Turns issued tokens into emails and sends them in the background.
+/// Turns issued tokens into emails and sends them within the request.
 #[derive(Clone)]
 pub struct Mailer {
     sender: Arc<dyn EmailSender>,
     app_base_url: String,
     provider_name: &'static str,
+    send_timeout: Duration,
+    min_reply: Duration,
 }
 
 impl Mailer {
@@ -164,6 +185,8 @@ impl Mailer {
             sender,
             app_base_url: config.app_base_url.trim_end_matches('/').to_string(),
             provider_name,
+            send_timeout: EMAIL_SEND_TIMEOUT,
+            min_reply: config.min_reply,
         }
     }
 
@@ -173,18 +196,42 @@ impl Mailer {
         self.provider_name
     }
 
-    /// Compose and send the email for `issued` without waiting for delivery.
-    pub fn send_token(&self, issued: IssuedEmailToken) {
-        let message = templates::compose(&issued, &self.app_base_url);
-        let sender = Arc::clone(&self.sender);
+    /// Compose and send the email for `issued`, waiting at most the send
+    /// timeout. The outcome is logged (purpose and recipient domain only),
+    /// not returned: the caller's answer does not depend on delivery.
+    pub async fn send_token(&self, issued: IssuedEmailToken) {
         let purpose = issued.purpose.as_str();
-        tokio::spawn(async move {
-            match sender.send(&message).await {
-                Ok(()) => tracing::info!(purpose, "Email sent"),
-                Err(e) => tracing::error!(purpose, error = %e, "Email not sent"),
-            }
-        });
+        let message = templates::compose(&issued, &self.app_base_url);
+        let recipient_domain = recipient_domain(&message.to);
+        match self.deliver(&message).await {
+            Ok(()) => tracing::info!(purpose, recipient_domain, "Email sent"),
+            Err(e) => tracing::error!(purpose, recipient_domain, error = %e, "Email not sent"),
+        }
     }
+
+    /// Send `issued` when a token was issued, then wait until `started`
+    /// plus the minimum reply time, so the reply takes as long whether or
+    /// not the address has an account.
+    pub async fn send_enumeration_safe(&self, started: Instant, issued: Option<IssuedEmailToken>) {
+        if let Some(issued) = issued {
+            self.send_token(issued).await;
+        }
+        tokio::time::sleep_until(started + self.min_reply).await;
+    }
+
+    async fn deliver(&self, message: &EmailMessage) -> Result<(), EmailError> {
+        tokio::time::timeout(self.send_timeout, self.sender.send(message))
+            .await
+            .map_err(|_| EmailError::Timeout(self.send_timeout))?
+    }
+}
+
+/// The part after `@`, enough to tell providers apart in logs without
+/// naming the person.
+fn recipient_domain(address: &str) -> &str {
+    address
+        .rsplit_once('@')
+        .map_or("unknown", |(_, domain)| domain)
 }
 
 #[cfg(test)]

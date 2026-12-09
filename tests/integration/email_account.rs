@@ -295,6 +295,44 @@ async fn change_password_needs_the_current_one_and_signs_out() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn reset_email_is_sent_before_the_equal_reply() -> TestResult {
+    let captured = CapturedEmails::default();
+    let mut email = EmailConfig::with_provider(EmailProvider::Capture(captured.clone()));
+    let floor = Duration::from_millis(800);
+    email.min_reply = floor;
+    let api = Api::start_with_email(email).await?;
+    sign_up(&api, "known@example.com", "known password 1").await?;
+    let sign_up_mails = captured.wait_for("known@example.com", 1, WAIT).await.len();
+
+    let mut replies = Vec::new();
+    for address in ["known@example.com", "unknown@example.com"] {
+        let started = std::time::Instant::now();
+        let body = json!({ "email": address });
+        let reply = api
+            .post("/v1/auth/password/reset/request", &body, None)
+            .await;
+        replies.push((reply, started.elapsed()));
+        // Checked without waiting: the email went out before the reply.
+        let sent = captured.all().iter().filter(|m| m.to == address).count();
+        let expected = if address == "known@example.com" {
+            sign_up_mails + 1
+        } else {
+            0
+        };
+        assert_eq!(sent, expected, "{address}");
+    }
+    let [(known, known_time), (unknown, unknown_time)] = &replies[..] else {
+        return Err("two replies expected".into());
+    };
+    assert_eq!(known, unknown, "same status and body");
+    assert_eq!(known.0, StatusCode::ACCEPTED);
+    assert!(*known_time >= floor && *unknown_time >= floor);
+    let gap = known_time.abs_diff(*unknown_time);
+    assert!(gap < Duration::from_millis(500), "times differ by {gap:?}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn server_without_email_key_starts_and_reports_it() -> TestResult {
     let api =
         Api::start_with_email(EmailConfig::with_provider(EmailProvider::NotConfigured)).await?;
