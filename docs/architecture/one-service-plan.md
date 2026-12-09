@@ -1,6 +1,7 @@
 # One service on Vercel, storage as an adapter
 
-Status: plan, not implemented yet. Owner: COO11's channel (#zauth).
+Status: being built, phase by phase (see Build notes at the end). Owner:
+COO11's channel (#zauth); build led by ENG156.
 
 The user gave three directions:
 
@@ -459,3 +460,17 @@ Done means:
 - Vercel plan: per-minute crons need Pro (D3).
 - Set `ADMIN_IDENTITY_IDS` in the Vercel project once P6 lands.
 - Set the OAuth provider env vars to turn on Google, X and Epic.
+
+## Build notes
+
+Choices made while building, one line each, with the phase that made them.
+
+- P1: the suite lives in `zid_storage::conformance` (`kv`, `typed` and
+  `sealed` checks) behind `cfg(any(test, feature = "testing"))`. Besides
+  `kv_backend_conformance!`, a second macro, `storage_conformance!`, runs the
+  typed checks on a `Storage` that is not built on a `KvBackend` (the legacy
+  `RocksDbStorage` and both `AnyStorage` variants until P3). Expanded tests
+  run on a 4-thread Tokio runtime so the one-winner checks race for real.
+- P1: the legacy key-migration checks moved into the `sealed` group, so they
+  now run on every backend; only the two-instance migration race stays a
+  memory-only test.
