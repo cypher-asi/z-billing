@@ -9,8 +9,8 @@ use zid_crypto::{
 };
 use zid_policy::PolicyEngine;
 use zid_storage::{
-    traits::BatchExt, Storage, CF_IDENTITIES, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY,
-    CF_NAMESPACES,
+    traits::BatchExt, Batch, Storage, StorageError, CF_IDENTITIES, CF_MACHINE_KEYS,
+    CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES,
 };
 
 use super::IdentityCoreService;
@@ -103,29 +103,28 @@ where
         )
         .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)?;
 
-        // Check if machine already exists
-        if self
-            .storage
-            .exists(CF_MACHINE_KEYS, &machine_key.machine_id)
-            .await?
-        {
-            return Err(IdentityCoreError::MachineAlreadyExists(
-                machine_key.machine_id,
-            ));
-        }
-
-        // Store machine key atomically
-        let mut batch = self.storage.batch();
-
-        batch.put(CF_MACHINE_KEYS, &machine_key.machine_id, &machine_key)?;
-
-        let index_key = (identity_id, machine_key.machine_id);
-        batch.put(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
-
-        batch.commit().await?;
+        self.store_enrolled_machine(identity_id, &machine_key)
+            .await?;
 
         info!("Machine key enrolled: {}", machine_key.machine_id);
         Ok(machine_key.machine_id)
+    }
+
+    /// Store a newly enrolled machine. The record is an insert, so a
+    /// machine_id that is already taken (by this identity or another one)
+    /// fails with `MachineAlreadyExists` and nothing is written; a check
+    /// before a put would leave a race in which two requests both pass.
+    async fn store_enrolled_machine(
+        &self,
+        identity_id: Uuid,
+        machine_key: &MachineKey,
+    ) -> Result<()> {
+        let mut batch = self.storage.batch();
+        batch.insert(CF_MACHINE_KEYS, &machine_key.machine_id, machine_key)?;
+        // Keyed under the machine just inserted, so an existing row is stale.
+        let index_key = (identity_id, machine_key.machine_id);
+        batch.put(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
+        commit_new_machines(batch, machine_key.machine_id).await
     }
 
     /// A machine may only be enrolled into a namespace its identity belongs
@@ -165,5 +164,17 @@ where
             .collect();
 
         Ok(machines)
+    }
+}
+
+/// Commit a batch whose machine records are inserts: a taken machine_id
+/// fails the whole batch with `MachineAlreadyExists` and writes nothing.
+pub(super) async fn commit_new_machines(batch: Box<dyn Batch>, machine_id: Uuid) -> Result<()> {
+    match batch.commit().await {
+        Ok(()) => Ok(()),
+        Err(StorageError::AlreadyExists) => {
+            Err(IdentityCoreError::MachineAlreadyExists(machine_id))
+        }
+        Err(e) => Err(e.into()),
     }
 }

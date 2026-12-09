@@ -22,6 +22,11 @@ pub const CF_MACHINE_KEYS: &str = "machine_keys";
 /// Machine keys by identity index: (identity_id, machine_id) → ()
 pub const CF_MACHINE_KEYS_BY_IDENTITY: &str = "machine_keys_by_identity";
 
+/// Login virtual machine of each identity: identity_id → machine_id (Uuid).
+/// The machine id is random, so nobody can create a record under it before
+/// the server does (ids derived from the identity id could be pre-claimed).
+pub const CF_LOGIN_VIRTUAL_MACHINES: &str = "login_virtual_machines";
+
 /// Machine keys by namespace index: (namespace_id, machine_id) → ()
 pub const CF_MACHINE_KEYS_BY_NAMESPACE: &str = "machine_keys_by_namespace";
 
@@ -224,6 +229,7 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_IDENTITY_UPGRADES,
         CF_MACHINE_KEYS,
         CF_MACHINE_KEYS_BY_IDENTITY,
+        CF_LOGIN_VIRTUAL_MACHINES,
         CF_MACHINE_KEYS_BY_NAMESPACE,
         CF_NAMESPACES,
         CF_IDENTITY_NAMESPACE_MEMBERSHIPS,

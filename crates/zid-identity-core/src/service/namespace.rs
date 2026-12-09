@@ -5,7 +5,7 @@ use tracing::info;
 use uuid::Uuid;
 use zid_policy::PolicyEngine;
 use zid_storage::{
-    traits::BatchExt, Storage, CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_NAMESPACES,
+    traits::BatchExt, Storage, StorageError, CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_NAMESPACES,
     CF_NAMESPACES_BY_IDENTITY,
 };
 
@@ -73,23 +73,7 @@ where
             joined_at: now,
         };
 
-        // Persist namespace, membership, and index in a batch
-        let mut batch = self.storage.batch();
-
-        batch.put(CF_NAMESPACES, &namespace_id, &namespace)?;
-
-        let membership_key = (owner_identity_id, namespace_id);
-        batch.put(
-            CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
-            &membership_key,
-            &membership,
-        )?;
-
-        // Add to namespaces-by-identity index
-        let index_key = (owner_identity_id, namespace_id);
-        batch.put(CF_NAMESPACES_BY_IDENTITY, &index_key, &())?;
-
-        batch.commit().await?;
+        self.store_new_namespace(&namespace, &membership).await?;
 
         info!(
             "Namespace created: {} by owner {}",
@@ -97,6 +81,37 @@ where
         );
 
         Ok(namespace)
+    }
+
+    /// Persist namespace, membership, and index in a batch. The namespace is
+    /// an insert, so a concurrent create of the same ID fails with
+    /// `NamespaceAlreadyExists` instead of overwriting it; the rows keyed
+    /// under a namespace that did not exist can only be stale.
+    async fn store_new_namespace(
+        &self,
+        namespace: &Namespace,
+        membership: &IdentityNamespaceMembership,
+    ) -> Result<()> {
+        let namespace_id = namespace.namespace_id;
+        let mut batch = self.storage.batch();
+        batch.insert(CF_NAMESPACES, &namespace_id, namespace)?;
+
+        let membership_key = (membership.identity_id, namespace_id);
+        batch.put(
+            CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
+            &membership_key,
+            membership,
+        )?;
+        // Add to namespaces-by-identity index
+        batch.put(CF_NAMESPACES_BY_IDENTITY, &membership_key, &())?;
+
+        match batch.commit().await {
+            Ok(()) => Ok(()),
+            Err(StorageError::AlreadyExists) => {
+                Err(IdentityCoreError::NamespaceAlreadyExists(namespace_id))
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Get a namespace by ID
