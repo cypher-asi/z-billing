@@ -23,7 +23,8 @@ use tracing::debug;
 /// RocksDB storage implementation
 pub struct RocksDbStorage {
     db: Arc<DB>,
-    /// Serializes `put_if_absent` calls so two tasks cannot both insert.
+    /// Serializes conditional writes (`put_if_absent`, `compare_and_swap`) so
+    /// two tasks cannot both win.
     insert_lock: Mutex<()>,
 }
 
@@ -145,6 +146,34 @@ impl Storage for RocksDbStorage {
         }
         self.db
             .put_cf(cf_handle, &key_bytes, &value_bytes)
+            .map_err(|e| StorageError::Database(e.to_string()))?;
+        Ok(true)
+    }
+
+    async fn compare_and_swap<K, V>(&self, cf: &str, key: &K, expected: &V, new: &V) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + DeserializeOwned + Send + Sync,
+    {
+        let cf_handle = self.cf_handle(cf)?;
+        let key_bytes = serialize_key(key)?;
+        let expected_bytes = serialize_value(expected)?;
+        let new_bytes = serialize_value(new)?;
+        // One local process owns the directory; the lock makes the check and
+        // the write one step for every conditional writer in it.
+        let _guard = self
+            .insert_lock
+            .lock()
+            .map_err(|_| StorageError::Database("insert lock poisoned".into()))?;
+        let current = self
+            .db
+            .get_pinned_cf(cf_handle, &key_bytes)
+            .map_err(|e| StorageError::Database(e.to_string()))?;
+        if current.as_deref() != Some(expected_bytes.as_slice()) {
+            return Ok(false);
+        }
+        self.db
+            .put_cf(cf_handle, &key_bytes, &new_bytes)
             .map_err(|e| StorageError::Database(e.to_string()))?;
         Ok(true)
     }
@@ -320,6 +349,11 @@ mod tests {
     #[tokio::test]
     async fn rocksdb_put_if_absent() {
         conformance::check_put_if_absent(&open().0).await;
+    }
+
+    #[tokio::test]
+    async fn rocksdb_compare_and_swap() {
+        conformance::check_compare_and_swap(&open().0).await;
     }
 
     #[tokio::test]
