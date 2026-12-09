@@ -21,6 +21,7 @@ mod email_account_tests;
 mod email_index;
 mod email_tokens;
 mod identity_creation;
+mod identity_status;
 mod login_limits;
 mod machine;
 #[cfg(test)]

@@ -45,7 +45,8 @@ where
             .ok_or(IdentityCoreError::NotFound(identity_id))
     }
 
-    /// Disable an identity
+    /// Disable an identity. Its sessions are revoked by the caller (the
+    /// server), which owns the session service.
     pub(crate) async fn disable_identity_internal(&self, identity_id: Uuid) -> Result<()> {
         let mut identity = self.get_identity_internal(identity_id).await?;
         identity.status = IdentityStatus::Disabled;
@@ -53,6 +54,21 @@ where
 
         self.storage
             .put(CF_IDENTITIES, &identity_id, &identity)
+            .await?;
+
+        let sequence = self.next_event_sequence(identity_id).await?;
+        self.event_publisher
+            .publish(RevocationEvent {
+                event_id: Uuid::new_v4(),
+                event_type: EventType::IdentityDisabled,
+                namespace_id: identity_id,
+                identity_id,
+                machine_id: None,
+                session_id: None,
+                sequence,
+                timestamp: current_timestamp(),
+                reason: "Identity disabled".to_string(),
+            })
             .await?;
 
         info!("Identity disabled: {}", identity_id);

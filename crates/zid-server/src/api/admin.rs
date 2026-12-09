@@ -57,7 +57,8 @@ fn integrations_error(error: zid_integrations::Error) -> ApiError {
     }
 }
 
-/// POST /v1/admin/identities/:id/disable
+/// POST /v1/admin/identities/:id/disable: the identity can no longer sign in
+/// or refresh, and every session it has is revoked.
 pub async fn disable_identity(
     State(state): State<Arc<AppState>>,
     admin: AdminUser,
@@ -67,6 +68,14 @@ pub async fn disable_identity(
     state
         .identity_service
         .disable_identity(identity_id)
+        .await
+        .map_err(|e| map_service_error(e.into()))?;
+    // The status flips first, so no new session can start (create and
+    // refresh require an active identity); then the live ones end. Disabling
+    // again retries a revocation that failed here.
+    state
+        .session_service
+        .revoke_all_sessions(identity_id)
         .await
         .map_err(|e| map_service_error(e.into()))?;
     Ok(ok())

@@ -93,6 +93,7 @@ fn auth_flow(error: &AuthMethodsError) -> Option<ApiError> {
         // A machine of another identity looks like an unknown machine.
         E::MachineNotFound(_) | E::MachineNotOwned { .. } => not_found("Machine not found"),
         E::IdentityFrozen { .. } => Some(ApiError::IdentityFrozen),
+        E::IdentityNotActive { .. } => forbidden("Identity is not active"),
         E::InvalidCredentials => Some(ApiError::Unauthorized),
         E::MachineIdRequired { .. } => invalid("Machine ID required"),
         E::RateLimitExceeded => Some(ApiError::RateLimited {
@@ -240,6 +241,8 @@ fn ceremony(error: &IdentityCoreError) -> Option<ApiError> {
         E::RecoveryRequestReplayed => conflict("Recovery request was already used"),
         E::InsufficientApprovals { .. } => forbidden("Not enough approvals"),
         E::ApprovalExpired => invalid("Approval expired"),
+        E::ApprovalNotYetValid => invalid("Approval timestamp is in the future"),
+        E::CeremonyReplayed(_) => conflict("Ceremony request was already used"),
         E::InvalidApprovingMachine => forbidden("Approving machine is not valid"),
         E::DuplicateApproval(_) => invalid("Duplicate approval"),
         E::InsufficientMachinesForUnfreeze { .. } | E::NoMachinesForUnfreeze { .. } => {

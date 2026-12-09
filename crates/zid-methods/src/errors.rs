@@ -66,6 +66,15 @@ pub enum AuthMethodsError {
     #[error("Invalid credentials")]
     InvalidCredentials,
 
+    /// Identity is disabled or deleted, so it may not sign in
+    #[error("Identity not active: {identity_id}, status: {status:?}")]
+    IdentityNotActive {
+        /// Identity ID that is not active
+        identity_id: Uuid,
+        /// Its status
+        status: zid_identity_core::IdentityStatus,
+    },
+
     /// Machine ID required
     #[error("Machine ID required: {hint}")]
     MachineIdRequired {

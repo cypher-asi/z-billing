@@ -149,6 +149,27 @@ async fn replayed_signature_is_rejected() {
     assert!(matches!(replay, Err(AuthMethodsError::WalletNonceInvalid)));
 }
 
+/// M1 regression: a disabled identity's wallet no longer signs it in.
+#[tokio::test]
+async fn disabled_identity_cannot_sign_in() {
+    use zid_identity_core::IdentityCore;
+    let service = service();
+    let wallet = TestWallet::new(12);
+    let identity_id = sign_up(&service, &wallet).await;
+    service
+        .identity_core
+        .disable_identity(identity_id)
+        .await
+        .unwrap();
+
+    let challenge = nonce(&service, request(&wallet, WalletNoncePurpose::SignIn)).await;
+    let result = sign_in(&service, wallet.prove(&challenge.message)).await;
+    assert!(
+        matches!(result, Err(AuthMethodsError::IdentityNotActive { identity_id: id, .. }) if id == identity_id),
+        "{result:?}"
+    );
+}
+
 #[tokio::test]
 async fn wrong_domain_is_rejected_without_burning_the_nonce() {
     let service = service();

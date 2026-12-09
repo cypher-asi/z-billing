@@ -4,7 +4,7 @@ use uuid::Uuid;
 use zid_crypto::{
     canonicalize_identity_creation_message, derive_identity_signing_keypair,
     derive_machine_keypair, generate_neural_key, sign_as_identity, IdentitySigningKey,
-    MachineKeyCapabilities, SignaturePurpose,
+    MachineKeyCapabilities, MachineKeyPair, SignaturePurpose,
 };
 
 use crate::types::{current_timestamp, CreateIdentityRequest, MachineKey};
@@ -20,10 +20,19 @@ pub(crate) fn machine_key_with(
     machine_id: Uuid,
     capabilities: MachineKeyCapabilities,
 ) -> MachineKey {
+    machine_key_and_pair(identity_id, machine_id, capabilities).0
+}
+
+/// A machine record and the key pair that signs for it.
+pub(crate) fn machine_key_and_pair(
+    identity_id: Uuid,
+    machine_id: Uuid,
+    capabilities: MachineKeyCapabilities,
+) -> (MachineKey, MachineKeyPair) {
     let device_root = generate_neural_key().unwrap();
     let keypair =
         derive_machine_keypair(&device_root, &identity_id, &machine_id, 0, capabilities).unwrap();
-    MachineKey {
+    let record = MachineKey {
         machine_id,
         identity_id,
         namespace_id: identity_id,
@@ -37,7 +46,8 @@ pub(crate) fn machine_key_with(
         device_platform: "test".to_string(),
         revoked: false,
         revoked_at: None,
-    }
+    };
+    (record, keypair)
 }
 
 /// A correctly signed request creating a new identity with one machine.

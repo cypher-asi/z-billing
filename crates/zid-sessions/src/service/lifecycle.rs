@@ -7,6 +7,17 @@ use zid_storage::{column_families::*, Storage};
 
 use super::{index_keys, sha256, SessionService};
 
+/// Refuse an identity that may not hold sessions: only an active one may.
+/// Verifiers that only check JWKS would accept any token issued, so a
+/// disabled, frozen or deleted identity must get none.
+fn ensure_identity_active(identity: &zid_identity_core::Identity) -> Result<()> {
+    match identity.status {
+        zid_identity_core::IdentityStatus::Active => Ok(()),
+        zid_identity_core::IdentityStatus::Frozen => Err(SessionError::IdentityFrozen),
+        _ => Err(SessionError::IdentityNotActive),
+    }
+}
+
 impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
     /// Create a new session for an authenticated identity
     pub(crate) async fn create_session_internal(
@@ -17,12 +28,8 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         capabilities: Vec<String>,
         scope: Vec<String>,
     ) -> Result<SessionTokens> {
-        // Check identity status
         let identity = self.identity_core.get_identity(identity_id).await?;
-
-        if identity.status == zid_identity_core::IdentityStatus::Frozen {
-            return Err(SessionError::IdentityFrozen);
-        }
+        ensure_identity_active(&identity)?;
 
         // Check machine status
         let machine = self.identity_core.get_machine_key(machine_id).await?;
@@ -128,12 +135,9 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         let session = self.get_session_internal(session_id).await?;
         self.check_session_validity(&session, session_id)?;
 
-        // Step 5: Check identity frozen status
+        // Step 5: Only an active identity gets new tokens
         let identity = self.identity_core.get_identity(session.identity_id).await?;
-
-        if identity.status == zid_identity_core::IdentityStatus::Frozen {
-            return Err(SessionError::IdentityFrozen);
-        }
+        ensure_identity_active(&identity)?;
 
         // A revoked machine must not mint new tokens: verifiers that only
         // check JWKS would otherwise keep accepting a lost device.
