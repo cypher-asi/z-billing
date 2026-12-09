@@ -178,6 +178,40 @@ impl Storage for RocksDbStorage {
         Ok(true)
     }
 
+    async fn compare_and_swap_entry<K, V>(
+        &self,
+        cf: &str,
+        key: &K,
+        expected: Option<&V>,
+        new: Option<&V>,
+    ) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + DeserializeOwned + Send + Sync,
+    {
+        let cf_handle = self.cf_handle(cf)?;
+        let key_bytes = serialize_key(key)?;
+        let expected_bytes = expected.map(serialize_value).transpose()?;
+        let new_bytes = new.map(serialize_value).transpose()?;
+        let _guard = self
+            .insert_lock
+            .lock()
+            .map_err(|_| StorageError::Database("insert lock poisoned".into()))?;
+        let current = self
+            .db
+            .get_pinned_cf(cf_handle, &key_bytes)
+            .map_err(|e| StorageError::Database(e.to_string()))?;
+        if current.as_deref() != expected_bytes.as_deref() {
+            return Ok(false);
+        }
+        let written = match new_bytes {
+            Some(bytes) => self.db.put_cf(cf_handle, &key_bytes, bytes),
+            None => self.db.delete_cf(cf_handle, &key_bytes),
+        };
+        written.map_err(|e| StorageError::Database(e.to_string()))?;
+        Ok(true)
+    }
+
     async fn delete<K>(&self, cf: &str, key: &K) -> Result<()>
     where
         K: Serialize + Send + Sync,
