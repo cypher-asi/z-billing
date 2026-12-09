@@ -12,6 +12,7 @@ use crate::events::{IdentityEventBridge, SessionEventBridge};
 use crate::log_privacy::LogPseudonyms;
 use crate::opaque_setup::load_or_generate_opaque_setup;
 use crate::service_keys::ServiceKeys;
+use crate::stream_slots::StreamSlots;
 
 /// Type alias for the policy engine with the server's storage
 pub type PolicyEngine = PolicyEngineImpl<AnyStorage>;
@@ -39,6 +40,8 @@ pub struct AppState {
     pub mailer: crate::email::Mailer,
     /// Keyed pseudonyms for emails and IP addresses in logs.
     pub(crate) log_pseudonyms: LogPseudonyms,
+    /// Open event streams per integration service, capped.
+    pub(crate) event_stream_slots: Arc<StreamSlots>,
 }
 
 /// Open the configured backend (see [`StorageConfig`]). For Postgres this
@@ -165,6 +168,7 @@ impl AppState {
             session_service,
             integrations_service,
             policy_engine,
+            event_stream_slots: Arc::new(StreamSlots::from_env()),
         })
     }
 }

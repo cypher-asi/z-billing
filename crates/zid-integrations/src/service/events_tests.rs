@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::traits::Integrations;
-use crate::types::{EventType, IntegrationService, Scope};
+use crate::types::{EventType, IntegrationService, Scope, ALL_NAMESPACES};
 use std::sync::Arc;
 use zid_storage::EncryptedStorage;
 
@@ -61,7 +61,7 @@ async fn reads_after_a_sequence_in_order_and_filtered() {
         .unwrap();
 
     let all = service_record(
-        vec![],
+        vec![ALL_NAMESPACES],
         vec![Scope::EventsMachineRevoked, Scope::EventsSessionRevoked],
     );
     let seqs = |events: Vec<RevocationEvent>| events.iter().map(|e| e.sequence).collect::<Vec<_>>();
@@ -82,7 +82,7 @@ async fn reads_after_a_sequence_in_order_and_filtered() {
         vec![1]
     );
 
-    let machines_only = service_record(vec![], vec![Scope::EventsMachineRevoked]);
+    let machines_only = service_record(vec![ALL_NAMESPACES], vec![Scope::EventsMachineRevoked]);
     assert_eq!(
         seqs(
             service
@@ -98,6 +98,15 @@ async fn reads_after_a_sequence_in_order_and_filtered() {
         .await
         .unwrap()
         .is_empty());
+    let legacy_empty_filter = service_record(vec![], vec![Scope::EventsMachineRevoked]);
+    assert!(
+        service
+            .events_after(&legacy_empty_filter, a, 0, 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "an empty filter reads no namespace"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -117,7 +126,7 @@ async fn concurrent_publishers_get_distinct_sequences() {
     for task in tasks {
         task.await.unwrap().unwrap();
     }
-    let all = service_record(vec![], vec![Scope::EventsMachineRevoked]);
+    let all = service_record(vec![ALL_NAMESPACES], vec![Scope::EventsMachineRevoked]);
     let seqs: Vec<u64> = service
         .events_after(&all, namespace, 0, 100)
         .await
@@ -219,7 +228,7 @@ struct Poller {
 
 impl Poller {
     async fn poll(&mut self, service: &IntegrationsService<EncryptedStorage>, namespace: Uuid) {
-        let reader = service_record(vec![], vec![Scope::EventsMachineRevoked]);
+        let reader = service_record(vec![ALL_NAMESPACES], vec![Scope::EventsMachineRevoked]);
         let events = service
             .events_after(&reader, namespace, self.cursor, 100)
             .await

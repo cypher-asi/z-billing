@@ -176,6 +176,7 @@ async fn register(
     let mut body = json!({
         "service_name": ctx.label(),
         "scopes": ["events:machine_revoked", "events:session_revoked"],
+        "all_namespaces": true,
     });
     if let Some(url) = webhook_url {
         body["webhook"] = json!({ "url": url, "secret": "cd".repeat(32) });

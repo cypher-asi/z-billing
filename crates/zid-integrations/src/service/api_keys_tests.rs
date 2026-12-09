@@ -11,6 +11,7 @@ async fn service_with_one_integration() -> (IntegrationsService<EncryptedStorage
     let request = RegisterServiceRequest {
         service_name: "api-key test".to_string(),
         namespace_filter: vec![],
+        all_namespaces: true,
         scopes: vec![Scope::EventsMachineRevoked],
         webhook_config: None,
     };
