@@ -158,6 +158,8 @@ The automatic release needs nothing from anyone. To release the tip of `main` ag
 2. Open **Actions → CI → Run workflow**, choose branch `main` and paste the SHA into `commit`. Or run `gh workflow run ci.yml --repo cypher-asi/zpay --ref main -f commit=<sha>`.
 3. The run builds and tests that commit again, then deploys it. If `main` moved after you copied the SHA, the run fails; start it again with the new tip.
 
+Starting or re-running a run needs the `actions: write` permission on the repository. The Aura agents' GitHub App token does not have it (both calls answer HTTP 403 "Resource not accessible by integration"), so an agent cannot release by hand: it lands a commit through the merge queue instead, and that commit is released like any other.
+
 Only the tip can be released this way. Re-running the failed `deploy-production` job of the tip's own run does the same without rebuilding, for as long as its artifact is kept (7 days). To put an older commit back in production, use one of the two ways below.
 
 ### Getting back to the last good deployment
