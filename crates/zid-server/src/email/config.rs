@@ -11,13 +11,17 @@ use super::{resend::ResendSender, CapturedEmails, EmailSender, LogSender, Unconf
 pub const EMAIL_PROVIDER_ENV: &str = "EMAIL_PROVIDER";
 /// Resend API key (secret).
 pub const RESEND_API_KEY_ENV: &str = "RESEND_API_KEY";
-/// Sender address, e.g. `zID <no-reply@zauth.zero.tech>`; its domain must be
-/// verified in Resend.
+/// Sender address, e.g. `zID <no-reply@zero.tech>`; its domain must be
+/// verified in the Resend account of `RESEND_API_KEY`.
 pub const EMAIL_FROM_ENV: &str = "EMAIL_FROM";
 /// Base URL of the web app the emailed links point to.
 pub const APP_BASE_URL_ENV: &str = "APP_BASE_URL";
 
-const DEFAULT_FROM: &str = "zID <no-reply@zauth.zero.tech>";
+/// Sender when `EMAIL_FROM` is unset. `zero.tech` is the domain with Resend
+/// DNS records (DKIM `resend._domainkey.zero.tech`, return path
+/// `send.zero.tech`); `zauth.zero.tech` has none, so Resend refuses it.
+/// `/ready` reports whether the domain is verified in the key's account.
+pub const DEFAULT_FROM: &str = "zID <no-reply@zero.tech>";
 const DEFAULT_APP_BASE_URL: &str = "https://zauth.zero.tech";
 
 /// Which sender delivers email.

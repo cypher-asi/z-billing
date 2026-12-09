@@ -347,5 +347,10 @@ async fn server_without_email_key_starts_and_reports_it() -> TestResult {
         .post("/v1/auth/password/reset/request", &body, None)
         .await;
     assert_eq!(code, StatusCode::ACCEPTED);
+    let (_, ready) = api.get("/ready", None).await;
+    let delivery = &ready["email_delivery"];
+    assert_eq!(delivery["from_domain"], json!("zero.tech"));
+    assert_eq!(delivery["from_domain_status"], json!(null));
+    assert_eq!(delivery["last_send"]["outcome"], json!("not_configured"));
     Ok(())
 }

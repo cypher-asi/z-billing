@@ -7,6 +7,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use zid_storage::Storage;
 
+use crate::email::DeliveryDiagnostics;
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -40,6 +41,9 @@ pub struct ReadinessResponse {
     /// Email provider: `resend`, `log`, `capture` or `not_configured` (no
     /// verification or reset emails are sent until `RESEND_API_KEY` is set).
     email: &'static str,
+    /// From domain, its status in the Resend account and the latest send
+    /// outcome (no keys, addresses or provider messages).
+    email_delivery: DeliveryDiagnostics,
     timestamp: u64,
 }
 
@@ -54,7 +58,7 @@ pub async fn readiness_check(State(state): State<Arc<AppState>>) -> Response {
         .unwrap_or(0);
 
     // Check database connectivity by attempting a simple operation
-    let db_status = match state
+    let database = match state
         .storage
         .exists("identities", &"health_check_key")
         .await
@@ -62,27 +66,20 @@ pub async fn readiness_check(State(state): State<Arc<AppState>>) -> Response {
         Ok(_) => "connected",
         Err(e) => {
             tracing::error!("Database health check failed: {}", e);
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(ReadinessResponse {
-                    status: "not_ready",
-                    database: "disconnected",
-                    email: state.mailer.status(),
-                    timestamp,
-                }),
-            )
-                .into_response();
+            "disconnected"
         }
     };
-
-    (
-        StatusCode::OK,
-        Json(ReadinessResponse {
-            status: "ready",
-            database: db_status,
-            email: state.mailer.status(),
-            timestamp,
-        }),
-    )
-        .into_response()
+    let (code, status) = if database == "connected" {
+        (StatusCode::OK, "ready")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "not_ready")
+    };
+    let body = ReadinessResponse {
+        status,
+        database,
+        email: state.mailer.status(),
+        email_delivery: state.mailer.diagnostics().await,
+        timestamp,
+    };
+    (code, Json(body)).into_response()
 }

@@ -22,6 +22,8 @@
 //!
 //! Every stored value type is public, so none is skipped for visibility.
 
+#[path = "stored_types/email_delivery_records.rs"]
+mod email_delivery_records;
 #[path = "stored_types/harness.rs"]
 mod harness;
 #[path = "stored_types/samples.rs"]
@@ -95,6 +97,7 @@ const COVERED: &[&str] = &[
     CF_LOGIN_ATTEMPTS,
     CF_IP_RATE_LIMITS,
     CF_STORAGE_MIGRATIONS,
+    CF_EMAIL_DELIVERY_STATUS,
 ];
 
 #[test]

@@ -17,20 +17,29 @@
 //! Endpoints that must not reveal whether an address has an account use
 //! [`Mailer::send_enumeration_safe`], which pads every reply to a fixed
 //! minimum longer than the slowest send.
+//!
+//! The outcome of the latest send and the From domain's status in the
+//! Resend account are reported by `/ready` ([`Mailer::diagnostics`]), so a
+//! failing setup is visible without access to the server logs.
 
 mod config;
+mod diagnostics;
 mod resend;
+mod status;
 mod templates;
 
 pub use config::{EmailConfig, EmailProvider, APP_BASE_URL_ENV, EMAIL_FROM_ENV};
-pub use config::{EMAIL_PROVIDER_ENV, RESEND_API_KEY_ENV};
+pub use config::{DEFAULT_FROM, EMAIL_PROVIDER_ENV, RESEND_API_KEY_ENV};
+pub use diagnostics::{DeliveryDiagnostics, SendOutcome};
 
 use async_trait::async_trait;
+use status::DeliveryStatus;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 use zid_methods::IssuedEmailToken;
+use zid_storage::AnyStorage;
 
 /// Longest wait for the provider to accept one email.
 pub const EMAIL_SEND_TIMEOUT: Duration = Duration::from_secs(3);
@@ -69,10 +78,12 @@ pub enum EmailError {
     #[error("email provider did not answer within {0:?}")]
     Timeout(Duration),
     /// The provider refused the message
-    #[error("email provider rejected the message ({status}): {body}")]
+    #[error("email provider rejected the message ({status}, {cause}): {body}")]
     Rejected {
         /// HTTP status returned by the provider
         status: u16,
+        /// Short category of the refusal, safe to report
+        cause: String,
         /// Provider's error body (no message content)
         body: String,
     },
@@ -83,6 +94,12 @@ pub enum EmailError {
 pub trait EmailSender: Send + Sync {
     /// Deliver `message`.
     async fn send(&self, message: &EmailMessage) -> Result<(), EmailError>;
+
+    /// Status of the From domain in the provider account, for providers
+    /// that can tell (`verified`, `not_in_account`, ...).
+    async fn sender_domain_status(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Sender used when the configured provider has no credentials.
@@ -163,7 +180,9 @@ impl EmailSender for CapturedEmails {
 pub struct Mailer {
     sender: Arc<dyn EmailSender>,
     app_base_url: String,
+    from_domain: String,
     provider_name: &'static str,
+    status: DeliveryStatus,
     send_timeout: Duration,
     min_reply: Duration,
 }
@@ -184,9 +203,28 @@ impl Mailer {
         Self {
             sender,
             app_base_url: config.app_base_url.trim_end_matches('/').to_string(),
+            from_domain: diagnostics::from_domain(&config.from),
             provider_name,
+            status: DeliveryStatus::default(),
             send_timeout: EMAIL_SEND_TIMEOUT,
             min_reply: config.min_reply,
+        }
+    }
+
+    /// Also keep the last send outcome in `storage`, so every instance's
+    /// `/ready` reports it.
+    pub fn with_status_store(mut self, storage: Arc<AnyStorage>) -> Self {
+        self.status = self.status.with_store(storage);
+        self
+    }
+
+    /// Delivery details for `/ready`: From domain, its provider status and
+    /// the latest send outcome. Never includes keys or addresses.
+    pub async fn diagnostics(&self) -> DeliveryDiagnostics {
+        DeliveryDiagnostics {
+            from_domain: self.from_domain.clone(),
+            from_domain_status: self.status.domain_status(self.sender.as_ref()).await,
+            last_send: self.status.last_send().await,
         }
     }
 
@@ -203,10 +241,12 @@ impl Mailer {
         let purpose = issued.purpose.as_str();
         let message = templates::compose(&issued, &self.app_base_url);
         let recipient_domain = recipient_domain(&message.to);
-        match self.deliver(&message).await {
+        let result = self.deliver(&message).await;
+        match &result {
             Ok(()) => tracing::info!(purpose, recipient_domain, "Email sent"),
             Err(e) => tracing::error!(purpose, recipient_domain, error = %e, "Email not sent"),
         }
+        self.status.record(SendOutcome::from_result(&result)).await;
     }
 
     /// Send `issued` when a token was issued, then wait until `started`
