@@ -15,6 +15,10 @@
 #   ZID_SERVER_FROM=docker  build and run the Dockerfile.vercel image itself
 #                           (the build clones the `zid` git dependency inside
 #                           Docker, so it needs git access to that repository)
+#   ZID_STORAGE=postgres    (default) throwaway Postgres container, as on Vercel
+#   ZID_STORAGE=rocksdb     no Postgres: STORAGE_BACKEND=rocksdb in a temporary
+#                           directory, with a default-features build (binary
+#                           mode only; the Vercel image has no RocksDB)
 #   POSTGRES_IMAGE=postgres:16-alpine
 #   KEEP=1                  leave the containers and server log for inspection
 #   FAKE_OAUTH=0            no fake Google OAuth client (default 1, see below)
@@ -26,6 +30,7 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
 mode="${ZID_SERVER_FROM:-binary}"
+storage="${ZID_STORAGE:-postgres}"
 pg_image="${POSTGRES_IMAGE:-postgres:16-alpine}"
 run_tag="zauth-proof-$$"
 network="$run_tag-net"
@@ -35,17 +40,19 @@ pg_password="$(openssl rand -hex 16)"
 master_key="$(openssl rand -hex 32)"
 cron_secret="$(openssl rand -hex 16)"
 log_file="$(mktemp -t zauth-proof-server.XXXXXX.log)"
+data_dir=""
 server_pid=""
 
 cleanup() {
     if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; fi
     if [ "${KEEP:-0}" = "1" ]; then
-        echo "KEEP=1: left $pg_name, $server_name, $network; server log $log_file"
+        echo "KEEP=1: left $pg_name, $server_name, $network; server log $log_file${data_dir:+; data $data_dir}"
         return
     fi
     docker rm -f "$server_name" "$pg_name" >/dev/null 2>&1 || true
     docker network rm "$network" >/dev/null 2>&1 || true
     rm -f "$log_file"
+    if [ -n "$data_dir" ]; then rm -rf "$data_dir"; fi
 }
 trap cleanup EXIT
 
@@ -124,11 +131,28 @@ start_server_docker() {
         -p "127.0.0.1:$server_port:8080" "$run_tag-image" >/dev/null
 }
 
-start_postgres
-case "$mode" in
-    binary) start_server_binary ;;
-    docker) start_server_docker ;;
-    *) echo "ZID_SERVER_FROM must be binary or docker" >&2; exit 2 ;;
+start_server_rocksdb() {
+    echo "Building zid-server with default features (RocksDB)..."
+    if ! cargo build --release --locked -p zid-server >"$log_file" 2>&1; then
+        cat "$log_file" >&2
+        exit 2
+    fi
+    data_dir="$(mktemp -d -t zauth-proof-rocksdb.XXXXXX)"
+    server_port="$(free_port)"
+    env $(server_env | xargs) \
+        BIND_ADDRESS="127.0.0.1:$server_port" \
+        STORAGE_BACKEND=rocksdb \
+        DATABASE_PATH="$data_dir/zid.db" \
+        "$repo_root/target/release/zid-server" >"$log_file" 2>&1 &
+    server_pid=$!
+}
+
+case "$storage:$mode" in
+    postgres:binary) start_postgres; start_server_binary ;;
+    postgres:docker) start_postgres; start_server_docker ;;
+    rocksdb:binary) start_server_rocksdb ;;
+    rocksdb:*) echo "ZID_STORAGE=rocksdb needs ZID_SERVER_FROM=binary" >&2; exit 2 ;;
+    *) echo "ZID_STORAGE must be postgres or rocksdb, ZID_SERVER_FROM binary or docker" >&2; exit 2 ;;
 esac
 base_url="http://127.0.0.1:$server_port"
 if ! wait_for "zid-server" "curl -fsS $base_url/ready"; then
@@ -136,7 +160,7 @@ if ! wait_for "zid-server" "curl -fsS $base_url/ready"; then
     tail -n 40 "$log_file" >&2
     exit 1
 fi
-echo "zid-server ($mode) is ready at $base_url"
+echo "zid-server ($mode, $storage) is ready at $base_url"
 
 status=0
 CRON_SECRET="$cron_secret" "$repo_root/scripts/prove-zid-server.sh" "$base_url" || status=$?
