@@ -546,3 +546,25 @@ Choices made while building, one line each, with the phase that made them.
   every admin route (it disables and re-enables the email suite's managed
   identity and forces one signing-key rotation). Without the variable it
   only checks that admin routes refuse a normal session.
+- P7: the outbox is its own family, `webhook_outbox` keyed
+  `(due_at BE, service_id, event_id)`, and `webhook_delivery_log` keeps the
+  last outcome per `(service_id, event_id)` as before. A drain claims a row
+  by compare-and-swap that sets a 120 s lease, so concurrent drains never
+  deliver a row twice and a drain that dies mid-delivery is retried after
+  the lease (at-least-once; receivers dedupe on `X-ZeroAuth-Event-Id`).
+  The outcome (remove, or re-queue at the backoff time) is one batch.
+- P7: per-namespace sequences moved from memory to `event_sequences`,
+  advanced by compare-and-swap, so every instance numbers events the same
+  way. Polling and the stream therefore take a `namespace` parameter;
+  services with an empty namespace filter name the namespace they read.
+  The stream polls storage every 2 s and closes after `SSE_MAX_SECONDS`
+  with a `retry` hint.
+- P7: session events carry no namespace; the bridge reads it from the
+  stored session, falling back to the identity's personal namespace.
+  `TokenFamilyRevoked` and `AllSessionsRevoked` map to `SessionRevoked`.
+- P7: webhooks must be `https://`; `WEBHOOK_ALLOW_HTTP_LOOPBACK=true`
+  (refused on Vercel) also accepts `http://` loopback URLs, which
+  `prove-local.sh` uses for its sink. The proof revokes a session (not a
+  machine) to raise the event: it needs no second device.
+- P7: without `CRON_SECRET` the in-process loop drains webhooks every
+  minute; cleanup and rotation stay at five minutes.

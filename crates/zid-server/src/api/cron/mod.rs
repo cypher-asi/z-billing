@@ -5,6 +5,7 @@
 //!
 //! - `GET /cron/cleanup`: removes expired rows of every family, paged and
 //!   bounded by `CLEANUP_BUDGET_SECS` (see [`maintenance`]).
+//! - `GET /cron/webhooks`: delivers due webhook outbox rows (every minute).
 //! - `GET /cron/rotate-signing-key`: rotates the JWT signing key once it is
 //!   `SIGNING_KEY_ROTATION_DAYS` old; idempotent, so a daily trigger is safe.
 //!
@@ -39,6 +40,18 @@ pub async fn cleanup(
     authorize(&headers)?;
     let settings = maintenance::MaintenanceSettings::from_env();
     Ok(Json(maintenance::run_cleanup(&state, &settings).await?))
+}
+
+/// Deliver due webhooks (see [`maintenance::run_webhook_drain`]).
+pub async fn webhooks(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<zid_integrations::DrainReport>, ApiError> {
+    authorize(&headers)?;
+    let settings = maintenance::MaintenanceSettings::from_env();
+    Ok(Json(
+        maintenance::run_webhook_drain(&state, &settings).await?,
+    ))
 }
 
 /// Rotate the signing key if it is due (see [`maintenance::run_rotation`]).

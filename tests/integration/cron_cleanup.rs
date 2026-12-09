@@ -41,13 +41,13 @@ async fn cron_routes_require_the_configured_secret_and_run() -> TestResult {
     let http = Client::new();
 
     std::env::remove_var(zid_server::CRON_SECRET_ENV);
-    for route in ["cleanup", "rotate-signing-key"] {
+    for route in ["cleanup", "rotate-signing-key", "webhooks"] {
         let (status, _) = get_cron(&http, &base, route, Some(SECRET)).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{route}: unset secret");
     }
 
     std::env::set_var(zid_server::CRON_SECRET_ENV, SECRET);
-    for route in ["cleanup", "rotate-signing-key"] {
+    for route in ["cleanup", "rotate-signing-key", "webhooks"] {
         let (status, _) = get_cron(&http, &base, route, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{route}: missing header");
         let (status, _) = get_cron(&http, &base, route, Some("wrong")).await;
@@ -67,6 +67,10 @@ async fn cron_routes_require_the_configured_secret_and_run() -> TestResult {
     ] {
         assert!(body[family].is_u64(), "{family} missing: {body}");
     }
+
+    let (status, body) = get_cron(&http, &base, "webhooks", Some(SECRET)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["complete"], Value::Bool(true), "{body}");
 
     // A fresh signing key is not due, so the daily trigger is a no-op.
     let (status, body) = get_cron(&http, &base, "rotate-signing-key", Some(SECRET)).await;

@@ -124,6 +124,14 @@ pub const CF_INTEGRATION_API_KEYS: &str = "integration_api_keys";
 /// API keys of a service: (service_id, key_id) → SHA-256(secret)
 pub const CF_INTEGRATION_API_KEYS_BY_SERVICE: &str = "integration_api_keys_by_service";
 
+/// Last event sequence per namespace: namespace_id → u64 (advanced by
+/// compare-and-swap, so every instance agrees on the order)
+pub const CF_EVENT_SEQUENCES: &str = "event_sequences";
+
+/// Webhook outbox: (due_at BE, service_id, event_id) → OutboxEntry, drained
+/// by the `/cron/webhooks` job in due order
+pub const CF_WEBHOOK_OUTBOX: &str = "webhook_outbox";
+
 /// Revocation events: (namespace_id, sequence) → RevocationEvent
 pub const CF_REVOCATION_EVENTS: &str = "revocation_events";
 
@@ -242,6 +250,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_INTEGRATION_SERVICES_BY_CERT,
         CF_INTEGRATION_API_KEYS,
         CF_INTEGRATION_API_KEYS_BY_SERVICE,
+        CF_EVENT_SEQUENCES,
+        CF_WEBHOOK_OUTBOX,
         CF_REVOCATION_EVENTS,
         CF_PROCESSED_EVENT_IDS,
         CF_WEBHOOK_DELIVERY_LOG,

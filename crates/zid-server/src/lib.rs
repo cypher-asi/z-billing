@@ -9,6 +9,7 @@ mod database_config;
 #[cfg(feature = "rocksdb")]
 mod embedded;
 mod error;
+pub mod events;
 mod extractors;
 mod http_layers;
 mod ip_limits;
@@ -258,9 +259,14 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/.well-known/jwks.json", get(api::sessions::jwks_endpoint))
         // Integrations (API key) and their administration
         .route("/v1/events/stream", get(api::integrations::event_stream))
+        .route(
+            "/v1/integrations/events",
+            get(api::integrations::poll_events),
+        )
         .merge(admin_routes())
         // Scheduled maintenance (Vercel Cron, see vercel.json)
         .route("/cron/cleanup", get(api::cron::cleanup))
+        .route("/cron/webhooks", get(api::cron::webhooks))
         .route(
             "/cron/rotate-signing-key",
             get(api::cron::rotate_signing_key),
@@ -329,29 +335,46 @@ fn admin_routes() -> Router<Arc<AppState>> {
 /// Name of the environment variable that switches cleanup to the cron endpoint.
 pub use api::cron::CRON_SECRET_ENV;
 
-/// Interval of the in-process maintenance loop.
+/// Interval of the in-process cleanup and key-rotation jobs.
 const MAINTENANCE_INTERVAL_SECS: u64 = 300;
+/// Interval of the in-process webhook drain (the cron runs it every minute).
+const WEBHOOK_DRAIN_INTERVAL_SECS: u64 = 60;
 
-/// Start the in-process loop that runs the cron jobs (cleanup of every
-/// family and the scheduled signing-key rotation) every five minutes.
+/// Start the in-process loops that run the cron jobs: the webhook drain
+/// every minute, cleanup of every family and the scheduled signing-key
+/// rotation every five minutes.
 ///
 /// Long-lived processes (self-hosted server, desktop app) call this once.
 /// Serverless deployments skip it and rely on the `/cron/*` routes instead.
 pub fn spawn_cleanup_task(state: &Arc<AppState>) {
-    let state = Arc::clone(state);
-    // Detached on purpose: the loop lives as long as the runtime.
+    let maintenance = Arc::clone(state);
+    // Detached on purpose: the loops live as long as the runtime.
     drop(tokio::spawn(async move {
         let mut interval =
             tokio::time::interval(std::time::Duration::from_secs(MAINTENANCE_INTERVAL_SECS));
         interval.tick().await;
         loop {
             interval.tick().await;
-            run_maintenance_once(&state).await;
+            run_maintenance_once(&maintenance).await;
+        }
+    }));
+    let drains = Arc::clone(state);
+    drop(tokio::spawn(async move {
+        let mut interval =
+            tokio::time::interval(std::time::Duration::from_secs(WEBHOOK_DRAIN_INTERVAL_SECS));
+        loop {
+            interval.tick().await;
+            let settings = api::cron::maintenance::MaintenanceSettings::from_env();
+            if let Err(error) = api::cron::maintenance::run_webhook_drain(&drains, &settings).await
+            {
+                tracing::warn!(?error, "Background webhook drain failed");
+            }
         }
     }));
     tracing::info!(
         interval_secs = MAINTENANCE_INTERVAL_SECS,
-        "Started background maintenance task"
+        webhook_interval_secs = WEBHOOK_DRAIN_INTERVAL_SECS,
+        "Started background maintenance tasks"
     );
 }
 
@@ -391,20 +414,45 @@ pub fn embedded_config(
     }
 }
 
-/// Build the state for `config` and serve it on `listener` until it fails.
-pub async fn serve(listener: tokio::net::TcpListener, config: Config) -> anyhow::Result<()> {
-    let bind_address = listener.local_addr()?;
+/// A server whose state is built (storage open and migrated, keys loaded),
+/// not yet answering requests.
+///
+/// Splitting [`start`] from [`ReadyServer::run`] lets a caller that runs the
+/// server in a background task still see a startup error: connections that
+/// reach the listener of a server that failed to start are only reset.
+pub struct ReadyServer {
+    listener: tokio::net::TcpListener,
+    app: Router,
+}
+
+impl ReadyServer {
+    /// Serve requests until the listener fails.
+    pub async fn run(self) -> anyhow::Result<()> {
+        let bind_address = self.listener.local_addr()?;
+        tracing::info!("Identity server listening on {}", bind_address);
+        axum::serve(
+            self.listener,
+            self.app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+/// Build the state for `config`; the returned server serves on `listener`.
+pub async fn start(
+    listener: tokio::net::TcpListener,
+    config: Config,
+) -> anyhow::Result<ReadyServer> {
     let state = Arc::new(AppState::new(config).await?);
     spawn_cleanup_task(&state);
-    let app = create_router(state);
-
-    tracing::info!("Identity server listening on {}", bind_address);
-
-    axum::serve(
+    Ok(ReadyServer {
         listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+        app: create_router(state),
+    })
+}
 
-    Ok(())
+/// Build the state for `config` and serve it on `listener` until it fails.
+pub async fn serve(listener: tokio::net::TcpListener, config: Config) -> anyhow::Result<()> {
+    start(listener, config).await?.run().await
 }
