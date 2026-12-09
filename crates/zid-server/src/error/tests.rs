@@ -165,6 +165,11 @@ fn machine_not_found_is_not_found() {
         identity_id: id,
     };
     assert!(matches!(map(not_owned), ApiError::NotFound(_)));
+    let session_not_owned = SessionError::MachineNotOwned {
+        machine_id: id,
+        identity_id: id,
+    };
+    assert!(matches!(map(session_not_owned), ApiError::NotFound(_)));
 }
 
 #[test]

@@ -273,6 +273,7 @@ fn session(error: &SessionError) -> Option<ApiError> {
         E::SessionNotFound(_) => not_found("Session not found"),
         E::IdentityFrozen => Some(ApiError::IdentityFrozen),
         E::MachineRevoked => Some(ApiError::MachineRevoked),
+        E::MachineNotOwned { .. } => not_found("Machine not found"),
         E::IdentityNotActive => forbidden("Identity is not active"),
         E::RefreshTokenReuse { .. } => forbidden(REFRESH_REUSE),
         E::SessionExpired { .. }
