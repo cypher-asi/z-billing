@@ -87,7 +87,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             .await?;
 
         // Also index by token family
-        let family_key = self.make_family_key(token_family_id, generation);
+        let family_key = super::index_keys::family_index_key(token_family_id, generation);
         self.storage
             .put(CF_REFRESH_TOKENS_BY_FAMILY, &family_key, &token_hash)
             .await?;
