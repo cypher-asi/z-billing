@@ -6,7 +6,7 @@ use zid_identity_core::{
     Identity, IdentityNamespaceMembership, IdentityStatus, IdentityTier, MachineKey, Namespace,
     NamespaceRole,
 };
-use zid_methods::oauth::{OAuthLink, OAuthProvider, OAuthState};
+use zid_methods::oauth::{OAuthLink, OAuthProvider, OAuthPurpose, OAuthState};
 use zid_methods::{AuthLinkRecord, AuthMethodType, EmailCredential, WalletCredential, WalletType};
 
 pub const NOW: u64 = 1_750_000_000;
@@ -102,7 +102,8 @@ pub fn oauth_state(state: &str, identity_id: Uuid) -> OAuthState {
         provider: OAuthProvider::Google,
         created_at: NOW,
         expires_at: NOW + 600,
-        used: false,
+        purpose: OAuthPurpose::Link,
+        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
     }
 }
 

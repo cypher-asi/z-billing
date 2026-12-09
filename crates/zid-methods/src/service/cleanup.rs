@@ -183,12 +183,12 @@ where
     /// Clean up expired OAuth states.
     ///
     /// OAuth states have a `created_at` field and expire after 10 minutes.
+    /// Rows are read through [`OAuthStateExpiry`], so rows from before and
+    /// after the PKCE fields were added are both removed.
     async fn cleanup_expired_oauth_states(&self, current_time: u64) -> Result<usize> {
-        use crate::types::OAuthState;
+        use super::oauth_state::OAUTH_STATE_TTL_SECS;
 
-        const OAUTH_STATE_TTL_SECS: u64 = 600; // 10 minutes
-
-        let entries: Vec<(Vec<u8>, OAuthState)> = self
+        let entries: Vec<(Vec<u8>, OAuthStateExpiry)> = self
             .storage
             .scan_all(CF_OAUTH_STATES)
             .await
@@ -249,6 +249,19 @@ where
 
         Ok(removed)
     }
+}
+
+/// The leading fields of a stored `OAuthState`, shared by every version.
+///
+/// bincode reads fields in order and ignores trailing bytes, so this decodes
+/// any stored state regardless of the fields that follow.
+#[derive(serde::Deserialize)]
+struct OAuthStateExpiry {
+    _state: String,
+    _nonce: String,
+    _identity_id: Option<uuid::Uuid>,
+    _provider: crate::types::OAuthProvider,
+    created_at: u64,
 }
 
 /// Start a background cleanup task that runs periodically.

@@ -54,6 +54,23 @@ impl KvBackend for MemoryBackend {
         }
     }
 
+    async fn compare_and_swap(
+        &self,
+        cf: &str,
+        key: &[u8],
+        expected: &[u8],
+        new: &[u8],
+    ) -> Result<bool> {
+        let mut table = self.lock()?;
+        match table.get_mut(&entry_key(cf, key)) {
+            Some(current) if current.as_slice() == expected => {
+                *current = new.to_vec();
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
     async fn delete(&self, cf: &str, key: &[u8]) -> Result<()> {
         self.lock()?.remove(&entry_key(cf, key));
         Ok(())
@@ -116,5 +133,24 @@ mod tests {
         assert!(backend.put_if_absent("a", b"k", b"1").await.unwrap());
         assert!(!backend.put_if_absent("a", b"k", b"2").await.unwrap());
         assert_eq!(backend.get("a", b"k").await.unwrap(), Some(b"1".to_vec()));
+    }
+
+    #[tokio::test]
+    async fn compare_and_swap_only_replaces_the_expected_value() {
+        let backend = MemoryBackend::new();
+        assert!(!backend
+            .compare_and_swap("a", b"k", b"1", b"2")
+            .await
+            .unwrap());
+        backend.put("a", b"k", b"1").await.unwrap();
+        assert!(!backend
+            .compare_and_swap("a", b"k", b"0", b"2")
+            .await
+            .unwrap());
+        assert!(backend
+            .compare_and_swap("a", b"k", b"1", b"2")
+            .await
+            .unwrap());
+        assert_eq!(backend.get("a", b"k").await.unwrap(), Some(b"2".to_vec()));
     }
 }

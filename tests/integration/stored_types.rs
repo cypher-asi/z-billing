@@ -80,6 +80,7 @@ const COVERED: &[&str] = &[
     CF_RATE_LIMITS,
     CF_OPAQUE_SERVER_SETUP,
     CF_OPAQUE_LOGIN_STATE,
+    CF_STORAGE_MIGRATIONS,
 ];
 
 #[test]
@@ -149,6 +150,21 @@ async fn identity_index_records() {
         db.assert_prefix::<_, _, ()>(cf, &identity_id, &key, &other)
             .await;
     }
+}
+
+/// Completion marker written by zid-storage's startup key migration.
+#[tokio::test]
+async fn storage_migration_markers() {
+    let db = Db::new().await;
+    let name = "hashed-keys:auth_credentials:v1".to_string();
+    db.round_trip(
+        CF_STORAGE_MIGRATIONS,
+        &name,
+        &1_700_000_000u64,
+        Write::Put,
+        b"",
+    )
+    .await;
 }
 
 /// Email credential and the auth link records stored next to it.

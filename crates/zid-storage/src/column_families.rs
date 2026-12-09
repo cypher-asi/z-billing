@@ -26,7 +26,8 @@ pub const CF_IDENTITY_NAMESPACE_MEMBERSHIPS: &str = "identity_namespace_membersh
 /// Namespaces by identity index: (identity_id, namespace_id) → ()
 pub const CF_NAMESPACES_BY_IDENTITY: &str = "namespaces_by_identity";
 
-/// Authentication credentials: (identity_id, cred_type) → Credential
+/// Email credentials: lowercased email → Credential (key hashed, see
+/// [`HASHED_KEY_COLUMN_FAMILIES`])
 pub const CF_AUTH_CREDENTIALS: &str = "auth_credentials";
 
 /// Challenges: challenge_id → Challenge (TTL: 5 min)
@@ -117,6 +118,9 @@ pub const CF_OPAQUE_SERVER_SETUP: &str = "opaque_server_setup";
 /// OPAQUE login state between login start and finish: login_id → state (TTL)
 pub const CF_OPAQUE_LOGIN_STATE: &str = "opaque_login_state";
 
+/// Completed storage data migrations: migration name → completed_at (unix secs)
+pub const CF_STORAGE_MIGRATIONS: &str = "storage_migrations";
+
 /// Column families whose keys contain user identifiers (email addresses,
 /// OAuth subject ids, wallet addresses, client IPs).
 ///
@@ -125,12 +129,19 @@ pub const CF_OPAQUE_LOGIN_STATE: &str = "opaque_login_state";
 /// Prefix scans on them read the whole column family, so only point-lookup
 /// column families belong here.
 pub const HASHED_KEY_COLUMN_FAMILIES: &[&str] = &[
+    CF_AUTH_CREDENTIALS,
     CF_AUTH_LINKS_BY_METHOD,
     CF_OAUTH_LINKS,
     CF_WALLET_CREDENTIALS,
     CF_WALLET_CREDENTIALS_BY_IDENTITY,
     CF_RATE_LIMITS,
 ];
+
+/// Hashed-key column families that once stored plain keys.
+///
+/// Rows written before the family joined [`HASHED_KEY_COLUMN_FAMILIES`] are
+/// re-keyed at startup by `EncryptedStorage::migrate_legacy_keys`.
+pub const LEGACY_PLAIN_KEY_COLUMN_FAMILIES: &[&str] = &[CF_AUTH_CREDENTIALS];
 
 /// Whether the keys of `cf` are stored as keyed hashes.
 pub fn is_hashed_key_column_family(cf: &str) -> bool {
@@ -181,6 +192,7 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_RATE_LIMITS,
         CF_OPAQUE_SERVER_SETUP,
         CF_OPAQUE_LOGIN_STATE,
+        CF_STORAGE_MIGRATIONS,
     ]
 }
 
@@ -209,7 +221,12 @@ mod tests {
         for cf in HASHED_KEY_COLUMN_FAMILIES {
             assert!(is_known_column_family(cf), "{cf} is not a column family");
         }
+        for cf in LEGACY_PLAIN_KEY_COLUMN_FAMILIES {
+            assert!(is_hashed_key_column_family(cf), "{cf} is not hashed");
+        }
         assert!(is_hashed_key_column_family(CF_AUTH_LINKS_BY_METHOD));
+        assert!(is_hashed_key_column_family(CF_AUTH_CREDENTIALS));
+        assert!(!is_hashed_key_column_family(CF_STORAGE_MIGRATIONS));
         assert!(!is_hashed_key_column_family(CF_SESSIONS_BY_IDENTITY));
     }
 }
