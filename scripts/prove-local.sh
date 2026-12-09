@@ -113,9 +113,14 @@ start_server_docker() {
     echo "Building the Dockerfile.vercel image..."
     docker build -q -f Dockerfile.vercel -t "$run_tag-image" . >/dev/null
     server_port="$(free_port)"
+    # The server reaches Postgres by container name, not loopback, so it
+    # would force sslmode=verify-full; this throwaway Postgres has no TLS.
+    # DATABASE_ALLOW_PLAINTEXT_HOST is the server's explicit opt-out for
+    # exactly that one host (see crates/zid-server/src/database_config.rs).
     docker run -d --name "$server_name" --network "$network" \
         --env-file <(server_env) \
         -e DATABASE_URL="postgres://postgres:$pg_password@$pg_name:5432/zid?sslmode=disable" \
+        -e DATABASE_ALLOW_PLAINTEXT_HOST="$pg_name" \
         -p "127.0.0.1:$server_port:8080" "$run_tag-image" >/dev/null
 }
 

@@ -1,0 +1,11 @@
+{
+  "id": "01a2534b2aaa0034",
+  "title": "COO11: Stash Cargo edits and switch local checkout",
+  "state": "closed",
+  "agent_id": "033eb315dfc16e328003fd2176197a5c6de4bf19b79f053bfee4d8b22ac736af",
+  "agent_name": "engineer #113",
+  "items": [],
+  "summary": "Blocked: the user’s primary checkout at `/home/n3o/code/zauth` is not accessible from this cloud session. Only the agent checkout at `/workspace` is visible, and I left it untouched. No stash was created and no branch was switched.",
+  "updated_ms": 1796693774616,
+  "created_ms": 1796693764778
+}
