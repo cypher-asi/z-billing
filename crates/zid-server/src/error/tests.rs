@@ -272,6 +272,28 @@ fn locked_logins_answer_429_with_retry_after() {
     assert_eq!(retry_after.and_then(|v| v.to_str().ok()), Some("42"));
 }
 
+#[test]
+fn identity_request_limit_answers_429_with_rate_limit_headers() {
+    let response = ApiError::RequestLimitExceeded {
+        limit: 1000,
+        reset_at: 1_800_000_000,
+        retry_after_secs: 3600,
+    }
+    .into_response();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    assert_eq!(header("retry-after").as_deref(), Some("3600"));
+    assert_eq!(header("x-ratelimit-limit").as_deref(), Some("1000"));
+    assert_eq!(header("x-ratelimit-remaining").as_deref(), Some("0"));
+    assert_eq!(header("x-ratelimit-reset").as_deref(), Some("1800000000"));
+}
+
 #[tokio::test]
 async fn upgrade_refusals_have_their_own_codes() {
     let stale = map(IdentityCoreError::ReauthenticationRequired { max_age_secs: 300 });

@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use uuid::Uuid;
 use zid_identity_core::IdentityCore;
+use zid_policy::PolicyEngine;
 use zid_sessions::SessionManager;
 
 use crate::{error::ApiError, state::AppState};
@@ -112,8 +113,30 @@ impl FromRequestParts<Arc<AppState>> for AuthenticatedUser {
             session_id: introspection.session_id,
         };
 
+        check_identity_limit(state, introspection.identity_id).await?;
         Ok(AuthenticatedUser { claims })
     }
+}
+
+/// Count the request against the identity's global request limit (one
+/// count shared by every instance); 429 with `X-RateLimit-*` when used up.
+async fn check_identity_limit(state: &AppState, identity_id: Uuid) -> Result<(), ApiError> {
+    if state
+        .policy_engine
+        .check_identity_rate_limit(identity_id)
+        .await
+        .is_some()
+    {
+        return Ok(());
+    }
+    let config = state.policy_engine.config();
+    let now = zid_crypto::current_timestamp();
+    tracing::warn!(%identity_id, "Identity request limit exceeded");
+    Err(ApiError::RequestLimitExceeded {
+        limit: config.identity_max_requests,
+        reset_at: now + config.identity_window_seconds,
+        retry_after_secs: config.identity_window_seconds,
+    })
 }
 
 /// Extractor for admin routes: a valid session token whose identity is on

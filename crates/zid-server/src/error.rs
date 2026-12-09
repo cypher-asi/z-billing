@@ -58,6 +58,15 @@ pub enum ApiError {
     #[error("Rate limited")]
     RateLimited { retry_after_secs: u64 },
 
+    /// A request limit (per identity) is used up: 429 with `Retry-After`
+    /// and the `X-RateLimit-*` headers of that limit.
+    #[error("Rate limited")]
+    RequestLimitExceeded {
+        limit: u32,
+        reset_at: u64,
+        retry_after_secs: u64,
+    },
+
     #[error("Identity frozen")]
     IdentityFrozen,
 
@@ -100,7 +109,9 @@ impl ApiError {
             ApiError::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             ApiError::NotFound(_) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "CONFLICT"),
-            ApiError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"),
+            ApiError::RateLimited { .. } | ApiError::RequestLimitExceeded { .. } => {
+                (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED")
+            }
             ApiError::IdentityFrozen => (StatusCode::FORBIDDEN, "IDENTITY_FROZEN"),
             ApiError::MachineRevoked => (StatusCode::FORBIDDEN, "MACHINE_REVOKED"),
             ApiError::ChallengeExpired => (StatusCode::BAD_REQUEST, "CHALLENGE_EXPIRED"),
@@ -131,7 +142,9 @@ impl ApiError {
             | ApiError::NotFound(message)
             | ApiError::Conflict(message) => return message,
             ApiError::Unauthorized => "Missing or invalid credentials",
-            ApiError::RateLimited { .. } => "Too many requests",
+            ApiError::RateLimited { .. } | ApiError::RequestLimitExceeded { .. } => {
+                "Too many requests"
+            }
             ApiError::IdentityFrozen => "Identity is frozen. Contact support to unfreeze.",
             ApiError::MachineRevoked => "Machine key has been revoked",
             ApiError::ChallengeExpired => "Challenge has expired",
@@ -158,7 +171,16 @@ impl IntoResponse for ApiError {
         let (status, code) = self.status_and_code();
         let details = self.details();
         let retry_after = match &self {
-            ApiError::RateLimited { retry_after_secs } => Some(*retry_after_secs),
+            ApiError::RateLimited { retry_after_secs }
+            | ApiError::RequestLimitExceeded {
+                retry_after_secs, ..
+            } => Some(*retry_after_secs),
+            _ => None,
+        };
+        let limit_headers = match &self {
+            ApiError::RequestLimitExceeded {
+                limit, reset_at, ..
+            } => Some((*limit, *reset_at)),
             _ => None,
         };
         let body = Json(ErrorResponse {
@@ -173,6 +195,12 @@ impl IntoResponse for ApiError {
             response
                 .headers_mut()
                 .insert(axum::http::header::RETRY_AFTER, secs.max(1).into());
+        }
+        if let Some((limit, reset_at)) = limit_headers {
+            let headers = response.headers_mut();
+            headers.insert("X-RateLimit-Limit", limit.into());
+            headers.insert("X-RateLimit-Remaining", 0u32.into());
+            headers.insert("X-RateLimit-Reset", reset_at.into());
         }
         response
     }

@@ -10,6 +10,7 @@ pub mod evaluator;
 pub mod ip_limits;
 pub mod login_limits;
 pub mod rate_limit;
+mod request_limits;
 mod stored_counter;
 pub mod types;
 
@@ -20,5 +21,5 @@ pub use ip_limits::{IpAdmission, IpLimit, IpLimiter, IpWindow};
 pub use login_limits::{
     Admission, Backoff, LoginAttempts, LoginLimitConfig, LoginLimiter, LoginSubject,
 };
-pub use rate_limit::{AsyncRateLimiter, LimitState, PersistentRateLimiter, RateLimiter};
+pub use rate_limit::{LimitState, RateLimiter};
 pub use types::*;

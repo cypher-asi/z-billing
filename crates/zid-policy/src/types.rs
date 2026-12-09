@@ -175,7 +175,7 @@ pub enum Resource {
 }
 
 /// Rate limit info
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RateLimit {
     pub window_seconds: u64,
     pub max_attempts: u32,

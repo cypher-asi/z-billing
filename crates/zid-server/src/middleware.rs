@@ -99,7 +99,11 @@ pub async fn rate_limit_middleware(
     let ip_address = ClientIpSource::from_config(&state.config).resolve(req.headers(), direct_ip);
 
     // Check IP-based rate limit using the policy engine
-    match state.policy_engine.check_ip_rate_limit(ip_address.as_str()) {
+    match state
+        .policy_engine
+        .check_ip_rate_limit(ip_address.as_str())
+        .await
+    {
         Some(rate_limit) => {
             tracing::trace!(
                 ip_pseudonym = %state.log_pseudonyms.ip(&ip_address),
