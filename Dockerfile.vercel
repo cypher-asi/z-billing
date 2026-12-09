@@ -24,7 +24,13 @@ COPY --from=builder /usr/local/bin/zid-server /usr/local/bin/zid-server
 WORKDIR /app
 # Vercel routes container traffic to port 80, or to PORT when the project
 # sets it; the server binds 0.0.0.0:$PORT. Root is kept so it can bind 80.
+# The Vercel defaults of deployment.rs are pinned here instead of relying on
+# Vercel exposing `VERCEL=1` to the container at run time: integrations off
+# (their client-cert headers can be forged behind Vercel's proxy) and the
+# client IP from Vercel's own header.
 ENV PORT=80 \
+    INTEGRATIONS_ENABLED=false \
+    CLIENT_IP_HEADER=x-vercel-forwarded-for \
     RUN_MODE=prod \
     RUST_LOG=zid_server=info,tower_http=info
 EXPOSE 80
