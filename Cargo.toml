@@ -54,7 +54,7 @@ serde_json = "1.0"
 bincode = "1.3"
 
 # Database: RocksDB for the embedded desktop and self-hosted server
-rocksdb = { version = "0.21", default-features = false, features = ["snappy"] }
+rocksdb = { version = "0.25", default-features = false, features = ["snappy"] }
 # Postgres over TLS for the hosted server; rustls with webpki roots so no system CA store is needed)
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "tls-rustls-ring-webpki"] }
 
@@ -111,4 +111,11 @@ strip = true
 
 [profile.dev]
 opt-level = 0
-debug = true
+# Backtraces keep function names, files and line numbers; debuggers lose
+# local variables. Full debug info made target/ grow by tens of GB.
+debug = "line-tables-only"
+
+# librocksdb-sys builds RocksDB's C++ once per feature set (0.7 to 2 GB each
+# with debug info); nobody steps through RocksDB itself.
+[profile.dev.package.librocksdb-sys]
+debug = false
