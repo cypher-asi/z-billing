@@ -11,6 +11,7 @@
 # to production once every check job has passed. They read VERCEL_TOKEN,
 # VERCEL_ORG_ID and VERCEL_PROJECT_ID, which are secrets of the GitHub
 # environment zauth-vercel-production-env (so both deploy jobs name it);
+# the project itself is found by name (VERCEL_PROJECT_NAME below);
 # without them (a fork's pull request) the deploy steps are skipped and CI
 # still passes. `vercel deploy` uploads the source (minus .vercelignore)
 # and Vercel builds the Dockerfile.vercel container remotely, as a Git
@@ -40,7 +41,9 @@ env:
   CARGO_INCREMENTAL: 0
   VERCEL_CLI: vercel@68.9.0
   PRODUCTION_URL: https://zauth.zero.tech
-  # Deploys refuse a VERCEL_PROJECT_ID that names any other project.
+  # Deploys go to the Vercel project of this name, looked up in the
+  # VERCEL_ORG_ID team; a VERCEL_PROJECT_ID naming another project (it once
+  # named zpay) only raises a warning with the ID to set.
   VERCEL_PROJECT_NAME: zauth
 
 jobs:
@@ -161,7 +164,7 @@ jobs:
         id: secrets
         run: |
           missing=""
-          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+          for name in VERCEL_TOKEN VERCEL_ORG_ID; do
             [ -n "${!name}" ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
@@ -170,16 +173,15 @@ jobs:
           else
             echo "available=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Check that the secrets name the ${{ env.VERCEL_PROJECT_NAME }} project
+      - name: Find the ${{ env.VERCEL_PROJECT_NAME }} project
         id: project
         if: steps.secrets.outputs.available == 'true'
         run: |
-          if name="$(sh .github/scripts/vercel-project-name.sh)" &&
-              [ "$name" = "$VERCEL_PROJECT_NAME" ]; then
+          if sh .github/scripts/vercel-project-id.sh; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
             echo "ok=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=Vercel preview skipped::VERCEL_PROJECT_ID names project '${name:-?}', not '$VERCEL_PROJECT_NAME'"
+            echo "::warning title=Vercel preview skipped::no project '$VERCEL_PROJECT_NAME' found with VERCEL_TOKEN in team VERCEL_ORG_ID"
           fi
       - uses: actions/setup-node@v7
         if: steps.project.outputs.ok == 'true'
@@ -187,6 +189,8 @@ jobs:
           node-version: 22
       - name: Deploy preview
         if: steps.project.outputs.ok == 'true'
+        env:
+          VERCEL_PROJECT_ID: ${{ steps.project.outputs.id }}
         run: |
           url="$(npx --yes "$VERCEL_CLI" deploy --yes --archive=tgz \
             --build-env "GITHUB_SHA=$COMMIT_SHA" \
@@ -217,7 +221,7 @@ jobs:
         id: secrets
         run: |
           missing=""
-          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+          for name in VERCEL_TOKEN VERCEL_ORG_ID; do
             [ -n "${!name}" ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
@@ -226,20 +230,16 @@ jobs:
           else
             echo "available=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Check that the secrets name the ${{ env.VERCEL_PROJECT_NAME }} project
+      - name: Find the ${{ env.VERCEL_PROJECT_NAME }} project
+        id: project
         if: steps.secrets.outputs.available == 'true'
-        run: |
-          name="$(sh .github/scripts/vercel-project-name.sh)"
-          if [ "$name" != "$VERCEL_PROJECT_NAME" ]; then
-            echo "::error title=Wrong Vercel project::VERCEL_PROJECT_ID names project '$name', not '$VERCEL_PROJECT_NAME'; not deploying"
-            exit 1
-          fi
+        run: sh .github/scripts/vercel-project-id.sh
       # Merges land faster than CI runs; a run whose commit is no longer
       # the head of main leaves the deploy to the newer run, so an older
       # commit never replaces a newer one in production.
       - name: Check that this commit is still the head of main
         id: head
-        if: steps.secrets.outputs.available == 'true'
+        if: steps.project.outputs.id != ''
         run: |
           head="$(git ls-remote origin refs/heads/main | cut -f1)"
           if [ "$head" = "$GITHUB_SHA" ]; then
@@ -254,6 +254,8 @@ jobs:
           node-version: 22
       - name: Deploy to production
         if: steps.head.outputs.current == 'true'
+        env:
+          VERCEL_PROJECT_ID: ${{ steps.project.outputs.id }}
         run: |
           url="$(npx --yes "$VERCEL_CLI" deploy --prod --yes --archive=tgz \
             --build-env "GITHUB_SHA=$GITHUB_SHA" \
