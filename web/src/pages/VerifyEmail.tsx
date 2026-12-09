@@ -10,6 +10,7 @@ import { Loading } from '@/components/Loading'
 import { PageTitle } from '@/components/PageTitle'
 import { verifyEmailOnce } from '@/flows/password'
 import { forgetLinkToken, linkToken } from '@/lib/linkToken'
+import { SIGN_UP_RESTART_REQUIRED } from '@/lib/pendingSignUp'
 import { useEmailStatus } from '@/session/useEmailStatus'
 import { useSession } from '@/session/useSession'
 
@@ -17,10 +18,13 @@ type View =
   | { status: 'verifying' }
   | { status: 'verified'; email: string }
   | { status: 'invalid'; message: string }
+  | { status: 'restart' }
   | { status: 'error'; message: string }
 
 const MISSING = 'This link is incomplete. Open it again from the email, or ask for a new one below.'
 const INVALID = 'This link is invalid, has expired or was already used. Ask for a new one below.'
+const RESTART =
+  'This sign-up link only works in the browser where you started signing up. Open it there, or sign up again.'
 
 /** /verify-email?token=…: opens the link from a verification email. */
 export function VerifyEmail() {
@@ -44,6 +48,7 @@ export function VerifyEmail() {
         </Alert>
       )}
       {view.status === 'invalid' && <Invalid message={view.message} />}
+      {view.status === 'restart' && <RestartSignUp />}
     </AuthLayout>
   )
 }
@@ -71,8 +76,10 @@ function useVerification(token: string | null, attempt: number): View {
       },
       (error: unknown) => {
         if (!active) return
-        const bad = errorCode(error) === 'INVALID_TOKEN'
-        setView(bad ? { status: 'invalid', message: INVALID } : { status: 'error', message: errorMessage(error) })
+        const code = errorCode(error)
+        if (code === SIGN_UP_RESTART_REQUIRED) setView({ status: 'restart' })
+        else if (code === 'INVALID_TOKEN') setView({ status: 'invalid', message: INVALID })
+        else setView({ status: 'error', message: errorMessage(error) })
       },
     )
     return () => {
@@ -99,6 +106,16 @@ function Verified({ email }: { email: string }) {
           Sign in
         </ButtonLink>
       )}
+    </div>
+  )
+}
+
+/** A new link would not help here: it is this browser that cannot finish the sign-up. */
+function RestartSignUp() {
+  return (
+    <div className="stack">
+      <Alert kind="error">{RESTART}</Alert>
+      <ButtonLink to="/signup">Sign up again</ButtonLink>
     </div>
   )
 }

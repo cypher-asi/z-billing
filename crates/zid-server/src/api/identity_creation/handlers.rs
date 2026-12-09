@@ -19,10 +19,9 @@ use super::helpers::{
 };
 use super::types::{
     CompleteWalletIdentityRequest, CreateEmailIdentityFinishRequest,
-    CreateEmailIdentityInitRequest, CreateEmailIdentityInitResponse, IdentityCreationResponse,
-    OAuthIdentityCallbackRequest, OAuthIdentityInitiateResponse,
+    CreateEmailIdentityInitRequest, CreateEmailIdentityInitResponse, EmailSignUpStartedResponse,
+    IdentityCreationResponse, OAuthIdentityCallbackRequest, OAuthIdentityInitiateResponse,
 };
-use crate::api::email_account::{accepted, StatusResponse};
 use crate::api::wallet_proof::{
     issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse,
 };
@@ -71,13 +70,14 @@ pub async fn create_email_identity_init(
 ///
 /// Creates nothing and signs nobody in: a new address is emailed a link
 /// that finishes the sign-up, a taken one an "account exists" notice. The
-/// answer is `202 {"status": "accepted"}` after the same minimum time
-/// either way, so it says nothing about the address.
+/// answer is `202 {"status": "accepted", "pending_sign_up_secret": ..}`
+/// after the same minimum time either way, so it says nothing about the
+/// address. The client keeps the secret: the link completes only with it.
 pub async fn create_email_identity_finish(
     State(state): State<Arc<AppState>>,
     ctx: RequestContext,
     JsonWithErrors(req): JsonWithErrors<CreateEmailIdentityFinishRequest>,
-) -> Result<(StatusCode, Json<StatusResponse>), ApiError> {
+) -> Result<(StatusCode, Json<EmailSignUpStartedResponse>), ApiError> {
     let started = Instant::now();
     tracing::info!(
         ip_pseudonym = %ctx.ip_pseudonym,
@@ -96,7 +96,7 @@ pub async fn create_email_identity_finish(
         .decode(&req.registration_upload)
         .map_err(|_| ApiError::InvalidRequest("Invalid base64 for registration_upload".into()))?;
 
-    let issued = state
+    let sign_up = state
         .auth_service
         .start_email_sign_up(EmailRegisterFinishRequest {
             email,
@@ -105,8 +105,15 @@ pub async fn create_email_identity_finish(
         })
         .await
         .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-    state.mailer.send_enumeration_safe(started, issued).await;
-    Ok(accepted())
+    state
+        .mailer
+        .send_enumeration_safe(started, sign_up.email)
+        .await;
+    let body = EmailSignUpStartedResponse {
+        status: "accepted",
+        pending_sign_up_secret: sign_up.pending_secret.expose().to_string(),
+    };
+    Ok((StatusCode::ACCEPTED, Json(body)))
 }
 
 /// POST /v1/identity/oauth/:provider - Initiate OAuth identity creation

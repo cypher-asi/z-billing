@@ -54,19 +54,19 @@ where
             .storage
             .get(CF_EMAIL_TOKENS_BY_ADDRESS, &active_key)
             .await?;
-        if previous
-            .as_ref()
-            .is_some_and(|p| now < p.issued_at + EMAIL_TOKEN_COOLDOWN_SECS)
-        {
+        if previous.as_ref().is_some_and(|p| in_cooldown(p, now)) {
             debug!(purpose = purpose.as_str(), "Email token cooldown");
+            return Ok(None);
+        }
+        let token = generate_token();
+        let hash = token_hash(&token);
+        if !self.pace_address(purpose, request.email, hash, now).await? {
+            debug!(purpose = purpose.as_str(), "Email token cooldown (address)");
             return Ok(None);
         }
         if !self.admit_daily_email(purpose, request.email, now).await? {
             return Ok(None);
         }
-
-        let token = generate_token();
-        let hash = token_hash(&token);
         let record = new_token_record(request, now);
         self.store_token(hash, &record).await?;
         let claimed = self
@@ -107,6 +107,31 @@ where
             .storage
             .compare_and_swap_entry(CF_EMAIL_TOKENS_BY_ADDRESS, &key, previous, Some(&active))
             .await?)
+    }
+
+    /// Claim the address-wide cooldown slot of sign-up mail, whose tokens
+    /// are keyed per attempt and so never meet each other's cooldown.
+    /// `false` while the address's last sign-up email is in its cooldown or
+    /// a racing request claimed the slot; always `true` for other purposes,
+    /// whose latest-token slot is already per address.
+    async fn pace_address(
+        &self,
+        purpose: EmailTokenPurpose,
+        email: &str,
+        token_hash: [u8; 32],
+        now: u64,
+    ) -> Result<bool> {
+        if purpose != EmailTokenPurpose::CompleteSignUp {
+            return Ok(true);
+        }
+        let key = address_pace_key(purpose, email);
+        let previous: Option<ActiveEmailToken> =
+            self.storage.get(CF_EMAIL_TOKENS_BY_ADDRESS, &key).await?;
+        if previous.as_ref().is_some_and(|p| in_cooldown(p, now)) {
+            return Ok(false);
+        }
+        self.claim_active_slot(&key, previous.as_ref(), token_hash, now)
+            .await
     }
 
     /// Count one email of `purpose` to `email` against the daily cap;
@@ -270,6 +295,11 @@ where
         }
         Ok(removed)
     }
+}
+
+/// Whether an email recorded by `active` is still in its resend cooldown.
+fn in_cooldown(active: &ActiveEmailToken, now: u64) -> bool {
+    now < active.issued_at + EMAIL_TOKEN_COOLDOWN_SECS
 }
 
 /// The stored record of a token issued at `now` for `request`.

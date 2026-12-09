@@ -9,7 +9,7 @@
 mod email_api;
 
 use email_api::*;
-use reqwest::StatusCode;
+use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
@@ -191,5 +191,71 @@ async fn email_planted_with_a_stolen_token_does_not_survive_a_reset() -> TestRes
     let (_, listed) = env.api.get("/v1/credentials", Some(&owner)).await;
     let methods = listed["credentials"].as_array().ok_or("no credentials")?;
     assert_eq!(methods.len(), 1, "only the victim's own email: {listed}");
+    Ok(())
+}
+
+/// `method path` with a JSON body as `token`; the status and JSON answer.
+async fn send(env: &Env, method: Method, path: &str, token: &str) -> (StatusCode, Value) {
+    let url = format!("{}{path}", env.api.base);
+    let body = json!({ "reason": "removed by the account owner" });
+    let request = env.api.http.request(method, url).bearer_auth(token);
+    let response = request.json(&body).send().await.expect("request");
+    let status = response.status();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+/// Number of sign-in methods `GET /v1/credentials` lists.
+async fn method_count(env: &Env, token: &str) -> TestResult<usize> {
+    let (_, listed) = env.api.get("/v1/credentials", Some(token)).await;
+    let methods = listed["credentials"].as_array().ok_or("no credentials")?;
+    Ok(methods.len())
+}
+
+/// Security review Low 14: a stolen access token cannot lock the owner out
+/// by removing methods, choosing the primary or revoking devices.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_methods_choosing_primary_and_revoking_devices_need_a_recent_sign_in() -> TestResult
+{
+    let env = start().await?;
+    let created = verified_sign_up(&env, VICTIM, "victim password 1").await?;
+    let token = field(&created, "access_token")?.to_string();
+    let second = "second@example.com";
+    register(&env.api, ADD_EMAIL, second, "second pw 2", Some(&token)).await?;
+    let link = emailed_token(&env, second, 0).await?;
+    let body = json!({ "token": link });
+    env.api.ok("/v1/auth/email/verify", &body, None).await?;
+    let machine_id = field(&created, "machine_id")?.to_string();
+    age_session(&env, &created).await?;
+
+    let remove = format!("/v1/credentials/email/{second}");
+    let primary = format!("/v1/credentials/email/{second}/primary");
+    let revoke = format!("/v1/machines/{machine_id}");
+    for (method, path) in [
+        (Method::DELETE, &remove),
+        (Method::PUT, &primary),
+        (Method::DELETE, &revoke),
+    ] {
+        let (code, reply) = send(&env, method.clone(), path, &token).await;
+        assert_eq!(
+            (code, error_code(&reply)),
+            (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED"),
+            "{method} {path}"
+        );
+        assert_eq!(reply["error"]["details"]["max_age_seconds"], json!(300));
+    }
+    assert_eq!(method_count(&env, &token).await?, 2, "nothing removed");
+    let (code, _) = env.api.get("/v1/machines", Some(&token)).await;
+    assert_eq!(code, StatusCode::OK, "the device still works");
+
+    // Signing in again allows each of them.
+    let fresh = login(&env.api, VICTIM, "victim password 1").await?;
+    let (code, reply) = send(&env, Method::PUT, &primary, &fresh).await;
+    assert_eq!(code, StatusCode::OK, "{reply}");
+    let victim = format!("/v1/credentials/email/{VICTIM}");
+    let (code, reply) = send(&env, Method::DELETE, &victim, &fresh).await;
+    assert_eq!(code, StatusCode::NO_CONTENT, "{reply}");
+    assert_eq!(method_count(&env, &fresh).await?, 1);
+    let (code, reply) = send(&env, Method::DELETE, &revoke, &fresh).await;
+    assert_ne!(error_code(&reply), "REAUTH_REQUIRED", "{code}: {reply}");
     Ok(())
 }

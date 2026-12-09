@@ -1,5 +1,5 @@
 import { Text } from '@cypher-asi/zui'
-import { Alert } from '@/components/Alert'
+import { ActionError } from '@/components/ActionError'
 import { AsyncView } from '@/components/AsyncView'
 import { Badge } from '@/components/Badge'
 import { Button } from '@/components/Button'
@@ -16,9 +16,13 @@ interface DeviceListProps {
   reload: () => void
 }
 
+/**
+ * The account's devices. Removing one needs a recent sign-in: the server's
+ * 401 REAUTH_REQUIRED offers to sign in again and come back here (ActionError).
+ */
 export function DeviceList({ state, reload }: DeviceListProps) {
   const { call, session } = useSession()
-  const { busy, error, run } = useAction()
+  const { busy, error, errorCode, run } = useAction()
 
   const remove = async (machine: Machine) => {
     const ok = window.confirm(`Remove “${machine.device_name}”? It will be signed out and can no longer sign in.`)
@@ -29,7 +33,7 @@ export function DeviceList({ state, reload }: DeviceListProps) {
 
   return (
     <Section title="Devices">
-      {error && <Alert kind="error">{error}</Alert>}
+      <ActionError error={error} code={errorCode} />
       <AsyncView state={state} onRetry={reload}>
         {(machines) =>
           machines.length === 0 ? (

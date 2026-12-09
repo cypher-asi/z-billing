@@ -218,20 +218,35 @@ pub async fn require_verified_email(state: &AppState, identity_id: Uuid) -> Resu
 }
 
 /// Gate for adding a sign-in method (email, OAuth link, wallet): the
-/// caller's sign-up email is verified and its session started with a
-/// sign-in at most `REAUTH_MAX_AGE_SECS` ago. Returns the identity.
+/// caller's sign-up email is verified and its session is recent
+/// ([`require_recent_sign_in`]). Returns the identity.
 ///
 /// A bearer token alone is not enough to plant a lasting way in: whoever
 /// holds a stolen token must also prove a credential again (password,
-/// wallet, OAuth or device key), as for the self-custody upgrade. Token
-/// refresh keeps the session's start, so only a new sign-in counts, and
-/// identities without a password re-authenticate with their own method.
+/// wallet, OAuth or device key), as for the self-custody upgrade.
 pub async fn authorize_new_sign_in_method(
     state: &AppState,
     auth: &AuthenticatedUser,
 ) -> Result<Uuid, ApiError> {
     let identity_id = auth.claims.identity_id()?;
     require_verified_email(state, identity_id).await?;
+    require_recent_sign_in(state, auth).await
+}
+
+/// Gate for actions that change or remove a way into the account (adding,
+/// removing or choosing the primary sign-in method, revoking a device): the
+/// caller's session started with a sign-in at most `REAUTH_MAX_AGE_SECS`
+/// ago, otherwise 401 `REAUTH_REQUIRED`. Returns the identity.
+///
+/// A stolen short-lived access token then cannot lock the owner out by
+/// removing their methods or devices. Token refresh keeps the session's
+/// start, so only a new sign-in counts, and identities without a password
+/// re-authenticate with their own method.
+pub async fn require_recent_sign_in(
+    state: &AppState,
+    auth: &AuthenticatedUser,
+) -> Result<Uuid, ApiError> {
+    let identity_id = auth.claims.identity_id()?;
     let session = state
         .session_service
         .get_session(auth.claims.session_id)
@@ -239,7 +254,7 @@ pub async fn authorize_new_sign_in_method(
         .map_svc_err()?;
     let now = zid_crypto::current_timestamp();
     if !signed_in_recently(session.created_at, now) {
-        tracing::info!(%identity_id, "Adding a sign-in method needs a recent sign-in");
+        tracing::info!(%identity_id, "Account change needs a recent sign-in");
         return Err(ApiError::ReauthRequired {
             max_age_secs: REAUTH_MAX_AGE_SECS,
         });

@@ -19,6 +19,16 @@ pub struct CreateEmailIdentityInitResponse {
     pub registration_response: String,
 }
 
+/// OPAQUE email registration – step 2 API response: the same for every
+/// address. Not `Debug`, so the secret stays out of logs.
+#[derive(Serialize)]
+pub struct EmailSignUpStartedResponse {
+    /// Always `accepted`
+    pub status: &'static str,
+    /// Secret the client keeps and sends with the emailed sign-up link
+    pub pending_sign_up_secret: String,
+}
+
 /// OPAQUE email registration – step 2 API request
 #[derive(Debug, Deserialize)]
 pub struct CreateEmailIdentityFinishRequest {

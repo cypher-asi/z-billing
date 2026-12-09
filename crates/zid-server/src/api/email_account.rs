@@ -24,13 +24,16 @@ use crate::{
     validation::validate_email,
 };
 
-/// `{ "token": ... }`: the token from an emailed link.
+/// `{ "email": ... }`
+/// `POST /v1/auth/email/verify`: the token from an emailed link and, for a
+/// sign-up link, the `pending_sign_up_secret` the sign-up answered with.
 #[derive(Debug, Deserialize)]
-pub struct TokenRequest {
+pub struct VerifyEmailRequest {
     pub token: String,
+    #[serde(default)]
+    pub pending_sign_up_secret: Option<String>,
 }
 
-/// `{ "email": ... }`
 #[derive(Debug, Deserialize)]
 pub struct EmailRequest {
     pub email: String,
@@ -135,15 +138,21 @@ async fn revoke_sessions(state: &AppState, identity_id: Uuid) -> Result<(), ApiE
     Ok(())
 }
 
-/// POST /v1/auth/email/verify — open a verification link.
+/// POST /v1/auth/email/verify — open a verification link. A sign-up link
+/// completes only with its sign-up's `pending_sign_up_secret`; without it
+/// the answer is 400 `SIGN_UP_RESTART_REQUIRED` and nothing is created.
 pub async fn verify_email(
     State(state): State<Arc<AppState>>,
-    JsonWithErrors(req): JsonWithErrors<TokenRequest>,
+    JsonWithErrors(req): JsonWithErrors<VerifyEmailRequest>,
 ) -> Result<Json<VerifyEmailResponse>, ApiError> {
     ensure_token_len(&req.token)?;
+    let secret = req.pending_sign_up_secret.as_deref();
+    if let Some(secret) = secret {
+        ensure_max_len("pending_sign_up_secret", secret, MAX_EMAIL_TOKEN_LENGTH)?;
+    }
     let verified = state
         .auth_service
-        .verify_email(&req.token)
+        .verify_email(&req.token, secret)
         .await
         .map_svc_err()?;
     Ok(Json(VerifyEmailResponse {

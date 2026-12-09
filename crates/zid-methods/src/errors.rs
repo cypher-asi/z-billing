@@ -311,6 +311,12 @@ pub enum AuthMethodsError {
     #[error("Invalid or expired email token")]
     InvalidEmailToken,
 
+    /// A sign-up link was opened without the secret of the client that
+    /// started the sign-up. Nothing was created; the link stays usable
+    /// together with that secret.
+    #[error("Sign-up link opened without the secret of the client that started it")]
+    SignUpStartedElsewhere,
+
     /// The identity's sign-up email address is not verified yet
     #[error("Email address not verified")]
     EmailNotVerified,

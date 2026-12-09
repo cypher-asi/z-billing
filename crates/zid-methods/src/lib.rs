@@ -16,6 +16,7 @@ pub mod credentials;
 pub mod email_token;
 pub mod errors;
 pub mod oauth;
+pub mod pending_sign_up;
 pub mod service;
 pub mod siwe;
 pub mod traits;
@@ -30,6 +31,7 @@ pub use credentials::{
 };
 pub use email_token::{EmailTokenPurpose, IssuedEmailToken};
 pub use errors::{AuthMethodsError, Result};
+pub use pending_sign_up::{PendingSignUpSecret, StartedEmailSignUp};
 pub use service::{
     start_cleanup_task, AuthMethodsService, CleanupStats, OAuthConfigs, OAuthProviderConfig,
     PasswordUpdate, DEFAULT_CLEANUP_INTERVAL_SECS,

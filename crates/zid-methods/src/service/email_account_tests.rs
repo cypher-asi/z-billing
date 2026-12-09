@@ -84,7 +84,7 @@ async fn added_email_is_unusable_until_verified() {
 
     // The mailbox owner signs up first; the pending attachment then loses.
     let mailbox_owner = verified_sign_up(&service, "pending@example.com", "real owner pw 7").await;
-    let late = service.verify_email(&token.token).await;
+    let late = service.verify_email(&token.token, None).await;
     assert!(matches!(late, Err(AuthMethodsError::EmailUnavailable)));
     let who = login(&service, "pending@example.com", "real owner pw 7").await;
     assert_eq!(who, Some(mailbox_owner));
@@ -114,7 +114,7 @@ async fn unverified_identity_may_not_add_credentials() {
         .await
         .unwrap()
         .unwrap();
-    service.verify_email(&token.token).await.unwrap();
+    service.verify_email(&token.token, None).await.unwrap();
     service.ensure_email_verified(id).await.unwrap();
     assert!(
         service
@@ -156,19 +156,19 @@ async fn tokens_are_single_use_latest_only_and_purpose_bound() {
         .unwrap()
         .unwrap();
 
-    let replaced = service.verify_email(&first.token).await;
+    let replaced = service.verify_email(&first.token, None).await;
     assert!(matches!(replaced, Err(AuthMethodsError::InvalidEmailToken)));
     let reset = service.password_reset_init(&second.token, b"x").await;
     assert!(matches!(reset, Err(AuthMethodsError::InvalidEmailToken)));
-    service.verify_email(&second.token).await.unwrap();
-    let reused = service.verify_email(&second.token).await;
+    service.verify_email(&second.token, None).await.unwrap();
+    let reused = service.verify_email(&second.token, None).await;
     assert!(matches!(reused, Err(AuthMethodsError::InvalidEmailToken)));
     assert!(service
         .resend_email_verification("t@example.com")
         .await
         .unwrap()
         .is_none());
-    assert!(service.verify_email("not-a-token").await.is_err());
+    assert!(service.verify_email("not-a-token", None).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

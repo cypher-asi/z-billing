@@ -62,8 +62,8 @@ function CheckYourEmail({ email }: { email: string }) {
     <div className="stack">
       <PageTitle>Check your email</PageTitle>
       <Alert kind="success">
-        We sent an email to <strong>{email}</strong>. Open the link in it within 24 hours to finish creating your
-        account, then sign in with your email and password.
+        We sent an email to <strong>{email}</strong>. Open the link in it within 24 hours, in this browser, to finish
+        creating your account, then sign in with your email and password.
       </Alert>
       <Text variant="muted" size="sm">
         If this address already has an account, the email tells you how to sign in instead.

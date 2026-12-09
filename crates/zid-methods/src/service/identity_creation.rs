@@ -6,9 +6,10 @@
 //! sign-up nonce (see `crate::wallet_auth`).
 
 use crate::{
-    email_token::{EmailToken, EmailTokenPurpose, IssuedEmailToken, PendingSignUp},
+    email_token::{EmailToken, EmailTokenPurpose},
     errors::*,
     oauth::types::OAuthProfile,
+    pending_sign_up::{PendingSignUp, PendingSignUpSecret, StartedEmailSignUp},
     types::*,
     wallet_auth::{ExpectedProof, VerifiedWallet, WalletNoncePurpose, WalletProof},
 };
@@ -76,55 +77,74 @@ where
     }
 
     /// Step 2 — client sends the `RegistrationUpload`. Creates nothing yet;
-    /// returns the email to send, chosen the same way for every caller.
+    /// returns the email to send, chosen the same way for every caller, and
+    /// the secret the client keeps to complete the sign-up.
     ///
     /// A free address gets a [`EmailTokenPurpose::CompleteSignUp`] link
-    /// carrying the password file; opening it creates the identity
-    /// ([`Self::complete_email_sign_up`]). An address that already has an
-    /// account gets an [`EmailTokenPurpose::AccountExists`] notice instead.
-    /// The caller cannot tell the two apart, and nobody can claim an address
-    /// whose mail they cannot read. `None` (no email) while a notice to the
-    /// same address is in its cooldown.
+    /// carrying the password file; opening it together with the secret
+    /// creates the identity ([`Self::complete_email_sign_up`]). An address
+    /// that already has an account gets an
+    /// [`EmailTokenPurpose::AccountExists`] notice instead. The caller cannot
+    /// tell the two apart, and nobody can claim an address whose mail they
+    /// cannot read, nor hand its owner a link that sets their own password.
+    /// No email while the address's cooldown or daily cap holds.
     pub async fn start_email_sign_up(
         &self,
         request: EmailRegisterFinishRequest,
-    ) -> Result<Option<IssuedEmailToken>> {
+    ) -> Result<StartedEmailSignUp> {
         let email = normalize_email(&request.email);
         let opaque_record = self.opaque_register_finish(&request.registration_upload)?;
-        if self.email_is_claimed(&email).await? {
+        let pending_secret = PendingSignUpSecret::generate();
+        let token = if self.email_is_claimed(&email).await? {
             info!("Sign-up for a claimed address; sending an account-exists notice");
-            return self
-                .issue_email_token(TokenRequest {
-                    purpose: EmailTokenPurpose::AccountExists,
-                    email: &email,
-                    identity_id: Uuid::nil(),
-                    pending_opaque_record: None,
-                })
-                .await;
-        }
-        let pending = PendingSignUp {
-            opaque_record,
-            namespace_name: request.namespace_name,
+            TokenRequest {
+                purpose: EmailTokenPurpose::AccountExists,
+                email: &email,
+                identity_id: Uuid::nil(),
+                pending_opaque_record: None,
+            }
+        } else {
+            let pending = PendingSignUp {
+                opaque_record,
+                namespace_name: request.namespace_name,
+                secret_hash: Some(pending_secret.hash()),
+            };
+            info!("Email sign-up started; waiting for the address to be verified");
+            TokenRequest {
+                purpose: EmailTokenPurpose::CompleteSignUp,
+                email: &email,
+                identity_id: Uuid::new_v4(),
+                pending_opaque_record: Some(pending.encode()?),
+            }
         };
-        info!("Email sign-up started; waiting for the address to be verified");
-        self.issue_email_token(TokenRequest {
-            purpose: EmailTokenPurpose::CompleteSignUp,
-            email: &email,
-            identity_id: Uuid::new_v4(),
-            pending_opaque_record: Some(pending.encode()?),
+        Ok(StartedEmailSignUp {
+            email: self.issue_email_token(token).await?,
+            pending_secret,
         })
-        .await
     }
 
-    /// Create the identity of a redeemed sign-up link; returns its id.
-    pub(crate) async fn complete_email_sign_up(&self, record: &EmailToken) -> Result<Uuid> {
+    /// The pending sign-up of a sign-up token, if `secret` is the one its
+    /// starting client was given; checked before the token is consumed, so
+    /// a link opened without it creates nothing and stays usable.
+    pub(crate) fn unlock_pending_sign_up(
+        record: &EmailToken,
+        secret: Option<&str>,
+    ) -> Result<PendingSignUp> {
         let pending = record
             .pending_opaque_record
             .as_deref()
             .ok_or(AuthMethodsError::InvalidEmailToken)?;
-        let pending = PendingSignUp::decode(pending)?;
+        PendingSignUp::decode(pending)?.unlocked_by(secret)
+    }
+
+    /// Create the identity of a redeemed sign-up link; returns its id.
+    pub(crate) async fn complete_email_sign_up(
+        &self,
+        email: &str,
+        pending: PendingSignUp,
+    ) -> Result<Uuid> {
         let new_identity = NewEmailIdentity {
-            email: &record.email,
+            email,
             opaque_record: pending.opaque_record,
             namespace_name: pending.namespace_name,
             verified: true,

@@ -55,9 +55,10 @@ async fn added_email_needs_its_link_and_then_blocks_sign_up() -> TestResult {
     // emails the owner a notice.
     let (code, answer) = start_sign_up(&api, "second@example.com", "takeover password 3").await?;
     assert_eq!(
-        (code, answer),
-        (StatusCode::ACCEPTED, json!({ "status": "accepted" }))
+        (code, &answer["status"]),
+        (StatusCode::ACCEPTED, &json!("accepted"))
     );
+    assert_eq!(field(&answer, "pending_sign_up_secret")?.len(), 64);
     let sent = captured.wait_for("second@example.com", 2, WAIT).await;
     let notice = sent.get(1).ok_or("no account-exists notice")?;
     assert_eq!(notice.subject, "You already have a zID account");

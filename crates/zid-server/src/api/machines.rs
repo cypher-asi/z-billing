@@ -17,7 +17,7 @@ use crate::{
 
 use super::helpers::{
     format_timestamp_rfc3339, parse_capabilities, parse_hex_machine_public_key,
-    parse_hex_signature, require_verified_email,
+    parse_hex_signature, require_recent_sign_in, require_verified_email,
 };
 
 // ============================================================================
@@ -180,9 +180,10 @@ pub async fn revoke_machine(
     // Authorized by identity, not by the calling machine, so a user can
     // revoke a lost device from any of their other devices. The calling
     // machine is passed only so policy checks the acting device, not the
-    // (possibly lost) target.
-    let identity_id = auth.claims.identity_id()?;
+    // (possibly lost) target. A recent sign-in is required, so a stolen
+    // access token cannot revoke the owner's devices.
     ensure_max_len("reason", &req.reason, MAX_REASON_LENGTH)?;
+    let identity_id = require_recent_sign_in(&state, &auth).await?;
 
     state
         .identity_service

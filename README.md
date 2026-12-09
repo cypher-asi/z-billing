@@ -726,7 +726,7 @@ cargo llvm-cov --workspace --html
 | `/v1/identity/:identity_id` | GET | Get identity by ID |
 | `/v1/identity/did/*did` | GET | Get identity by DID |
 | `/v1/identity/email/register/init` | POST | Create email identity step 1 (OPAQUE) |
-| `/v1/identity/email/register/finish` | POST | Email sign-up step 2 (OPAQUE): 202 for every address; the emailed link creates the identity |
+| `/v1/identity/email/register/finish` | POST | Email sign-up step 2 (OPAQUE): 202 with a `pending_sign_up_secret` for every address; the emailed link plus that secret creates the identity |
 | `/v1/identity/oauth/:provider` | POST | Initiate OAuth identity creation |
 | `/v1/identity/oauth/:provider/callback` | POST | Complete OAuth identity creation |
 | `/v1/identity/wallet/challenge` | POST | Initiate wallet identity creation |
@@ -744,7 +744,7 @@ cargo llvm-cov --workspace --html
 |----------|--------|-------------|
 | `/v1/machines/enroll` | POST | Enroll machine |
 | `/v1/machines` | GET | List machines |
-| `/v1/machines/:machine_id` | DELETE | Revoke machine |
+| `/v1/machines/:machine_id` | DELETE | Revoke machine (needs a recent sign-in) |
 
 ### Credentials
 
@@ -756,8 +756,8 @@ cargo llvm-cov --workspace --html
 | `/v1/credentials/wallet` | POST | Attach wallet credential |
 | `/v1/credentials/oauth/:provider` | POST | Start OAuth link flow |
 | `/v1/credentials/oauth/:provider/callback` | POST | Complete OAuth link flow |
-| `/v1/credentials/:method_type/:method_id` | DELETE | Revoke credential |
-| `/v1/credentials/:method_type/:method_id/primary` | PUT | Set primary credential |
+| `/v1/credentials/:method_type/:method_id` | DELETE | Revoke credential (needs a recent sign-in) |
+| `/v1/credentials/:method_type/:method_id/primary` | PUT | Set primary credential (needs a recent sign-in) |
 
 ### Sessions
 

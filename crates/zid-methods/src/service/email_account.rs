@@ -94,37 +94,53 @@ where
 
     /// Redeem a verification token: verifies a sign-up address, attaches an
     /// address added from settings, or creates the identity of a pending
-    /// email sign-up.
-    pub async fn verify_email(&self, token: &str) -> Result<VerifiedEmail> {
+    /// email sign-up. A sign-up link needs `sign_up_secret`, the secret its
+    /// starting client was given; without it nothing is created, the link
+    /// is not used up, and the error is
+    /// [`AuthMethodsError::SignUpStartedElsewhere`]. Other links ignore it.
+    pub async fn verify_email(
+        &self,
+        token: &str,
+        sign_up_secret: Option<&str>,
+    ) -> Result<VerifiedEmail> {
         let purposes = [
             EmailTokenPurpose::VerifySignUp,
             EmailTokenPurpose::AttachEmail,
             EmailTokenPurpose::CompleteSignUp,
         ];
         let token = self.redeemable_token(token, &purposes).await?;
-        self.consume_email_token(&token).await?;
         let record = &token.record;
-        let identity_id = match record.purpose {
-            EmailTokenPurpose::AttachEmail => {
+        let pending_sign_up = match record.purpose {
+            EmailTokenPurpose::CompleteSignUp => {
+                Some(Self::unlock_pending_sign_up(record, sign_up_secret)?)
+            }
+            _ => None,
+        };
+        self.consume_email_token(&token).await?;
+        let identity_id = match (record.purpose, pending_sign_up) {
+            (EmailTokenPurpose::AttachEmail, _) => {
                 self.complete_email_attachment(&token).await?;
                 record.identity_id
             }
-            EmailTokenPurpose::CompleteSignUp => self.complete_email_sign_up(record).await?,
-            _ => {
-                self.update_credential(&record.email, record.identity_id, |credential| {
-                    credential.email_verified = true;
-                })
-                .await?;
-                self.mark_email_link_verified(record.identity_id, &record.email)
-                    .await?;
-                record.identity_id
-            }
+            (_, Some(pending)) => self.complete_email_sign_up(&record.email, pending).await?,
+            _ => self.verify_sign_up_address(record).await?,
         };
         info!(identity_id = %identity_id, "Email address verified");
         Ok(VerifiedEmail {
             identity_id,
             email: record.email.clone(),
         })
+    }
+
+    /// Mark the sign-up address of a legacy unverified account verified.
+    async fn verify_sign_up_address(&self, record: &EmailToken) -> Result<Uuid> {
+        self.update_credential(&record.email, record.identity_id, |credential| {
+            credential.email_verified = true;
+        })
+        .await?;
+        self.mark_email_link_verified(record.identity_id, &record.email)
+            .await?;
+        Ok(record.identity_id)
     }
 
     /// Add an email from settings – step 1 (OPAQUE registration start).

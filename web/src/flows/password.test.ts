@@ -9,11 +9,18 @@ const api = vi.hoisted(() => ({
 }))
 const worker = vi.hoisted(() => ({ crypto: vi.fn() }))
 const account = vi.hoisted(() => ({ signInWithEmail: vi.fn() }))
+const signUps = vi.hoisted(() => ({
+  loadPendingSignUps: vi.fn(() => [] as { secret: string; email: string; expiresAt: number }[]),
+  forgetPendingSignUps: vi.fn(),
+  SIGN_UP_RESTART_REQUIRED: 'SIGN_UP_RESTART_REQUIRED',
+}))
 
 vi.mock('@/api/emailAccount', () => api)
 vi.mock('@/crypto/zid', () => worker)
 vi.mock('./account', () => account)
+vi.mock('@/lib/pendingSignUp', () => signUps)
 
+import { ApiError } from '@/api/client'
 import type { Authed } from '@/api/zid'
 import {
   changePassword,
@@ -53,6 +60,7 @@ function discarded(): unknown[] {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  signUps.loadPendingSignUps.mockReturnValue([])
 })
 
 describe('changePassword', () => {
@@ -147,6 +155,7 @@ describe('verifyEmailOnce', () => {
     expect(first).toEqual(second)
     await verifyEmailOnce('t2')
     expect(api.verifyEmail.mock.calls).toEqual([['t1'], ['t2']])
+    expect(signUps.forgetPendingSignUps).not.toHaveBeenCalled()
   })
 
   it('allows another attempt after a failure', async () => {
@@ -154,5 +163,38 @@ describe('verifyEmailOnce', () => {
     await expect(verifyEmailOnce('t3')).rejects.toThrow('offline')
     api.verifyEmail.mockResolvedValue({ status: 'verified', email: 'me@example.com' })
     await expect(verifyEmailOnce('t3')).resolves.toMatchObject({ email: 'me@example.com' })
+  })
+
+  it("tries this browser's pending sign-up secrets newest first and forgets the address once verified", async () => {
+    signUps.loadPendingSignUps.mockReturnValueOnce([
+      { secret: 'newer', email: 'me@example.com', expiresAt: 1 },
+      { secret: 'older', email: 'Me@Example.com', expiresAt: 1 },
+    ])
+    api.verifyEmail
+      .mockRejectedValueOnce(new ApiError(400, 'SIGN_UP_RESTART_REQUIRED', 'elsewhere'))
+      .mockResolvedValueOnce({ status: 'verified', email: 'me@example.com' })
+    await verifyEmailOnce('t4')
+    expect(api.verifyEmail.mock.calls).toEqual([
+      ['t4', 'newer'],
+      ['t4', 'older'],
+    ])
+    expect(signUps.forgetPendingSignUps).toHaveBeenCalledWith('me@example.com')
+  })
+
+  it('stops at the first other failure and keeps the sign-ups', async () => {
+    signUps.loadPendingSignUps.mockReturnValueOnce([
+      { secret: 'one', email: 'new@example.com', expiresAt: 1 },
+      { secret: 'two', email: 'new@example.com', expiresAt: 1 },
+    ])
+    api.verifyEmail.mockRejectedValueOnce(new ApiError(400, 'INVALID_TOKEN', 'used'))
+    await expect(verifyEmailOnce('t5')).rejects.toThrow('used')
+    expect(api.verifyEmail).toHaveBeenCalledTimes(1)
+    expect(signUps.forgetPendingSignUps).not.toHaveBeenCalled()
+  })
+
+  it('reports a restart when no kept secret fits', async () => {
+    signUps.loadPendingSignUps.mockReturnValueOnce([{ secret: 'one', email: 'new@example.com', expiresAt: 1 }])
+    api.verifyEmail.mockRejectedValueOnce(new ApiError(400, 'SIGN_UP_RESTART_REQUIRED', 'elsewhere'))
+    await expect(verifyEmailOnce('t6')).rejects.toMatchObject({ code: 'SIGN_UP_RESTART_REQUIRED' })
   })
 })

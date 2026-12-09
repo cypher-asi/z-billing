@@ -13,6 +13,7 @@ import type {
   ChallengeResponse,
   CreateIdentityResponse,
   Credential,
+  EmailRegisterFinishResponse,
   Health,
   Identity,
   Introspection,
@@ -57,7 +58,7 @@ export const emailRegisterInit = (email: string, registrationRequest: string) =>
   })
 
 export const emailRegisterFinish = (email: string, registrationUpload: string) =>
-  request<{ status: string }>('/v1/identity/email/register/finish', {
+  request<EmailRegisterFinishResponse>('/v1/identity/email/register/finish', {
     method: 'POST',
     body: { email, registration_upload: registrationUpload, namespace_name: null },
   })

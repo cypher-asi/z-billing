@@ -37,6 +37,8 @@ pub struct Api {
     pub base: String,
     /// Emails the server sent (empty when the test chose another provider).
     pub outbox: CapturedEmails,
+    /// The server's database, for tests that inspect or age stored state.
+    pub database_url: String,
 }
 
 impl Api {
@@ -77,6 +79,7 @@ impl Api {
             http: Client::new(),
             base: format!("http://{address}"),
             outbox,
+            database_url: url.to_string(),
         })
     }
 
@@ -235,14 +238,38 @@ pub async fn sign_up(api: &Api, email: &str, password: &str) -> TestResult<Value
         return Err(format!("sign-up finish returned {status}: {body}").into());
     }
     let token = emailed_token(api, email, before + 1).await?;
-    api.ok("/v1/auth/email/verify", &json!({ "token": token }), None)
-        .await?;
+    open_sign_up_link(api, &token, field(&body, "pending_sign_up_secret")?).await?;
     let mut session = login_response(api, email, password).await?;
     let identity_id = api
         .current_identity(field(&session, "access_token")?)
         .await?;
     session["identity_id"] = Value::String(identity_id);
     Ok(session)
+}
+
+/// Open a sign-up link from the client that started the sign-up, which
+/// holds `secret` (the `pending_sign_up_secret` of the finish answer).
+pub async fn open_sign_up_link(api: &Api, token: &str, secret: &str) -> TestResult<Value> {
+    let body = json!({ "token": token, "pending_sign_up_secret": secret });
+    api.ok("/v1/auth/email/verify", &body, None).await
+}
+
+/// Let the next sign-up email to `email` go out at once, as after the
+/// per-address cooldown (`EMAIL_TOKEN_COOLDOWN_SECS`).
+pub async fn end_sign_up_cooldown(api: &Api, email: &str) -> TestResult {
+    use zid_methods::email_token::{
+        address_pace_key, ActiveEmailToken, EmailTokenPurpose, EMAIL_TOKEN_COOLDOWN_SECS,
+    };
+    use zid_storage::{Storage, CF_EMAIL_TOKENS_BY_ADDRESS};
+    let cipher = zid_storage::StorageCipher::from_master_key(&MASTER_KEY)?;
+    let config = zid_storage::testing::test_config(&api.database_url);
+    let storage = zid_storage::EncryptedStorage::postgres(&config, cipher).await?;
+    let key = address_pace_key(EmailTokenPurpose::CompleteSignUp, &email.to_lowercase());
+    let slot: Option<ActiveEmailToken> = storage.get(CF_EMAIL_TOKENS_BY_ADDRESS, &key).await?;
+    let mut slot = slot.ok_or("no sign-up email to that address yet")?;
+    slot.issued_at -= EMAIL_TOKEN_COOLDOWN_SECS;
+    storage.put(CF_EMAIL_TOKENS_BY_ADDRESS, &key, &slot).await?;
+    Ok(())
 }
 
 /// Login step 1; returns the client state, the server's response and its state id.

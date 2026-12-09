@@ -96,6 +96,11 @@ pub enum ApiError {
     #[error("Invalid or expired token")]
     InvalidToken,
 
+    /// A sign-up link was opened without the pending-sign-up secret of the
+    /// client that started the sign-up; nothing was created
+    #[error("Sign-up must be completed where it started")]
+    SignUpRestartRequired,
+
     #[error("Internal server error")]
     Internal(#[from] anyhow::Error),
 }
@@ -118,6 +123,9 @@ impl ApiError {
             ApiError::InvalidSignature => (StatusCode::BAD_REQUEST, "INVALID_SIGNATURE"),
             ApiError::EmailNotVerified => (StatusCode::FORBIDDEN, "EMAIL_NOT_VERIFIED"),
             ApiError::InvalidToken => (StatusCode::BAD_REQUEST, "INVALID_TOKEN"),
+            ApiError::SignUpRestartRequired => {
+                (StatusCode::BAD_REQUEST, "SIGN_UP_RESTART_REQUIRED")
+            }
             ApiError::ReauthRequired { .. } => (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED"),
             ApiError::AlreadySelfSovereign => (StatusCode::CONFLICT, "ALREADY_SELF_SOVEREIGN"),
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"),
@@ -151,6 +159,10 @@ impl ApiError {
             ApiError::InvalidSignature => "Cryptographic signature is invalid",
             ApiError::EmailNotVerified => "Verify your email address first",
             ApiError::InvalidToken => "This link is invalid, expired or already used",
+            ApiError::SignUpRestartRequired => {
+                "This sign-up link only works in the browser where the sign-up was started. \
+                 Open it there, or sign up again."
+            }
             ApiError::ReauthRequired { max_age_secs } => {
                 return format!(
                     "Sign in again: this needs a sign-in from the last {max_age_secs} seconds"
