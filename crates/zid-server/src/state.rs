@@ -67,7 +67,7 @@ pub async fn open_storage(config: &Config) -> Result<AnyStorage> {
             AnyStorage::RocksDb(db)
         }
         StorageConfig::Memory => {
-            let cipher = StorageCipher::from_master_key(&config.service_master_key)?;
+            let cipher = ServiceKeys::new(&config.service_master_key).storage_cipher()?;
             tracing::warn!("STORAGE_BACKEND=memory: nothing is persisted (dev only)");
             AnyStorage::Encrypted(EncryptedStorage::in_memory(cipher))
         }
