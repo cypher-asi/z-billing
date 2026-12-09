@@ -55,12 +55,14 @@ impl Api {
     pub async fn start_on_database(url: &str, email: EmailConfig) -> TestResult<Self> {
         let storage =
             zid_server::config::StorageConfig::Postgres(zid_storage::testing::test_config(url));
-        // Binding before spawning means requests queue until the server is up.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let mut config = zid_server::embedded_config(address, MASTER_KEY, storage);
         config.email = email;
-        tokio::spawn(zid_server::serve(listener, config));
+        // Started here, so a startup failure is this call's error instead of
+        // a reset connection on the first request.
+        let server = zid_server::start(listener, config).await?;
+        tokio::spawn(server.run());
         Ok(Self {
             http: Client::new(),
             base: format!("http://{address}"),

@@ -322,20 +322,45 @@ pub fn embedded_config(
     }
 }
 
-/// Build the state for `config` and serve it on `listener` until it fails.
-pub async fn serve(listener: tokio::net::TcpListener, config: Config) -> anyhow::Result<()> {
-    let bind_address = listener.local_addr()?;
+/// A server whose state is built (storage open and migrated, keys loaded),
+/// not yet answering requests.
+///
+/// Splitting [`start`] from [`ReadyServer::run`] lets a caller that runs the
+/// server in a background task still see a startup error: connections that
+/// reach the listener of a server that failed to start are only reset.
+pub struct ReadyServer {
+    listener: tokio::net::TcpListener,
+    app: Router,
+}
+
+impl ReadyServer {
+    /// Serve requests until the listener fails.
+    pub async fn run(self) -> anyhow::Result<()> {
+        let bind_address = self.listener.local_addr()?;
+        tracing::info!("Identity server listening on {}", bind_address);
+        axum::serve(
+            self.listener,
+            self.app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+/// Build the state for `config`; the returned server serves on `listener`.
+pub async fn start(
+    listener: tokio::net::TcpListener,
+    config: Config,
+) -> anyhow::Result<ReadyServer> {
     let state = Arc::new(AppState::new(config).await?);
     spawn_cleanup_task(&state);
-    let app = create_router(state);
-
-    tracing::info!("Identity server listening on {}", bind_address);
-
-    axum::serve(
+    Ok(ReadyServer {
         listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+        app: create_router(state),
+    })
+}
 
-    Ok(())
+/// Build the state for `config` and serve it on `listener` until it fails.
+pub async fn serve(listener: tokio::net::TcpListener, config: Config) -> anyhow::Result<()> {
+    start(listener, config).await?.run().await
 }
