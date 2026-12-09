@@ -177,3 +177,85 @@ fn timestamp_window_is_symmetric() {
         assert_eq!(check_timestamp(timestamp, now).is_ok(), ok, "{timestamp}");
     }
 }
+
+/// Runs copies of one request at once, spread round-robin over `services`,
+/// and returns their results.
+async fn race_copies(
+    services: &[Arc<Service>],
+    request: &RecoveryRequest,
+    copies: usize,
+) -> Vec<Result<Uuid, IdentityCoreError>> {
+    let attempts: Vec<_> = (0..copies)
+        .map(|i| {
+            let service = Arc::clone(&services[i % services.len()]);
+            let request = request.clone();
+            tokio::spawn(async move { service.recover_identity(request).await })
+        })
+        .collect();
+    let mut results = Vec::with_capacity(copies);
+    for attempt in attempts {
+        results.push(attempt.await.unwrap());
+    }
+    results
+}
+
+/// Exactly one copy enrolled the machine; every other one saw a replay.
+fn assert_one_winner(results: &[Result<Uuid, IdentityCoreError>], machine_id: Uuid) {
+    let winners: Vec<Uuid> = results
+        .iter()
+        .filter_map(|r| r.as_ref().ok())
+        .copied()
+        .collect();
+    assert_eq!(winners, vec![machine_id]);
+    for result in results.iter().filter(|r| r.is_err()) {
+        assert!(
+            matches!(result, Err(IdentityCoreError::RecoveryRequestReplayed)),
+            "{result:?}"
+        );
+    }
+}
+
+async fn postgres_service(url: &str) -> Arc<Service> {
+    let config = zid_storage::testing::test_config(url);
+    let cipher = zid_storage::testing::test_cipher();
+    let storage = Arc::new(EncryptedStorage::postgres(&config, cipher).await.unwrap());
+    let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
+    Arc::new(IdentityCoreService::new(
+        policy,
+        Arc::new(MockEventPublisher),
+        storage,
+    ))
+}
+
+#[tokio::test]
+async fn concurrent_copies_of_a_request_have_one_winner() {
+    let service = Arc::new(service());
+    let (identity_id, _, key) = identity(&service).await;
+    let request = recovery(&key, identity_id);
+
+    let results = race_copies(&[service], &request, 8).await;
+    assert_one_winner(&results, request.machine_key.machine_id);
+}
+
+/// Two service instances with their own connection pools stand in for two
+/// server processes sharing one Postgres database.
+#[tokio::test]
+async fn concurrent_copies_across_instances_have_one_winner() {
+    let url = zid_storage::testing::fresh_database_url().await.unwrap();
+    let first = postgres_service(&url).await;
+    let second = postgres_service(&url).await;
+    let (identity_id, old_machine, key) = identity(&first).await;
+    let request = recovery(&key, identity_id);
+    let machine_id = request.machine_key.machine_id;
+
+    let results = race_copies(&[first, Arc::clone(&second)], &request, 16).await;
+    assert_one_winner(&results, machine_id);
+
+    assert!(second.get_machine_key(old_machine).await.unwrap().revoked);
+    let active = second
+        .list_machines(identity_id, identity_id)
+        .await
+        .unwrap();
+    let ids: Vec<Uuid> = active.iter().map(|m| m.machine_id).collect();
+    assert_eq!(ids, vec![machine_id]);
+}
