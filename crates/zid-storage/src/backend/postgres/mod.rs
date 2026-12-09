@@ -36,10 +36,14 @@ const SQL_PUT_IF_ABSENT: &str = "INSERT INTO zid_kv (cf, key, value) VALUES ($1,
      ON CONFLICT (cf, key) DO NOTHING";
 const SQL_COMPARE_AND_SWAP: &str = "UPDATE zid_kv SET value = $4, updated_at = now() \
      WHERE cf = $1 AND key = $2 AND value = $3";
+const SQL_DELETE_IF_EQUAL: &str = "DELETE FROM zid_kv WHERE cf = $1 AND key = $2 AND value = $3";
 const SQL_DELETE: &str = "DELETE FROM zid_kv WHERE cf = $1 AND key = $2";
 const SQL_EXISTS: &str = "SELECT EXISTS (SELECT 1 FROM zid_kv WHERE cf = $1 AND key = $2)";
 const SQL_SCAN: &str = "SELECT key, value FROM zid_kv \
      WHERE cf = $1 AND key >= $2 AND ($3::bytea IS NULL OR key < $3) ORDER BY key";
+const SQL_SCAN_PAGE: &str = "SELECT key, value FROM zid_kv \
+     WHERE cf = $1 AND key >= $2 AND ($3::bytea IS NULL OR key < $3) \
+     AND ($4::bytea IS NULL OR key > $4) ORDER BY key LIMIT $5";
 
 /// Apply the embedded migrations (idempotent, safe to run concurrently).
 pub async fn migrate(config: &PostgresConfig) -> Result<()> {
@@ -155,16 +159,31 @@ impl KvBackend for PostgresBackend {
         &self,
         cf: &str,
         key: &[u8],
-        expected: &[u8],
-        new: &[u8],
+        expected: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<bool> {
-        // One UPDATE: Postgres row locking makes the check and the write
-        // atomic, so of two racing swaps from the same value only one matches.
-        let query = sqlx::query(SQL_COMPARE_AND_SWAP)
+        // Each case is one statement: Postgres row locking (and the primary
+        // key for inserts) makes the check and the write atomic, so of two
+        // racing swaps from the same state only one matches.
+        let (sql, value) = match (expected, new) {
+            (None, None) => return Ok(!self.exists(cf, key).await?),
+            (None, Some(new)) => (SQL_PUT_IF_ABSENT, new),
+            (Some(expected), None) => (SQL_DELETE_IF_EQUAL, expected),
+            (Some(expected), Some(new)) => {
+                let query = sqlx::query(SQL_COMPARE_AND_SWAP)
+                    .bind(cf)
+                    .bind(key)
+                    .bind(expected)
+                    .bind(new)
+                    .execute(&self.pool);
+                let result = self.timed("compare_and_swap", cf, query).await?;
+                return Ok(result.rows_affected() == 1);
+            }
+        };
+        let query = sqlx::query(sql)
             .bind(cf)
             .bind(key)
-            .bind(expected)
-            .bind(new)
+            .bind(value)
             .execute(&self.pool);
         let result = self.timed("compare_and_swap", cf, query).await?;
         Ok(result.rows_affected() == 1)
@@ -193,6 +212,25 @@ impl KvBackend for PostgresBackend {
             .bind(prefix_upper_bound(prefix))
             .fetch_all(&self.pool);
         self.timed("scan", cf, query).await
+    }
+
+    async fn scan_prefix_page(
+        &self,
+        cf: &str,
+        prefix: &[u8],
+        start_after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        // Postgres LIMIT is a bigint; anything above it means "no limit".
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let query = sqlx::query_as::<_, (Vec<u8>, Vec<u8>)>(SQL_SCAN_PAGE)
+            .bind(cf)
+            .bind(prefix)
+            .bind(prefix_upper_bound(prefix))
+            .bind(start_after)
+            .bind(limit)
+            .fetch_all(&self.pool);
+        self.timed("scan_page", cf, query).await
     }
 
     async fn write_batch(&self, ops: Vec<BatchOp>) -> Result<()> {
