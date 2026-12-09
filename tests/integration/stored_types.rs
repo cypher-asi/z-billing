@@ -81,6 +81,8 @@ const COVERED: &[&str] = &[
     CF_INTEGRATION_SERVICES_BY_CERT,
     CF_INTEGRATION_API_KEYS,
     CF_INTEGRATION_API_KEYS_BY_SERVICE,
+    CF_EVENT_SEQUENCES,
+    CF_WEBHOOK_OUTBOX,
     CF_REVOCATION_EVENTS,
     CF_PROCESSED_EVENT_IDS,
     CF_WEBHOOK_DELIVERY_LOG,
@@ -447,6 +449,20 @@ async fn integration_records() {
         .await
         .expect("get");
     assert_eq!(read, Some(event.clone()));
+
+    db.round_trip(CF_EVENT_SEQUENCES, &namespace_id, &7u64, Write::Put, b"")
+        .await;
+    let outbox = zid_integrations::OutboxEntry {
+        due_at: NOW,
+        service_id,
+        event: event.clone(),
+        attempt: 2,
+        first_queued_at: NOW - 60,
+        lease_until: Some(NOW + 120),
+    };
+    let outbox_key = (NOW.to_be_bytes(), service_id, event.event_id);
+    db.round_trip(CF_WEBHOOK_OUTBOX, &outbox_key, &outbox, Write::Put, reason)
+        .await;
 
     let mut processed = service_id.as_bytes().to_vec();
     processed.extend_from_slice(event.event_id.as_bytes());
