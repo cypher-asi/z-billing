@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
-import { resolveBuildCommit } from './src/lib/commit'
+import { BUILD_COMMIT_FILE, parseBuildCommitFile, resolveBuildCommit } from './src/lib/commit'
 
 // A failing or missing git (no .git in Vercel and Docker builds) is expected:
 // resolveBuildCommit falls back to CI variables, then to a "dev" build.
@@ -14,7 +15,17 @@ function git(args: readonly string[]): string | null {
   }
 }
 
-const buildCommit = resolveBuildCommit(process.env, git)
+// CI's deploy writes the commit into BUILD_COMMIT_FILE (see .github/workflows/ci.yml);
+// it wins over the environment, which Vercel's Docker build leaves without it.
+function buildCommitFile(): string | null {
+  try {
+    return readFileSync(fileURLToPath(new URL(BUILD_COMMIT_FILE, import.meta.url)), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+const buildCommit = resolveBuildCommit({ ...process.env, ...parseBuildCommitFile(buildCommitFile()) }, git)
 
 // In production zid-server serves dist/ itself (WEB_APP_DIR), on the same
 // origin as the API. In development, Vite proxies the API to a local

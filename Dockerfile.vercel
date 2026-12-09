@@ -60,9 +60,10 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 COPY --from=wasm /pkg ./src/wasm/pkg
 # The footer shows the commit the app was built from (web/src/lib/commit.ts).
-# .git is not in the build context, so the commit and repo come in as build
-# args; without them the footer reads "dev". Declared after `npm ci` so a new
-# commit only rebuilds this step.
+# .git is not in the build context. Vercel does not pass the CLI's build env
+# here, so CI's deploy writes the commit to web/.build-commit (copied above);
+# the build args cover other builders. Without either the footer reads "dev".
+# Declared after `npm ci` so a new commit only rebuilds this step.
 ARG VERCEL_GIT_COMMIT_SHA \
     VERCEL_GIT_REPO_OWNER \
     VERCEL_GIT_REPO_SLUG \

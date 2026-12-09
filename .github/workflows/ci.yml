@@ -189,6 +189,7 @@ jobs:
         env:
           VERCEL_PROJECT_ID: ${{ steps.project.outputs.id }}
         run: |
+          printf 'GITHUB_SHA=%s\nGITHUB_REPOSITORY=%s\n' "$COMMIT_SHA" "$GITHUB_REPOSITORY" > web/.build-commit
           url="$(npx --yes "$VERCEL_CLI" deploy --yes --archive=tgz \
             --build-env "GITHUB_SHA=$COMMIT_SHA" \
             --build-env "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" \
@@ -254,6 +255,7 @@ jobs:
         env:
           VERCEL_PROJECT_ID: ${{ steps.project.outputs.id }}
         run: |
+          printf 'GITHUB_SHA=%s\nGITHUB_REPOSITORY=%s\n' "$GITHUB_SHA" "$GITHUB_REPOSITORY" > web/.build-commit
           url="$(npx --yes "$VERCEL_CLI" deploy --prod --yes --archive=tgz \
             --build-env "GITHUB_SHA=$GITHUB_SHA" \
             --build-env "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" \
