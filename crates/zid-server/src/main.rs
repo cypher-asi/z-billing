@@ -4,7 +4,11 @@ use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use zid_server::{
-    config::Config, create_router, spawn_cleanup_task, state::AppState, CRON_SECRET_ENV,
+    config::Config,
+    create_router, spawn_cleanup_task,
+    state::AppState,
+    web_app::{web_app_dir_from_env, with_web_app},
+    CRON_SECRET_ENV,
 };
 
 struct CliArgs {
@@ -47,6 +51,8 @@ ENVIRONMENT VARIABLES:
     DATABASE_PATH                 RocksDB path when DATABASE_URL is unset
                                   (default: ./data/zid.db)
     CRON_SECRET                   When set, cleanup runs only on GET /cron/cleanup
+    WEB_APP_DIR                   Built web app (web/dist) to serve at / as the
+                                  fallback of the API routes (default: none)
     INTEGRATIONS_ENABLED          true/false (default: false when VERCEL is set)
     CLIENT_IP_HEADER              Header with the client IP, or none
                                   (default: x-vercel-forwarded-for when VERCEL is set)
@@ -103,7 +109,10 @@ async fn main() -> Result<()> {
 
     let state = Arc::new(AppState::new(config).await?);
     start_cleanup(&state);
-    let app = create_router(state);
+    let mut app = create_router(state);
+    if let Some(dir) = web_app_dir_from_env() {
+        app = with_web_app(app, &dir);
+    }
 
     let listener = tokio::net::TcpListener::bind(&bind_address).await?;
     tracing::info!("Server listening on {}", bind_address);

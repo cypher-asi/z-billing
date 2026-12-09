@@ -1,0 +1,47 @@
+/** Display helpers. */
+
+export function formatDate(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '—'
+  const date = typeof value === 'number' ? new Date(value * 1000) : new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+export function shortId(id: string): string {
+  return id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
+}
+
+const PROVIDER_NAMES: Record<string, string> = { google: 'Google', x: 'X', epic: 'Epic Games' }
+
+export function providerName(provider: string): string {
+  return PROVIDER_NAMES[provider.toLowerCase()] ?? provider
+}
+
+export function tierLabel(tier: string): string {
+  return tier === 'self_sovereign' ? 'Self-custody' : tier === 'managed' ? 'Managed by zid' : tier
+}
+
+/** A default device name from the browser, e.g. "Chrome on macOS". */
+export function defaultDeviceName(userAgent: string = navigator.userAgent): string {
+  const browser = /Edg\//.test(userAgent)
+    ? 'Edge'
+    : /Firefox\//.test(userAgent)
+      ? 'Firefox'
+      : /Chrome\//.test(userAgent)
+        ? 'Chrome'
+        : /Safari\//.test(userAgent)
+          ? 'Safari'
+          : 'Browser'
+  const os = /Windows/.test(userAgent)
+    ? 'Windows'
+    : /iPhone|iPad/.test(userAgent)
+      ? 'iOS'
+      : /Mac OS X/.test(userAgent)
+        ? 'macOS'
+        : /Android/.test(userAgent)
+          ? 'Android'
+          : /Linux/.test(userAgent)
+            ? 'Linux'
+            : ''
+  return os ? `${browser} on ${os}` : browser
+}

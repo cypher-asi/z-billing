@@ -10,6 +10,7 @@ members = [
     "crates/zid-server",
     "crates/zid-client",
     "crates/zid-bin",
+    "crates/zid-web",
     "tests",
 ]
 resolver = "2"
@@ -60,7 +61,7 @@ sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio
 # HTTP/Web
 axum = { version = "0.7", features = ["macros"] }
 tower = "0.4"
-tower-http = { version = "0.5", features = ["trace", "cors", "request-id"] }
+tower-http = { version = "0.5", features = ["trace", "cors", "request-id", "fs"] }
 hyper = "1.0"
 
 # JWT

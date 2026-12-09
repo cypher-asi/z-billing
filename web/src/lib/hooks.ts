@@ -1,0 +1,55 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { errorMessage } from '@/api/client'
+
+export type AsyncState<T> =
+  | { status: 'loading' }
+  | { status: 'error'; error: string }
+  | { status: 'ready'; data: T }
+
+/**
+ * Load data on mount (and when `deps` change); `reload` fetches again.
+ * Results of superseded loads are ignored.
+ */
+export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): [AsyncState<T>, () => void] {
+  const [state, setState] = useState<AsyncState<T>>({ status: 'loading' })
+  const [version, setVersion] = useState(0)
+  const loadRef = useRef(load)
+  loadRef.current = load
+
+  useEffect(() => {
+    let active = true
+    setState({ status: 'loading' })
+    loadRef.current().then(
+      (data) => active && setState({ status: 'ready', data }),
+      (error: unknown) => active && setState({ status: 'error', error: errorMessage(error) }),
+    )
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- callers pass their own deps
+  }, [version, ...deps])
+
+  const reload = useCallback(() => setVersion((v) => v + 1), [])
+  return [state, reload]
+}
+
+/** Run one user action at a time, tracking busy and error state. */
+export function useAction() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const run = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
+    setBusy(true)
+    setError(null)
+    try {
+      return await action()
+    } catch (e) {
+      setError(errorMessage(e))
+      return undefined
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  return { busy, error, setError, run }
+}
