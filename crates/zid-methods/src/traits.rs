@@ -87,49 +87,22 @@ pub trait AuthMethods: Send + Sync {
         user_agent: String,
     ) -> Result<AuthResult>;
 
-    /// Revoke OAuth link
+    /// Remove a sign-in method from the identity.
     ///
-    /// Removes OAuth credential from identity.
-    async fn revoke_oauth_link(&self, identity_id: Uuid, provider: OAuthProvider) -> Result<()>;
+    /// Fails with `SignInMethodNotFound` when the identity has no such method
+    /// and `LastSignInMethod` when it is the identity's only way in.
+    async fn remove_credential(&self, identity_id: Uuid, credential: &CredentialRef) -> Result<()>;
 
-    /// Revoke wallet credential
-    ///
-    /// Removes wallet credential from identity.
-    async fn revoke_wallet_credential(
+    /// Make one of the identity's sign-in methods its primary one.
+    async fn set_primary_credential(
         &self,
         identity_id: Uuid,
-        wallet_address: String,
-    ) -> Result<()>;
+        credential: &CredentialRef,
+    ) -> Result<CredentialRef>;
 
-    /// List credentials for identity
-    ///
-    /// Returns all authentication credentials attached to an identity.
+    /// Every email, OAuth and wallet sign-in method of the identity, oldest
+    /// first, with its primary method marked.
     async fn list_credentials(&self, identity_id: Uuid) -> Result<Vec<CredentialInfo>>;
 }
 
-/// Credential information for listing
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CredentialInfo {
-    /// Credential type
-    pub credential_type: CredentialType,
-    /// Identifier (email, wallet address, or OAuth provider)
-    pub identifier: String,
-    /// Created timestamp
-    pub created_at: u64,
-    /// Last used timestamp
-    pub last_used_at: u64,
-    /// Whether credential is revoked
-    pub revoked: bool,
-}
-
-/// Credential type
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum CredentialType {
-    /// Email + password
-    Email,
-    /// OAuth provider
-    OAuth,
-    /// EVM wallet
-    Wallet,
-}
+pub use crate::credentials::{CredentialInfo, CredentialRef, CredentialType};

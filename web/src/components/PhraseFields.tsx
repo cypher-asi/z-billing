@@ -1,3 +1,4 @@
+import { Button } from './Button'
 import { TextArea } from './TextArea'
 
 interface PhraseFieldsProps {
@@ -21,9 +22,9 @@ export function PhraseFields({ phrases, onChange }: PhraseFieldsProps) {
         />
       ))}
       {phrases.length < 5 && (
-        <button type="button" className="btn btn-link" onClick={() => onChange([...phrases, ''])}>
+        <Button variant="link" onClick={() => onChange([...phrases, ''])}>
           Add another phrase
-        </button>
+        </Button>
       )}
     </>
   )

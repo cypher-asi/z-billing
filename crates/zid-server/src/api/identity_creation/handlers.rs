@@ -26,6 +26,7 @@ use crate::api::helpers::{parse_hex_signature, parse_hex_verifying_key, require_
 use crate::api::wallet_proof::{
     issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse,
 };
+use crate::validation::{ensure_optional_max_len, validate_oauth_callback, MAX_NAME_LENGTH};
 use crate::{
     error::{map_service_error, ApiError},
     extractors::JsonWithErrors,
@@ -41,7 +42,7 @@ pub async fn create_email_identity_init(
     JsonWithErrors(req): JsonWithErrors<CreateEmailIdentityInitRequest>,
 ) -> Result<Json<CreateEmailIdentityInitResponse>, ApiError> {
     tracing::info!(
-        ip = %ctx.ip_address,
+        ip_pseudonym = %ctx.ip_pseudonym,
         user_agent = %ctx.user_agent,
         "OPAQUE email identity registration init"
     );
@@ -73,12 +74,17 @@ pub async fn create_email_identity_finish(
     JsonWithErrors(req): JsonWithErrors<CreateEmailIdentityFinishRequest>,
 ) -> Result<Json<IdentityCreationResponse>, ApiError> {
     tracing::info!(
-        ip = %ctx.ip_address,
+        ip_pseudonym = %ctx.ip_pseudonym,
         user_agent = %ctx.user_agent,
         "OPAQUE email identity registration finish"
     );
 
     let email = validate_email(&req.email)?;
+    ensure_optional_max_len(
+        "namespace_name",
+        req.namespace_name.as_deref(),
+        MAX_NAME_LENGTH,
+    )?;
 
     let registration_upload = BASE64_STANDARD
         .decode(&req.registration_upload)
@@ -183,11 +189,12 @@ pub async fn complete_oauth_identity(
     let provider = parse_oauth_provider(&provider_str)?;
 
     tracing::info!(
-        ip = %ctx.ip_address,
+        ip_pseudonym = %ctx.ip_pseudonym,
         provider = ?provider,
         "OAuth identity creation attempt"
     );
 
+    validate_oauth_callback(&req.code, &req.state, &req.code_verifier)?;
     let auth_method = format!("oauth:{}", provider_str.to_lowercase());
     let primary_identifier = format!("{} Account", provider_display_name(provider));
 
@@ -264,7 +271,12 @@ pub async fn complete_wallet_identity(
     ctx: RequestContext,
     JsonWithErrors(req): JsonWithErrors<CompleteWalletIdentityRequest>,
 ) -> Result<Json<IdentityCreationResponse>, ApiError> {
-    tracing::info!(ip = %ctx.ip_address, "Wallet identity creation attempt");
+    tracing::info!(ip_pseudonym = %ctx.ip_pseudonym, "Wallet identity creation attempt");
+    ensure_optional_max_len(
+        "namespace_name",
+        req.namespace_name.as_deref(),
+        MAX_NAME_LENGTH,
+    )?;
 
     let proof = SignedWalletMessage {
         message: req.message,

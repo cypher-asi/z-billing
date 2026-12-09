@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
+import { Section } from '@/components/Section'
 import { useEmailStatus } from '@/session/useEmailStatus'
 import { ChangePasswordForm } from './ChangePasswordForm'
 
@@ -19,12 +21,13 @@ export function PasswordCard() {
   }
 
   return (
-    <section className="card" aria-labelledby="password-title">
-      <div className="card-header">
-        <h2 id="password-title">Email and password</h2>
-        {!changing && (
+    <Section
+      title="Email and password"
+      actions={
+        !changing && (
           <Button
             variant="secondary"
+            size="sm"
             onClick={() => {
               setDone(false)
               setChanging(true)
@@ -32,8 +35,9 @@ export function PasswordCard() {
           >
             Change password
           </Button>
-        )}
-      </div>
+        )
+      }
+    >
       <p>
         You sign in as <strong>{state.email}</strong>
         {state.verified ? '.' : ' (not verified yet).'}
@@ -41,13 +45,13 @@ export function PasswordCard() {
       {done && <Alert kind="success">Password changed. Your other devices and sessions were signed out.</Alert>}
       {changing && <ChangePasswordForm email={state.email} onDone={onDone} onCancel={() => setChanging(false)} />}
       {!changing && (
-        <p className="muted small">
+        <Text variant="muted" size="sm">
           Forgot it?{' '}
           <Link to="/forgot-password" state={{ email: state.email }}>
             Reset it by email
           </Link>
-        </p>
+        </Text>
       )}
-    </section>
+    </Section>
   )
 }

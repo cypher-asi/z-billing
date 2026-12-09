@@ -128,6 +128,10 @@ impl PostgresBackend {
 
 #[async_trait]
 impl KvBackend for PostgresBackend {
+    fn backend_name(&self) -> &'static str {
+        "postgres"
+    }
+
     async fn get(&self, cf: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
         let query = sqlx::query_scalar::<_, Vec<u8>>(SQL_GET)
             .bind(cf)

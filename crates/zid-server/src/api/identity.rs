@@ -10,6 +10,7 @@ use zid_identity_core::{
     MachineKey, RecoveryRequest, RotationRequest,
 };
 
+use crate::validation::{ensure_max_len, MAX_NAME_LENGTH};
 use crate::{
     error::{ApiError, MapServiceErr},
     extractors::{AuthenticatedUser, JsonWithErrors},
@@ -149,6 +150,7 @@ pub async fn create_identity(
     State(state): State<Arc<AppState>>,
     JsonWithErrors(req): JsonWithErrors<CreateIdentityRequest>,
 ) -> Result<Json<CreateIdentityResponse>, ApiError> {
+    ensure_max_len("namespace_name", &req.namespace_name, MAX_NAME_LENGTH)?;
     let identity_signing_public_key = parse_hex_verifying_key(&req.identity_signing_public_key)?;
     let authorization_signature = parse_hex_signature(&req.authorization_signature)?;
     // The client-provided timestamp is part of the signed message.
@@ -194,11 +196,19 @@ pub async fn get_current_identity(
 }
 
 /// GET /v1/identity/:identity_id
+///
+/// Only the caller's own identity: any other id answers 404 exactly as an
+/// unknown one does, so the endpoint neither reveals other identities'
+/// status, key and age nor whether an id exists.
 pub async fn get_identity(
     State(state): State<Arc<AppState>>,
     Path(identity_id): Path<Uuid>,
-    _auth: AuthenticatedUser,
+    auth: AuthenticatedUser,
 ) -> Result<Json<GetIdentityResponse>, ApiError> {
+    if identity_id != auth.claims.identity_id()? {
+        let not_found = zid_identity_core::IdentityCoreError::NotFound(identity_id);
+        return Err(ApiError::NotFound(not_found.to_string()));
+    }
     get_identity_inner(&state, identity_id).await
 }
 

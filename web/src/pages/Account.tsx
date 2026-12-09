@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Alert } from '@/components/Alert'
 import { Layout } from '@/components/Layout'
+import { PageTitle } from '@/components/PageTitle'
 import { tokenSubject } from '@/lib/jwt'
 import { loadVault, vaultSummary } from '@/session/storage'
 import { useSession } from '@/session/useSession'
@@ -25,7 +26,7 @@ export function Account() {
 
   return (
     <Layout>
-      <h1>Your account</h1>
+      <PageTitle>Your account</PageTitle>
       {welcome && (
         <Alert kind="success">
           Welcome to zid. Your account is ready.

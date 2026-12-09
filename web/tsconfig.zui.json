@@ -1,0 +1,27 @@
+{
+  // The ZUI design system (@cypher-asi/zui) ships TypeScript source, not
+  // declarations, and does not pass the app's stricter flags
+  // (verbatimModuleSyntax, noUncheckedIndexedAccess). This project checks it
+  // under its own flags and emits its declarations; tsconfig.app.json
+  // references it, so the app is type-checked against those declarations and
+  // keeps every strict flag of its own.
+  "compilerOptions": {
+    "composite": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "./node_modules/.tmp/zui-types",
+    "rootDir": "./node_modules/@cypher-asi/zui/src",
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.zui.tsbuildinfo",
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["node_modules/@cypher-asi/zui/src", "types/zui-jsx.d.ts"],
+  "exclude": ["node_modules/@cypher-asi/zui/src/**/*.test.ts", "node_modules/@cypher-asi/zui/src/**/*.test.tsx"]
+}

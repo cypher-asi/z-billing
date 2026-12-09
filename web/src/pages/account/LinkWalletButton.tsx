@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Text } from '@cypher-asi/zui'
 import { ActionError } from '@/components/ActionError'
 import { Button } from '@/components/Button'
 import { linkWallet } from '@/flows/wallet'
@@ -23,7 +24,7 @@ export function LinkWalletButton({ onLinked }: { onLinked: (address: string) => 
       <Button variant="secondary" block busy={busy} disabled={!available} onClick={link}>
         {busy ? 'Waiting for your wallet…' : 'Link Ethereum wallet'}
       </Button>
-      {!available && <p className="muted small">To link a wallet, install a wallet extension such as MetaMask.</p>}
+      {!available && <Text variant="muted" size="sm">To link a wallet, install a wallet extension such as MetaMask.</Text>}
     </div>
   )
 }

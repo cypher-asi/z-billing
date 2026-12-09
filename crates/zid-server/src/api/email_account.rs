@@ -13,6 +13,7 @@ use uuid::Uuid;
 use zid_methods::{ChangePasswordFinishRequest, ChangePasswordInitRequest, IssuedEmailToken};
 use zid_sessions::SessionManager;
 
+use crate::validation::{ensure_max_len, MAX_EMAIL_TOKEN_LENGTH};
 use crate::{
     error::{ApiError, MapServiceErr},
     extractors::{AuthenticatedUser, JsonWithErrors},
@@ -103,6 +104,10 @@ fn decode(field: &str, value: &str) -> Result<Vec<u8>, ApiError> {
         .map_err(|_| ApiError::InvalidRequest(format!("Invalid base64 for {field}")))
 }
 
+fn ensure_token_len(token: &str) -> Result<(), ApiError> {
+    ensure_max_len("token", token, MAX_EMAIL_TOKEN_LENGTH)
+}
+
 fn accepted() -> (StatusCode, Json<StatusResponse>) {
     let body = StatusResponse { status: "accepted" };
     (StatusCode::ACCEPTED, Json(body))
@@ -129,6 +134,7 @@ pub async fn verify_email(
     State(state): State<Arc<AppState>>,
     JsonWithErrors(req): JsonWithErrors<TokenRequest>,
 ) -> Result<Json<VerifyEmailResponse>, ApiError> {
+    ensure_token_len(&req.token)?;
     let verified = state
         .auth_service
         .verify_email(&req.token)
@@ -195,6 +201,7 @@ pub async fn password_reset_init(
     State(state): State<Arc<AppState>>,
     JsonWithErrors(req): JsonWithErrors<ResetInitRequest>,
 ) -> Result<Json<RegistrationResponseBody>, ApiError> {
+    ensure_token_len(&req.token)?;
     let registration_request = decode("registration_request", &req.registration_request)?;
     let response = state
         .auth_service
@@ -212,6 +219,7 @@ pub async fn password_reset_finish(
     State(state): State<Arc<AppState>>,
     JsonWithErrors(req): JsonWithErrors<ResetFinishRequest>,
 ) -> Result<Json<StatusResponse>, ApiError> {
+    ensure_token_len(&req.token)?;
     let registration_upload = decode("registration_upload", &req.registration_upload)?;
     let identity_id = state
         .auth_service

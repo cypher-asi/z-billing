@@ -35,6 +35,18 @@ impl EncryptedStorage {
         }
     }
 
+    /// Wrap `backend` with an existing codec (the RocksDB opener shares its
+    /// codec with the migration that ran before).
+    #[cfg(feature = "rocksdb")]
+    pub(crate) fn with_codec(backend: Arc<dyn KvBackend>, codec: Arc<RecordCodec>) -> Self {
+        Self { backend, codec }
+    }
+
+    /// Name of the backend underneath, for logs and diagnostics.
+    pub fn backend_name(&self) -> &'static str {
+        self.backend.backend_name()
+    }
+
     /// Non-persistent in-memory storage.
     pub fn in_memory(cipher: StorageCipher) -> Self {
         Self::new(Arc::new(MemoryBackend::new()), cipher)
