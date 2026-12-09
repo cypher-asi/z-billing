@@ -18,6 +18,8 @@ pub mod types;
 pub mod webhook;
 
 pub use errors::{Error, Result};
-pub use service::{has_event_scope, should_deliver_event, IntegrationsService};
+pub use service::{
+    has_event_scope, should_deliver_event, IntegrationsCleanupStats, IntegrationsService,
+};
 pub use traits::Integrations;
 pub use types::*;

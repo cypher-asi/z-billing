@@ -219,20 +219,15 @@ impl<S: Storage + 'static> IntegrationsService<S> {
         Ok(())
     }
 
-    /// Clean up old webhook delivery logs
-    ///
-    /// Removes:
-    /// - Abandoned webhooks older than 30 days
-    /// - Successful deliveries older than 30 days
+    /// Apply a 30-day retention ([`Self::cleanup_expired`]) to delivery logs,
+    /// events and dedup markers; returns the number of delivery logs removed.
     pub async fn cleanup_old_webhooks(&self) -> Result<usize> {
-        let _cutoff = current_timestamp() - (30 * 24 * 3600); // 30 days ago
-        let deleted = 0;
-
-        // Note: This is a placeholder implementation
-        // In production, would need Storage trait support for prefix scanning
-        // and would iterate through all webhook delivery logs
-
-        Ok(deleted)
+        const RETENTION_SECS: u64 = 30 * 24 * 3600;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(50);
+        let stats = self
+            .cleanup_expired(current_timestamp(), deadline, RETENTION_SECS)
+            .await?;
+        Ok(stats.webhook_logs_removed)
     }
 
     /// Get webhook queue size (for monitoring)

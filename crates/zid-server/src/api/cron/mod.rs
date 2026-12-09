@@ -1,18 +1,26 @@
-//! Cleanup trigger for Vercel Cron Jobs.
+//! Maintenance triggers for Vercel Cron Jobs.
 //!
-//! Serverless instances do not live long enough to run the in-process cleanup
-//! loop, so on Vercel a cron job (see `vercel.json`) calls `GET /cron/cleanup`
-//! on a schedule. Vercel sends `Authorization: Bearer <CRON_SECRET>`.
+//! Serverless instances do not live long enough to run in-process timers, so
+//! on Vercel cron jobs (see `vercel.json`) call these routes on a schedule:
 //!
-//! Invariant: while `CRON_SECRET` is unset or empty the endpoint refuses every
-//! request, so it is never open by accident.
+//! - `GET /cron/cleanup`: removes expired rows of every family, paged and
+//!   bounded by `CLEANUP_BUDGET_SECS` (see [`maintenance`]).
+//! - `GET /cron/rotate-signing-key`: rotates the JWT signing key once it is
+//!   `SIGNING_KEY_ROTATION_DAYS` old; idempotent, so a daily trigger is safe.
+//!
+//! Vercel sends `Authorization: Bearer <CRON_SECRET>`. Hosts without
+//! `CRON_SECRET` run the same jobs from an in-process loop instead.
+//!
+//! Invariant: while `CRON_SECRET` is unset or empty the routes refuse every
+//! request, so they are never open by accident.
+
+pub mod maintenance;
 
 use axum::{
     extract::State,
     http::{header::AUTHORIZATION, HeaderMap},
     Json,
 };
-use serde::Serialize;
 use std::sync::Arc;
 
 use crate::{error::ApiError, state::AppState};
@@ -20,54 +28,36 @@ use crate::{error::ApiError, state::AppState};
 /// Environment variable holding the shared secret Vercel Cron sends.
 pub const CRON_SECRET_ENV: &str = "CRON_SECRET";
 
-/// Counts of expired entries removed by one cleanup run.
-#[derive(Debug, Serialize)]
-pub struct CleanupResponse {
-    nonces_removed: usize,
-    challenges_removed: usize,
-    oauth_states_removed: usize,
-    opaque_login_states_removed: usize,
-    wallet_nonces_removed: usize,
-    email_tokens_removed: usize,
-    rate_limit_rows_removed: usize,
-    duration_ms: u64,
-}
-
-impl From<zid_methods::CleanupStats> for CleanupResponse {
-    fn from(stats: zid_methods::CleanupStats) -> Self {
-        Self {
-            nonces_removed: stats.nonces_removed,
-            challenges_removed: stats.challenges_removed,
-            oauth_states_removed: stats.oauth_states_removed,
-            opaque_login_states_removed: stats.opaque_login_states_removed,
-            wallet_nonces_removed: stats.wallet_nonces_removed,
-            email_tokens_removed: stats.email_tokens_removed,
-            rate_limit_rows_removed: stats.rate_limit_rows_removed,
-            duration_ms: stats.duration_ms,
-        }
-    }
-}
-
-/// Run one cleanup of expired nonces, challenges, OAuth and OPAQUE login states.
+/// Run one cleanup of every family (see [`maintenance::run_cleanup`]).
 ///
 /// `CRON_SECRET` is read per request so a rotated secret applies without a
 /// restart of a long-lived self-hosted process.
 pub async fn cleanup(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-) -> Result<Json<CleanupResponse>, ApiError> {
+) -> Result<Json<maintenance::CleanupResponse>, ApiError> {
+    authorize(&headers)?;
+    let settings = maintenance::MaintenanceSettings::from_env();
+    Ok(Json(maintenance::run_cleanup(&state, &settings).await?))
+}
+
+/// Rotate the signing key if it is due (see [`maintenance::run_rotation`]).
+pub async fn rotate_signing_key(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<maintenance::RotationResponse>, ApiError> {
+    authorize(&headers)?;
+    let settings = maintenance::MaintenanceSettings::from_env();
+    Ok(Json(maintenance::run_rotation(&state, &settings).await?))
+}
+
+fn authorize(headers: &HeaderMap) -> Result<(), ApiError> {
     let secret = std::env::var(CRON_SECRET_ENV).ok();
-    if !is_authorized(&headers, secret.as_deref()) {
-        return Err(ApiError::Unauthorized);
+    if is_authorized(headers, secret.as_deref()) {
+        Ok(())
+    } else {
+        Err(ApiError::Unauthorized)
     }
-
-    let stats = state
-        .auth_service
-        .cleanup_expired_data()
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("cron cleanup failed: {e}")))?;
-
-    Ok(Json(stats.into()))
 }
 
 /// True when the request carries `Bearer <secret>` and a non-empty secret is configured.

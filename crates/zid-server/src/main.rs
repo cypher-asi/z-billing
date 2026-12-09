@@ -157,7 +157,7 @@ fn init_tracing() {
 ///
 /// With `CRON_SECRET` set (Vercel), instances are short-lived and the cron job
 /// calls `GET /cron/cleanup`; a timer loop per instance would only burn CPU.
-fn start_cleanup(state: &AppState) {
+fn start_cleanup(state: &Arc<AppState>) {
     let cron_owns_cleanup = std::env::var(CRON_SECRET_ENV).is_ok_and(|s| !s.is_empty());
     if cron_owns_cleanup {
         tracing::info!("{CRON_SECRET_ENV} set: cleanup runs on GET /cron/cleanup");

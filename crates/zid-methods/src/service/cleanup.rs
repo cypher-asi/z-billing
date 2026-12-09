@@ -6,10 +6,12 @@
 //! - Expired challenges
 
 use crate::errors::*;
+use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 use zid_crypto::current_timestamp;
 use zid_identity_core::IdentityCore;
 use zid_policy::PolicyEngine;
+use zid_storage::sweep::{sweep, SweepReport};
 use zid_storage::Storage;
 
 use super::{
@@ -18,9 +20,6 @@ use super::{
 
 /// Default cleanup interval in seconds (5 minutes)
 pub const DEFAULT_CLEANUP_INTERVAL_SECS: u64 = 300;
-
-/// Maximum number of entries to process per cleanup run
-const MAX_ENTRIES_PER_RUN: usize = 10_000;
 
 /// Cleanup statistics
 #[derive(Debug, Clone, Default)]
@@ -41,6 +40,8 @@ pub struct CleanupStats {
     pub rate_limit_rows_removed: usize,
     /// Total duration of cleanup in milliseconds
     pub duration_ms: u64,
+    /// `false` when the deadline stopped the run before every family was done
+    pub complete: bool,
 }
 
 impl<I, P, S> AuthMethodsService<I, P, S>
@@ -49,203 +50,118 @@ where
     P: PolicyEngine,
     S: Storage,
 {
-    /// Perform cleanup of expired data.
-    ///
-    /// This method should be called periodically (e.g., every 5 minutes) to
-    /// remove expired entries and prevent unbounded growth of:
-    /// - Used nonces (stored for replay attack prevention)
-    /// - Expired challenges
-    /// - Expired OAuth states
-    ///
-    /// # Returns
-    ///
-    /// Statistics about what was cleaned up
+    /// Perform cleanup of expired data with a generous deadline (the
+    /// in-process loop and tests); see [`Self::cleanup_expired_data_until`].
     pub async fn cleanup_expired_data(&self) -> Result<CleanupStats> {
-        let start = std::time::Instant::now();
-        let current_time = current_timestamp();
+        let deadline = Instant::now() + Duration::from_secs(DEFAULT_CLEANUP_INTERVAL_SECS);
+        self.cleanup_expired_data_until(deadline).await
+    }
 
-        debug!(
-            "Starting cleanup of expired data at timestamp {}",
-            current_time
-        );
+    /// Remove expired used nonces, challenges, OAuth and OPAQUE login
+    /// states, wallet nonces and email tokens, page by page, until every
+    /// family is done or `deadline` passes. Work left over is picked up by
+    /// the next run (`complete` is then `false`).
+    pub async fn cleanup_expired_data_until(&self, deadline: Instant) -> Result<CleanupStats> {
+        let start = Instant::now();
+        let now = current_timestamp();
+        debug!("Starting cleanup of expired data at timestamp {}", now);
 
-        let nonces_removed = self.cleanup_expired_nonces(current_time).await?;
-        let challenges_removed = self.cleanup_expired_challenges(current_time).await?;
-        let oauth_states_removed = self.cleanup_expired_oauth_states(current_time).await?;
-        let opaque_login_states_removed = self
-            .cleanup_expired_opaque_login_states(current_time)
-            .await?;
-        let wallet_nonces_removed = self.cleanup_expired_wallet_nonces(current_time).await?;
-        let email_tokens_removed = self.cleanup_expired_email_tokens(current_time).await?;
-        let rate_limit_rows_removed = self.cleanup_rate_limit_rows(current_time).await?;
-
-        let duration_ms = start.elapsed().as_millis() as u64;
+        let nonces = self.sweep_used_nonces(now, deadline).await?;
+        let challenges = self.sweep_challenges(now, deadline).await?;
+        let oauth_states = self.sweep_oauth_states(now, deadline).await?;
+        let opaque_states = self.sweep_opaque_login_states(now, deadline).await?;
+        // These families are small and short-lived; they are read whole.
+        let small_done = Instant::now() < deadline;
+        let (wallet_nonces_removed, email_tokens_removed, rate_limit_rows_removed) = if small_done {
+            (
+                self.cleanup_expired_wallet_nonces(now).await?,
+                self.cleanup_expired_email_tokens(now).await?,
+                self.cleanup_rate_limit_rows(now).await?,
+            )
+        } else {
+            (0, 0, 0)
+        };
 
         let stats = CleanupStats {
-            nonces_removed,
-            challenges_removed,
-            oauth_states_removed,
-            opaque_login_states_removed,
+            nonces_removed: nonces.removed,
+            challenges_removed: challenges.removed,
+            oauth_states_removed: oauth_states.removed,
+            opaque_login_states_removed: opaque_states.removed,
             wallet_nonces_removed,
             email_tokens_removed,
             rate_limit_rows_removed,
-            duration_ms,
+            duration_ms: start.elapsed().as_millis() as u64,
+            complete: nonces.complete
+                && challenges.complete
+                && oauth_states.complete
+                && opaque_states.complete
+                && small_done,
         };
-        log_cleanup(&stats);
+        log_stats(&stats);
         Ok(stats)
     }
 
-    /// Clean up expired used nonces.
-    ///
-    /// Nonces are stored with their expiry timestamp as the value.
-    /// This method scans for nonces whose expiry has passed.
-    async fn cleanup_expired_nonces(&self, current_time: u64) -> Result<usize> {
-        let entries: Vec<(Vec<u8>, u64)> = self
-            .storage
-            .scan_all(CF_USED_NONCES)
-            .await
-            .map_err(AuthMethodsError::Storage)?;
-
-        let mut removed = 0;
-        let mut batch = self.storage.batch();
-
-        for (key, expiry_time) in entries.into_iter().take(MAX_ENTRIES_PER_RUN) {
-            if current_time > expiry_time {
-                // Use raw delete since we have the key bytes directly
-                if let Err(e) = batch.delete_raw(CF_USED_NONCES, key.clone()) {
-                    warn!("Failed to queue nonce deletion: {}", e);
-                    continue;
-                }
-                removed += 1;
-            }
-        }
-
-        if removed > 0 {
-            batch.commit().await.map_err(AuthMethodsError::Storage)?;
-            debug!("Removed {} expired nonces", removed);
-        } else {
-            batch.rollback();
-        }
-
-        Ok(removed)
+    /// Used nonces store their expiry timestamp as the value.
+    async fn sweep_used_nonces(&self, now: u64, deadline: Instant) -> Result<SweepReport> {
+        let report = sweep(
+            &*self.storage,
+            CF_USED_NONCES,
+            deadline,
+            |_, expiry: &u64| (now > *expiry).then(Vec::new),
+        );
+        report.await.map_err(AuthMethodsError::Storage)
     }
 
-    /// Clean up expired challenges.
-    ///
-    /// Challenges have an `exp` field indicating their expiry time.
-    async fn cleanup_expired_challenges(&self, current_time: u64) -> Result<usize> {
+    async fn sweep_challenges(&self, now: u64, deadline: Instant) -> Result<SweepReport> {
         use zid_crypto::Challenge;
-
-        let entries: Vec<(Vec<u8>, Challenge)> = self
-            .storage
-            .scan_all(CF_CHALLENGES)
-            .await
-            .map_err(AuthMethodsError::Storage)?;
-
-        let mut removed = 0;
-        let mut batch = self.storage.batch();
-
-        for (key, challenge) in entries.into_iter().take(MAX_ENTRIES_PER_RUN) {
-            if current_time > challenge.exp {
-                if let Err(e) = batch.delete_raw(CF_CHALLENGES, key.clone()) {
-                    warn!("Failed to queue challenge deletion: {}", e);
-                    continue;
-                }
-                removed += 1;
-            }
-        }
-
-        if removed > 0 {
-            batch.commit().await.map_err(AuthMethodsError::Storage)?;
-            debug!("Removed {} expired challenges", removed);
-        } else {
-            batch.rollback();
-        }
-
-        Ok(removed)
+        let report = sweep(
+            &*self.storage,
+            CF_CHALLENGES,
+            deadline,
+            |_, c: &Challenge| (now > c.exp).then(Vec::new),
+        );
+        report.await.map_err(AuthMethodsError::Storage)
     }
 
-    /// Clean up expired OAuth states.
-    ///
-    /// OAuth states have a `created_at` field and expire after 10 minutes.
     /// Rows are read through [`OAuthStateExpiry`], so rows from before and
     /// after the PKCE fields were added are both removed.
-    async fn cleanup_expired_oauth_states(&self, current_time: u64) -> Result<usize> {
+    async fn sweep_oauth_states(&self, now: u64, deadline: Instant) -> Result<SweepReport> {
         use super::oauth_state::OAUTH_STATE_TTL_SECS;
-
-        let entries: Vec<(Vec<u8>, OAuthStateExpiry)> = self
-            .storage
-            .scan_all(CF_OAUTH_STATES)
-            .await
-            .map_err(AuthMethodsError::Storage)?;
-
-        let mut removed = 0;
-        let mut batch = self.storage.batch();
-
-        for (key, state) in entries.into_iter().take(MAX_ENTRIES_PER_RUN) {
-            if current_time > state.created_at + OAUTH_STATE_TTL_SECS {
-                if let Err(e) = batch.delete_raw(CF_OAUTH_STATES, key.clone()) {
-                    warn!("Failed to queue OAuth state deletion: {}", e);
-                    continue;
-                }
-                removed += 1;
-            }
-        }
-
-        if removed > 0 {
-            batch.commit().await.map_err(AuthMethodsError::Storage)?;
-            debug!("Removed {} expired OAuth states", removed);
-        } else {
-            batch.rollback();
-        }
-
-        Ok(removed)
+        let report = sweep(
+            &*self.storage,
+            CF_OAUTH_STATES,
+            deadline,
+            |_, state: &OAuthStateExpiry| {
+                (now > state.created_at + OAUTH_STATE_TTL_SECS).then(Vec::new)
+            },
+        );
+        report.await.map_err(AuthMethodsError::Storage)
     }
 
-    /// Clean up expired OPAQUE login states (60-second TTL).
-    async fn cleanup_expired_opaque_login_states(&self, current_time: u64) -> Result<usize> {
+    /// OPAQUE login states live for 60 seconds.
+    async fn sweep_opaque_login_states(&self, now: u64, deadline: Instant) -> Result<SweepReport> {
         use zid_crypto::{OpaqueLoginState, OPAQUE_LOGIN_STATE_TTL_SECS};
-
-        let entries: Vec<(Vec<u8>, OpaqueLoginState)> = self
-            .storage
-            .scan_all(CF_OPAQUE_LOGIN_STATE)
-            .await
-            .map_err(AuthMethodsError::Storage)?;
-
-        let mut removed = 0;
-        let mut batch = self.storage.batch();
-
-        for (key, state) in entries.into_iter().take(MAX_ENTRIES_PER_RUN) {
-            if current_time > state.created_at + OPAQUE_LOGIN_STATE_TTL_SECS {
-                if let Err(e) = batch.delete_raw(CF_OPAQUE_LOGIN_STATE, key.clone()) {
-                    warn!("Failed to queue OPAQUE login state deletion: {}", e);
-                    continue;
-                }
-                removed += 1;
-            }
-        }
-
-        if removed > 0 {
-            batch.commit().await.map_err(AuthMethodsError::Storage)?;
-            debug!("Removed {} expired OPAQUE login states", removed);
-        } else {
-            batch.rollback();
-        }
-
-        Ok(removed)
+        let report = sweep(
+            &*self.storage,
+            CF_OPAQUE_LOGIN_STATE,
+            deadline,
+            |_, state: &OpaqueLoginState| {
+                (now > state.created_at + OPAQUE_LOGIN_STATE_TTL_SECS).then(Vec::new)
+            },
+        );
+        report.await.map_err(AuthMethodsError::Storage)
     }
 }
 
-fn log_cleanup(stats: &CleanupStats) {
-    let has_removals = stats.nonces_removed > 0
-        || stats.challenges_removed > 0
-        || stats.oauth_states_removed > 0
-        || stats.opaque_login_states_removed > 0
-        || stats.wallet_nonces_removed > 0
-        || stats.email_tokens_removed > 0
-        || stats.rate_limit_rows_removed > 0;
-
-    if has_removals {
+fn log_stats(stats: &CleanupStats) {
+    let removed = stats.nonces_removed
+        + stats.challenges_removed
+        + stats.oauth_states_removed
+        + stats.opaque_login_states_removed
+        + stats.wallet_nonces_removed
+        + stats.email_tokens_removed
+        + stats.rate_limit_rows_removed;
+    if removed > 0 || !stats.complete {
         info!(
             nonces = stats.nonces_removed,
             challenges = stats.challenges_removed,
@@ -255,6 +171,7 @@ fn log_cleanup(stats: &CleanupStats) {
             email_tokens = stats.email_tokens_removed,
             rate_limit_rows = stats.rate_limit_rows_removed,
             duration_ms = stats.duration_ms,
+            complete = stats.complete,
             "Cleanup completed"
         );
     } else {

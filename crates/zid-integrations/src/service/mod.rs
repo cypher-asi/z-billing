@@ -1,7 +1,10 @@
 //! Integrations service implementation.
 
+mod retention;
 mod sse;
 mod webhooks;
+
+pub use retention::IntegrationsCleanupStats;
 
 use crate::traits::Integrations;
 use crate::types::*;

@@ -74,6 +74,7 @@ mod key_migration;
 mod rocksdb_impl;
 #[cfg(feature = "rocksdb")]
 mod rocksdb_open;
+pub mod sweep;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod traits;
