@@ -143,6 +143,14 @@ pub enum AuthMethodsError {
     #[error("OAuth link has been revoked")]
     OAuthLinkRevoked,
 
+    /// The provider account is already linked to a different identity
+    #[error("OAuth account already linked to another identity")]
+    OAuthAccountLinkedElsewhere,
+
+    /// The provider has no client credentials configured on this server
+    #[error("OAuth provider {0} is not configured")]
+    OAuthProviderNotConfigured(String),
+
     // OIDC-specific errors
     /// Missing ID token in response
     #[error("Missing ID token in OAuth response")]

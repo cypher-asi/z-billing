@@ -1,177 +1,108 @@
-//! OAuth 2.0 and OIDC authentication methods.
+//! OAuth 2.0 and OIDC sign-in, sign-up and account linking.
+//!
+//! Every flow starts with a state bound to its purpose and a PKCE verifier
+//! held by the browser (see `oauth_state`). Sign-in never links an account
+//! to an existing identity: it signs in through an existing link or creates
+//! a new identity. Linking only attaches an account to the identity that
+//! started the link flow, and never moves a link away from another identity.
 
 use crate::{errors::*, oauth::*, types::*};
-use tracing::{info, warn};
+use tracing::info;
 use uuid::Uuid;
-use zid_crypto::{blake3_hash, current_timestamp};
-use zid_identity_core::{Identity, IdentityCore, IdentityStatus};
-use zid_policy::{Operation, PolicyContext, PolicyEngine, Verdict};
+use zid_crypto::current_timestamp;
+use zid_identity_core::IdentityCore;
+use zid_policy::{Operation, PolicyEngine, Verdict};
 use zid_storage::Storage;
 
-use super::{
-    AuthMethodsService, OAuthProviderConfig, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY,
-    CF_OAUTH_STATES,
-};
+use super::oauth_state::{state_hash_for_log, OAuthFlow};
+use super::{AuthMethodsService, OAuthProviderConfig, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
 where
-    I: IdentityCore,
-    P: PolicyEngine,
-    S: Storage,
+    I: IdentityCore + 'static,
+    P: PolicyEngine + 'static,
+    S: Storage + 'static,
 {
-    /// Initiate OAuth flow for an identity.
-    ///
-    /// # Arguments
-    ///
-    /// * `identity_id` - The identity to link the OAuth provider to
-    /// * `provider` - The OAuth provider to use
-    ///
-    /// # Returns
-    ///
-    /// OAuth initiate response with authorization URL and state
+    /// Start linking `provider` to `identity_id` (authenticated caller).
     pub(super) async fn oauth_initiate(
         &self,
         identity_id: Uuid,
         provider: OAuthProvider,
     ) -> Result<OAuthInitiateResponse> {
-        info!(
-            identity_id = %identity_id,
-            provider = ?provider,
-            "Initiating OAuth link flow"
-        );
-
-        // Verify identity exists and is not frozen
-        let identity = self.identity_core.get_identity(identity_id).await?;
-        if identity.status == IdentityStatus::Frozen {
-            return Err(AuthMethodsError::IdentityFrozen {
-                identity_id,
-                reason: identity.frozen_reason,
-            });
-        }
-
-        self.oauth_initiate_internal(Some(identity_id), provider)
+        info!(identity_id = %identity_id, provider = ?provider, "Initiating OAuth link flow");
+        self.load_active_identity(identity_id).await?;
+        self.start_oauth_flow(OAuthFlow::Link(identity_id), provider)
             .await
     }
 
-    /// Initiate OAuth login flow without requiring an existing identity.
+    /// Start signing in (or signing up) with `provider`.
     pub(super) async fn oauth_initiate_login(
         &self,
         provider: OAuthProvider,
     ) -> Result<OAuthInitiateResponse> {
         info!(provider = ?provider, "Initiating OAuth login flow");
-        self.oauth_initiate_internal(None, provider).await
+        self.start_oauth_flow(OAuthFlow::SignIn, provider).await
     }
 
-    async fn oauth_initiate_internal(
+    async fn start_oauth_flow(
         &self,
-        identity_id: Option<Uuid>,
+        flow: OAuthFlow,
         provider: OAuthProvider,
     ) -> Result<OAuthInitiateResponse> {
-        let (state, nonce, oauth_state) = self.build_oauth_state(identity_id, provider);
-
-        self.storage
-            .put(CF_OAUTH_STATES, &state, &oauth_state)
-            .await?;
-
-        let provider_config = self.get_provider_config(provider)?;
-        let config = self.build_oauth_config(provider, provider_config)?;
-        let auth_url = self.build_auth_url(provider, &config, &state, &nonce)?;
+        // Fail before storing anything when the provider is unavailable.
+        let config = self.oauth_config(provider)?;
+        let started = self.create_oauth_state(flow, provider).await?;
+        let auth_url = build_provider_auth_url(&config, &started.stored)?;
 
         info!(
             provider = ?provider,
-            state_hash = %state_hash_for_log(&state),
+            state_hash = %state_hash_for_log(&started.stored.state),
             "OAuth flow initiated"
         );
 
-        Ok(OAuthInitiateResponse { auth_url, state })
+        Ok(OAuthInitiateResponse {
+            auth_url,
+            state: started.stored.state,
+            code_verifier: started.code_verifier,
+        })
     }
 
-    fn build_oauth_state(
-        &self,
-        identity_id: Option<Uuid>,
-        provider: OAuthProvider,
-    ) -> (String, String, OAuthState) {
-        let state = hex::encode(rand::random::<[u8; 32]>());
-        let nonce = generate_oidc_nonce();
-        let oauth_state = OAuthState {
-            state: state.clone(),
-            nonce: nonce.clone(),
-            identity_id,
-            provider,
-            created_at: current_timestamp(),
-            expires_at: current_timestamp() + 600,
-            used: false,
-        };
-
-        (state, nonce, oauth_state)
-    }
-
-    fn build_auth_url(
-        &self,
-        provider: OAuthProvider,
-        config: &OAuthConfig,
-        state: &str,
-        nonce: &str,
-    ) -> Result<String> {
-        if provider == OAuthProvider::Google {
-            build_auth_url_with_nonce(config, state, nonce)
-        } else {
-            OAuthClient::new().build_auth_url(config, state)
-        }
-    }
-
-    /// Complete OAuth flow (for linking only, without authentication).
-    ///
-    /// # Arguments
-    ///
-    /// * `identity_id` - The identity to link to
-    /// * `request` - OAuth complete request with authorization code and state
-    ///
-    /// # Returns
-    ///
-    /// The OAuth link ID
+    /// Complete a link flow started by `identity_id`.
     pub(super) async fn oauth_complete(
         &self,
         identity_id: Uuid,
         request: OAuthCompleteRequest,
     ) -> Result<Uuid> {
+        let profile = self
+            .finish_oauth_exchange(&request, OAuthFlow::Link(identity_id))
+            .await?;
         let link = self
-            .oauth_complete_internal(&request, Some(identity_id))
+            .link_oauth_account(identity_id, request.provider, profile)
             .await?;
         Ok(link.link_id)
     }
 
-    /// Authenticate using OAuth.
-    ///
-    /// # Arguments
-    ///
-    /// * `request` - OAuth complete request with authorization code and state
-    ///
-    /// # Returns
-    ///
-    /// Authentication result with identity and machine information
+    /// Complete a sign-in flow; creates the identity on first sign-in.
     pub(super) async fn authenticate_oauth(
         &self,
         request: OAuthCompleteRequest,
         ip_address: String,
         user_agent: String,
     ) -> Result<AuthResult> {
-        info!(
-            provider = ?request.provider,
-            "Authenticating with OAuth provider"
-        );
+        info!(provider = ?request.provider, "Authenticating with OAuth provider");
 
-        let link = self.oauth_complete_internal(&request, None).await?;
-        let identity = self.load_active_identity(link.identity_id).await?;
-        let machine_id = self.create_virtual_machine(link.identity_id).await?;
+        let profile = self
+            .finish_oauth_exchange(&request, OAuthFlow::SignIn)
+            .await?;
+        let (identity_id, created_machine_id) =
+            self.sign_in_or_sign_up(request.provider, &profile).await?;
+        let identity = self.load_active_identity(identity_id).await?;
+        let machine_id = match created_machine_id {
+            Some(machine_id) => machine_id,
+            None => self.create_virtual_machine(identity_id).await?,
+        };
         let decision = self
-            .evaluate_oauth_login(
-                &identity,
-                link.identity_id,
-                machine_id,
-                ip_address,
-                user_agent,
-            )
+            .evaluate_oauth_login(&identity, identity_id, machine_id, ip_address, user_agent)
             .await?;
 
         if decision.verdict != Verdict::Allow {
@@ -179,38 +110,22 @@ where
         }
 
         self.policy
-            .record_attempt(link.identity_id, Operation::Login, true)
+            .record_attempt(identity_id, Operation::Login, true)
             .await?;
 
-        info!(
-            "OAuth authentication successful for identity {}",
-            link.identity_id
-        );
+        info!(identity_id = %identity_id, "OAuth authentication successful");
 
-        Ok(self.build_oauth_auth_result(&identity, link.identity_id, machine_id))
+        Ok(self.build_oauth_auth_result(&identity, identity_id, machine_id))
     }
 
     /// Revoke an OAuth link for an identity.
-    ///
-    /// # Arguments
-    ///
-    /// * `identity_id` - The identity to revoke the link for
-    /// * `provider` - The OAuth provider to revoke
-    ///
-    /// # Returns
-    ///
-    /// `Ok(())` if successful, error otherwise
     pub(super) async fn revoke_oauth_link(
         &self,
         identity_id: Uuid,
         provider: OAuthProvider,
     ) -> Result<()> {
-        info!(
-            "Revoking OAuth link for identity {} provider {:?}",
-            identity_id, provider
-        );
+        info!(identity_id = %identity_id, provider = ?provider, "Revoking OAuth link");
 
-        // Find link by identity and provider
         let identity_index_key = format!("{}:{}", identity_id, provider.as_str());
         let link_id: Uuid = self
             .storage
@@ -218,7 +133,6 @@ where
             .await?
             .ok_or_else(|| AuthMethodsError::Other("OAuth link not found".to_string()))?;
 
-        // Get the link
         let link_key = format!("{}:{}", provider.as_str(), link_id);
         let mut link: OAuthLink = self
             .storage
@@ -226,226 +140,142 @@ where
             .await?
             .ok_or_else(|| AuthMethodsError::Other("OAuth link not found".to_string()))?;
 
-        // Mark as revoked
         link.revoked = true;
         link.revoked_at = Some(current_timestamp());
-
-        // Update link
         self.storage.put(CF_OAUTH_LINKS, &link_key, &link).await?;
 
-        info!("OAuth link revoked for identity {}", identity_id);
-
+        info!(identity_id = %identity_id, "OAuth link revoked");
         Ok(())
     }
 
-    /// Internal helper to complete OAuth flow and create/update link.
-    pub(super) async fn oauth_complete_internal(
+    /// Consume the state for `flow`, exchange the code and read the account.
+    async fn finish_oauth_exchange(
         &self,
         request: &OAuthCompleteRequest,
-        expected_identity_id: Option<Uuid>,
-    ) -> Result<OAuthLink> {
+        flow: OAuthFlow,
+    ) -> Result<OAuthProfile> {
         info!(
             provider = ?request.provider,
             state_hash = %state_hash_for_log(&request.state),
             "Completing OAuth flow"
         );
 
-        // Step 1: Verify and consume state
-        let oauth_state = self
-            .verify_oauth_state(request, expected_identity_id)
+        let state = self.consume_oauth_state(request, flow).await?;
+        let config = self.oauth_config(request.provider)?;
+        let tokens = OAuthClient::new()
+            .exchange_code(&config, &request.code, &request.code_verifier)
             .await?;
-
-        // Step 2: Get OAuth config
-        let provider_config = self.get_provider_config(request.provider)?;
-        let config = self.build_oauth_config(request.provider, provider_config)?;
-
-        // Step 3: Exchange authorization code for tokens
-        let token_response = self.exchange_oauth_code(&config, &request.code).await?;
-
-        // Step 4: Get user info and create/update link
-        let link = self
-            .create_or_update_oauth_link(request, &oauth_state, &config, &token_response)
-            .await?;
-
-        Ok(link)
+        self.fetch_oauth_profile(request.provider, &state, &config, &tokens)
+            .await
     }
 
-    /// Verify and consume OAuth state (helper for oauth_complete_internal).
-    async fn verify_oauth_state(
+    /// Read the provider account: ID token for OIDC, user info otherwise.
+    async fn fetch_oauth_profile(
         &self,
-        request: &OAuthCompleteRequest,
-        expected_identity_id: Option<Uuid>,
-    ) -> Result<OAuthState> {
-        let oauth_state: OAuthState = self
-            .storage
-            .get(CF_OAUTH_STATES, &request.state)
-            .await?
-            .ok_or(AuthMethodsError::OAuthStateInvalid)?;
-
-        if oauth_state.used {
-            warn!(
-                provider = ?request.provider,
-                state_hash = %state_hash_for_log(&request.state),
-                "OAuth state already used"
-            );
-            return Err(AuthMethodsError::OAuthStateInvalid);
-        }
-
-        if oauth_state.expires_at < current_timestamp() {
-            warn!(
-                provider = ?request.provider,
-                state_hash = %state_hash_for_log(&request.state),
-                "OAuth state expired"
-            );
-            let _ = self.storage.delete(CF_OAUTH_STATES, &request.state).await;
-            return Err(AuthMethodsError::OAuthStateInvalid);
-        }
-
-        if oauth_state.provider != request.provider {
-            warn!("OAuth provider mismatch");
-            return Err(AuthMethodsError::OAuthStateInvalid);
-        }
-
-        if let Some(expected_identity_id) = expected_identity_id {
-            if oauth_state.identity_id != Some(expected_identity_id) {
-                warn!(
-                    provider = ?request.provider,
-                    state_hash = %state_hash_for_log(&request.state),
-                    "OAuth state identity mismatch"
-                );
-                return Err(AuthMethodsError::OAuthStateInvalid);
-            }
-        }
-
-        // SECURITY FIX: Delete state immediately after retrieving it
-        self.storage.delete(CF_OAUTH_STATES, &request.state).await?;
-
-        Ok(oauth_state)
-    }
-
-    /// Exchange authorization code for tokens (helper for oauth_complete_internal).
-    async fn exchange_oauth_code(
-        &self,
+        provider: OAuthProvider,
+        state: &OAuthState,
         config: &OAuthConfig,
-        code: &str,
-    ) -> Result<OAuthTokenResponse> {
-        let oauth_client = OAuthClient::new();
-        oauth_client.exchange_code(config, code).await
-    }
-
-    /// Create or update OAuth link (helper for oauth_complete_internal).
-    async fn create_or_update_oauth_link(
-        &self,
-        request: &OAuthCompleteRequest,
-        oauth_state: &OAuthState,
-        config: &OAuthConfig,
-        token_response: &OAuthTokenResponse,
-    ) -> Result<OAuthLink> {
-        let (provider_user_id, provider_email, email_verified, display_name) = self
-            .get_oauth_user_info(request, oauth_state, config, token_response)
-            .await?;
-
-        let link_key = format!("{}:{}", request.provider.as_str(), provider_user_id);
-        if let Some(updated_link) = self.update_existing_oauth_link(&link_key).await? {
-            return Ok(updated_link);
-        }
-
-        let identity_id = self.require_oauth_identity_id(oauth_state)?;
-        let link = self.build_new_oauth_link(
-            request.provider,
-            identity_id,
-            provider_user_id,
-            provider_email,
-            email_verified,
-            display_name,
-        );
-
-        self.store_oauth_link(&link_key, &link).await?;
-        self.store_oauth_identity_index(identity_id, request.provider, link.link_id)
-            .await?;
-
-        info!(
-            "OAuth link created: {} for identity {}",
-            link.link_id, identity_id
-        );
-
-        Ok(link)
-    }
-
-    /// Get OAuth user info from provider (helper for create_or_update_oauth_link).
-    async fn get_oauth_user_info(
-        &self,
-        request: &OAuthCompleteRequest,
-        oauth_state: &OAuthState,
-        config: &OAuthConfig,
-        token_response: &OAuthTokenResponse,
-    ) -> Result<(String, Option<String>, Option<bool>, Option<String>)> {
-        if request.provider == OAuthProvider::Google {
-            // Use OIDC ID token validation with JWKS caching
-            let id_token = token_response
+        tokens: &OAuthTokenResponse,
+    ) -> Result<OAuthProfile> {
+        if provider == OAuthProvider::Google {
+            let id_token = tokens
                 .id_token
                 .as_ref()
                 .ok_or(AuthMethodsError::MissingIdToken)?;
-
             let claims = validate_id_token_with_cache(
                 id_token,
-                request.provider,
-                &oauth_state.nonce,
+                provider,
+                &state.nonce,
                 &config.client_id,
                 &self.jwks_cache,
             )
             .await?;
-
-            Ok((claims.sub, claims.email, claims.email_verified, claims.name))
-        } else {
-            // Fallback to OAuth 2.0 userinfo endpoint
-            let oauth_client = OAuthClient::new();
-            let user_info = oauth_client
-                .get_user_info(config, &token_response.access_token)
-                .await?;
-            Ok((user_info.id, user_info.email, None, user_info.name))
+            return Ok(OAuthProfile {
+                provider_user_id: claims.sub,
+                email: claims.email,
+                email_verified: claims.email_verified,
+                display_name: claims.name,
+            });
         }
+
+        let user_info = OAuthClient::new()
+            .get_user_info(config, &tokens.access_token)
+            .await?;
+        Ok(OAuthProfile {
+            provider_user_id: user_info.id,
+            email: user_info.email,
+            email_verified: None,
+            display_name: user_info.name,
+        })
     }
 
-    /// Get provider config from stored configs (helper).
-    fn get_provider_config(&self, provider: OAuthProvider) -> Result<&OAuthProviderConfig> {
+    /// Identity and, for a new identity, its machine for this account.
+    async fn sign_in_or_sign_up(
+        &self,
+        provider: OAuthProvider,
+        profile: &OAuthProfile,
+    ) -> Result<(Uuid, Option<Uuid>)> {
+        let link_key = oauth_link_key(provider, &profile.provider_user_id);
+        if let Some(link) = self.touch_oauth_link_for_sign_in(&link_key).await? {
+            return Ok((link.identity_id, None));
+        }
+
+        info!(provider = ?provider, "No OAuth link yet; creating identity");
+        let created = self
+            .create_identity_via_oauth(provider, profile, None)
+            .await?;
+        Ok((created.identity_id, Some(created.machine_id)))
+    }
+
+    /// Client configuration for `provider`, if this server has credentials.
+    pub(super) fn oauth_config(&self, provider: OAuthProvider) -> Result<OAuthConfig> {
         let provider_config = match provider {
             OAuthProvider::Google => self.oauth_configs.google.as_ref(),
             OAuthProvider::X => self.oauth_configs.x.as_ref(),
             OAuthProvider::EpicGames => self.oauth_configs.epic_games.as_ref(),
+        }
+        .filter(|config| is_configured(config))
+        .ok_or_else(|| {
+            AuthMethodsError::OAuthProviderNotConfigured(provider.as_str().to_string())
+        })?;
+
+        let (id, secret, redirect) = (
+            provider_config.client_id.clone(),
+            provider_config.client_secret.clone(),
+            provider_config.redirect_uri.clone(),
+        );
+        #[allow(unused_mut)] // Only tests point the endpoints elsewhere.
+        let mut config = match provider {
+            OAuthProvider::Google => OAuthConfig::google(id, secret, redirect),
+            OAuthProvider::X => OAuthConfig::x(id, secret, redirect),
+            OAuthProvider::EpicGames => OAuthConfig::epic_games(id, secret, redirect),
         };
-
-        provider_config.ok_or_else(|| {
-            AuthMethodsError::Other(format!("OAuth provider {:?} not configured", provider))
-        })
-    }
-
-    /// Build OAuth config from provider config (helper).
-    fn build_oauth_config(
-        &self,
-        provider: OAuthProvider,
-        provider_config: &OAuthProviderConfig,
-    ) -> Result<OAuthConfig> {
-        let config = match provider {
-            OAuthProvider::Google => OAuthConfig::google(
-                provider_config.client_id.clone(),
-                provider_config.client_secret.clone(),
-                provider_config.redirect_uri.clone(),
-            ),
-            OAuthProvider::X => OAuthConfig::x(
-                provider_config.client_id.clone(),
-                provider_config.client_secret.clone(),
-                provider_config.redirect_uri.clone(),
-            ),
-            OAuthProvider::EpicGames => OAuthConfig::epic_games(
-                provider_config.client_id.clone(),
-                provider_config.client_secret.clone(),
-                provider_config.redirect_uri.clone(),
-            ),
-        };
-
+        #[cfg(test)]
+        self.apply_test_oauth_endpoints(&mut config);
         Ok(config)
     }
 }
 
-include!("oauth_helpers.rs");
+/// Authorization URL with state, PKCE challenge and, for OIDC, the nonce.
+fn build_provider_auth_url(config: &OAuthConfig, state: &OAuthState) -> Result<String> {
+    if state.provider == OAuthProvider::Google {
+        build_auth_url_with_nonce(config, &state.state, &state.nonce, &state.code_challenge)
+    } else {
+        OAuthClient::new().build_auth_url(config, &state.state, &state.code_challenge)
+    }
+}
+
+fn is_configured(config: &OAuthProviderConfig) -> bool {
+    [
+        &config.client_id,
+        &config.client_secret,
+        &config.redirect_uri,
+    ]
+    .iter()
+    .all(|value| !value.trim().is_empty())
+}
+
+/// Key of an account's link in `CF_OAUTH_LINKS`.
+pub(super) fn oauth_link_key(provider: OAuthProvider, provider_user_id: &str) -> String {
+    format!("{}:{}", provider.as_str(), provider_user_id)
+}

@@ -53,12 +53,17 @@ pub struct AddCredentialResponse {
 pub struct OAuthInitiateResponse {
     pub authorization_url: String,
     pub state: String,
+    /// PKCE verifier: the browser keeps it with `state` and sends it back
+    /// on the callback.
+    pub code_verifier: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct OAuthCompleteRequest {
     pub code: String,
     pub state: String,
+    /// PKCE verifier returned by the initiate call that issued `state`
+    pub code_verifier: String,
 }
 
 // ============================================================================
@@ -176,6 +181,7 @@ pub async fn initiate_oauth_link(
     Ok(Json(OAuthInitiateResponse {
         authorization_url: response.auth_url,
         state: response.state,
+        code_verifier: response.code_verifier,
     }))
 }
 
@@ -193,6 +199,7 @@ pub async fn complete_oauth_link(
         provider,
         code: req.code,
         state: req.state,
+        code_verifier: req.code_verifier,
     };
 
     state

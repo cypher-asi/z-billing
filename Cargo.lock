@@ -8325,6 +8325,7 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "async-trait",
+ "base64 0.21.7",
  "bs58",
  "hex",
  "jsonwebtoken",
@@ -8335,7 +8336,9 @@ dependencies = [
  "reqwest 0.11.27",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sha3 0.10.8",
+ "subtle",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
