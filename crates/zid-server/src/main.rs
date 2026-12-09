@@ -6,7 +6,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 use zid_server::{
     config::Config,
     create_router, spawn_cleanup_task,
-    state::AppState,
+    state::{migrate_database, AppState},
     web_app::{web_app_dir_from_env, with_web_app},
     CRON_SECRET_ENV,
 };
@@ -14,6 +14,7 @@ use zid_server::{
 struct CliArgs {
     generate_key: bool,
     help: bool,
+    migrate: bool,
 }
 
 fn parse_args() -> CliArgs {
@@ -21,6 +22,7 @@ fn parse_args() -> CliArgs {
     CliArgs {
         generate_key: args.iter().any(|a| a == "--generate-key" || a == "-g"),
         help: args.iter().any(|a| a == "--help" || a == "-h"),
+        migrate: args.iter().any(|a| a == "--migrate"),
     }
 }
 
@@ -34,6 +36,9 @@ USAGE:
 OPTIONS:
     -g, --generate-key   Generate a random SERVICE_MASTER_KEY for this session
                          (sets RUN_MODE=dev automatically)
+        --migrate        Apply the storage migrations and exit (for a deploy
+                         step or an operator; reads only the storage
+                         variables below)
     -h, --help           Print this help
 
 ENVIRONMENT VARIABLES:
@@ -42,6 +47,10 @@ ENVIRONMENT VARIABLES:
     BIND_ADDRESS                  Listen address (default: 127.0.0.1:9999)
     PORT                          Port to listen on all interfaces when
                                   BIND_ADDRESS is unset (set by Vercel)
+    STORAGE_BACKEND               postgres, rocksdb or memory (memory only with
+                                  RUN_MODE=dev; rocksdb refused when VERCEL is
+                                  set). Default: postgres when DATABASE_URL is
+                                  set, else rocksdb
     DATABASE_URL                  Pooled Postgres URL; selects Postgres storage
                                   (required when built without RocksDB)
     DATABASE_URL_UNPOOLED         Direct Postgres URL used for migrations
@@ -80,32 +89,16 @@ async fn main() -> Result<()> {
         print_help();
         return Ok(());
     }
-
     if args.generate_key {
-        use rand::RngCore;
-        let mut key = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut key);
-        let key_hex = hex::encode(key);
-
-        std::env::set_var("RUN_MODE", "dev");
-        std::env::set_var("SERVICE_MASTER_KEY", &key_hex);
-
-        eprintln!("=== zid Dev Server ===");
-        eprintln!();
-        eprintln!("Generated SERVICE_MASTER_KEY for this session:");
-        eprintln!("  {}", key_hex);
-        eprintln!();
-        eprintln!("Note: Tokens from this session won't work after restart.");
-        eprintln!();
+        generate_dev_key();
     }
+    init_tracing();
 
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "zid_server=debug,tower_http=debug".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
+    if args.migrate {
+        let storage = Config::storage_from_env()?;
+        migrate_database(&storage).await?;
+        return Ok(());
+    }
 
     let config = Config::from_env()?;
     let bind_address = config.bind_address;
@@ -129,6 +122,35 @@ async fn main() -> Result<()> {
     .await?;
 
     Ok(())
+}
+
+/// `--generate-key`: a random SERVICE_MASTER_KEY for this session, dev mode.
+fn generate_dev_key() {
+    use rand::RngCore;
+    let mut key = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut key);
+    let key_hex = hex::encode(key);
+
+    std::env::set_var("RUN_MODE", "dev");
+    std::env::set_var("SERVICE_MASTER_KEY", &key_hex);
+
+    eprintln!("=== zid Dev Server ===");
+    eprintln!();
+    eprintln!("Generated SERVICE_MASTER_KEY for this session:");
+    eprintln!("  {}", key_hex);
+    eprintln!();
+    eprintln!("Note: Tokens from this session won't work after restart.");
+    eprintln!();
+}
+
+fn init_tracing() {
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "zid_server=debug,tower_http=debug".into()),
+        )
+        .with(tracing_subscriber::fmt::layer())
+        .init();
 }
 
 /// Run cleanup in-process unless a scheduler owns it.
