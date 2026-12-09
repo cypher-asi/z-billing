@@ -24,7 +24,7 @@ email credential removal). They are tracked as a separate todo.
 
 Production runs `zid-server` from `Dockerfile.vercel`
 (`cargo build --release --locked -p zid-server --no-default-features`, so no
-RocksDB). It uses Neon Postgres, with one daily cron (`/cron/cleanup`) in
+RocksDB). It uses Neon Postgres, with one hourly cron (`/cron/cleanup`) in
 `vercel.json`.
 
 ### Binaries

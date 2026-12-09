@@ -22,29 +22,41 @@
 # `rocksdb` feature: no librocksdb-sys, hence no clang, cmake or C++ step.
 # TLS is rustls throughout, so no OpenSSL headers either. It refuses to start
 # without DATABASE_URL.
+#
+# Base images are pinned by the digest of their multi-arch index; the tag is
+# kept for readability only (Docker resolves the digest). To update one:
+#   docker buildx imagetools inspect rust:1-bookworm   ("Digest:" line)
 
-FROM rust:1-bookworm AS builder
+FROM rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS builder
 WORKDIR /src
 COPY . .
 RUN cargo build --release --locked -p zid-server --no-default-features \
     && cp target/release/zid-server /usr/local/bin/zid-server
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 zid \
+    && useradd --system --uid 10001 --gid zid --no-create-home \
+        --home-dir /nonexistent --shell /usr/sbin/nologin zid
 COPY --from=builder /usr/local/bin/zid-server /usr/local/bin/zid-server
 WORKDIR /app
-# Vercel routes container traffic to port 80, or to PORT when the project
-# sets it; the server binds 0.0.0.0:$PORT. Root is kept so it can bind 80.
+# The server runs as the unprivileged zid user (numeric, so runtimes that
+# enforce non-root can check it) and binds 0.0.0.0:$PORT. PORT is 8080: an
+# unprivileged user cannot bind ports below 1024 on every runtime. The
+# hosted server keeps no files (Postgres only), so it needs no writable dir.
+# Vercel routes container traffic to PORT when the project sets it; set
+# PORT=8080 in the Vercel project too, or it routes to its default port 80.
 # The Vercel defaults of deployment.rs are pinned here instead of relying on
 # Vercel exposing `VERCEL=1` to the container at run time: integrations off
 # (their client-cert headers can be forged behind Vercel's proxy) and the
 # client IP from Vercel's own header.
-ENV PORT=80 \
+ENV PORT=8080 \
     INTEGRATIONS_ENABLED=false \
     CLIENT_IP_HEADER=x-vercel-forwarded-for \
     RUN_MODE=prod \
     RUST_LOG=zid_server=info,tower_http=info
-EXPOSE 80
+EXPOSE 8080
+USER 10001:10001
 CMD ["zid-server"]
