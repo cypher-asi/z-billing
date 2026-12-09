@@ -116,12 +116,13 @@ impl std::fmt::Debug for Config {
     }
 }
 
-/// Where the server keeps its records: Postgres with application-level
-/// encryption when `DATABASE_URL` is set (hosted), else RocksDB (desktop and
-/// self-hosted). See `zid_storage` for the design.
+/// Where the server keeps its records, selected by `STORAGE_BACKEND` or
+/// inferred from `DATABASE_URL` (see `database_config`): Postgres with
+/// application-level encryption (hosted), RocksDB (desktop and self-hosted)
+/// or memory (dev only). See `zid_storage` for the design.
 ///
-/// Builds without the `rocksdb` feature (the hosted Vercel image) have only
-/// the Postgres variant, so they refuse to start without `DATABASE_URL`.
+/// Builds without the `rocksdb` feature (the hosted Vercel image) have no
+/// RocksDB variant, so they refuse to start when RocksDB is selected.
 #[derive(Debug, Clone)]
 pub enum StorageConfig {
     /// Postgres (Neon in production), from the `DATABASE_*` variables.
@@ -129,6 +130,9 @@ pub enum StorageConfig {
     /// RocksDB directory: desktop embedded server and self-hosted servers.
     #[cfg(feature = "rocksdb")]
     RocksDb(PathBuf),
+    /// Encrypted records held in memory; nothing survives a restart.
+    /// Only with `RUN_MODE=dev`.
+    Memory,
 }
 
 /// Runtime mode selection for safety-sensitive defaults
@@ -185,6 +189,12 @@ impl Config {
                 run_mode == RunMode::Dev,
             )?,
         })
+    }
+
+    /// Only the storage settings, for commands that need nothing else
+    /// (`zid-server --migrate`).
+    pub fn storage_from_env() -> Result<StorageConfig> {
+        storage_config_from_env(|name| std::env::var(name).ok())
     }
 
     fn load_bind_address() -> Result<SocketAddr> {

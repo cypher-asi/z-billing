@@ -26,7 +26,7 @@ pub async fn run(ctx: &mut Ctx, identity: &SelfCustodyRun) {
     ) {
         return;
     }
-    let listed = list(ctx, identity, &machine, false).await;
+    let listed = list(ctx, identity, &machine).await;
     ctx.report
         .check("GET /v1/machines lists both devices", listed);
     let login = machine_session(&ctx.api, &machine)
@@ -35,7 +35,7 @@ pub async fn run(ctx: &mut Ctx, identity: &SelfCustodyRun) {
     ctx.report.check("The enrolled device logs in", login);
     let revoked = revoke(ctx, identity, &machine).await;
     ctx.report.check(
-        "DELETE /v1/machines/:id revokes the device; it can no longer log in",
+        "DELETE /v1/machines/:id revokes the device; it leaves the list and can no longer log in",
         revoked,
     );
 }
@@ -59,38 +59,28 @@ async fn machines(ctx: &Ctx, identity: &SelfCustodyRun) -> Result<Vec<Value>> {
     Ok(body["machines"].as_array().cloned().unwrap_or_default())
 }
 
-async fn list(
-    ctx: &Ctx,
-    identity: &SelfCustodyRun,
-    machine: &Machine,
-    revoked: bool,
-) -> Result<String> {
+/// The device is listed and active.
+async fn list(ctx: &Ctx, identity: &SelfCustodyRun, machine: &Machine) -> Result<String> {
     let all = machines(ctx, identity).await?;
     let id = machine.machine_id.to_string();
     let Some(entry) = all.iter().find(|m| m["machine_id"] == id.as_str()) else {
         bail!("machine {id} missing from {}", short(&Value::Array(all)));
     };
-    if entry["revoked"] != revoked {
-        bail!(
-            "machine {id} revoked={}, expected {revoked}",
-            entry["revoked"]
-        );
+    if entry["revoked"] != false {
+        bail!("machine {id} revoked={}, expected false", entry["revoked"]);
     }
     Ok(format!("{} machine(s)", all.len()))
 }
 
-/// The server lists only active devices, so a revoked one is either gone
-/// from the list or, should the list ever show revoked devices, flagged.
-async fn ensure_not_listed_active(
-    ctx: &Ctx,
-    identity: &SelfCustodyRun,
-    machine: &Machine,
-) -> Result<()> {
+/// GET /v1/machines lists active devices only: a revoked device drops out.
+async fn unlisted(ctx: &Ctx, identity: &SelfCustodyRun, machine: &Machine) -> Result<()> {
     let all = machines(ctx, identity).await?;
     let id = machine.machine_id.to_string();
-    let entry = all.iter().find(|m| m["machine_id"] == id.as_str());
-    if entry.is_some_and(|m| m["revoked"] != true) {
-        bail!("revoked machine {id} is still listed as active");
+    if all.iter().any(|m| m["machine_id"] == id.as_str()) {
+        bail!(
+            "revoked machine {id} still listed in {}",
+            short(&Value::Array(all))
+        );
     }
     Ok(())
 }
@@ -109,11 +99,9 @@ async fn revoke(ctx: &Ctx, identity: &SelfCustodyRun, machine: &Machine) -> Resu
             short(&reply.body)
         );
     }
-    ensure_not_listed_active(ctx, identity, machine).await?;
+    unlisted(ctx, identity, machine).await?;
     match machine_session(&ctx.api, machine).await {
         Ok(_) => bail!("revoked machine still logs in"),
-        Err(error) => Ok(format!(
-            "no longer listed as active; login refused ({error:#})"
-        )),
+        Err(error) => Ok(format!("no longer listed; login refused ({error:#})")),
     }
 }

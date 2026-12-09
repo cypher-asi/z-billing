@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { useSession } from '@/session/useSession'
+import { VerifyEmailBanner } from './VerifyEmailBanner'
 
 interface LayoutProps {
   narrow?: boolean
@@ -30,6 +31,7 @@ export function Layout({ narrow, children }: LayoutProps) {
                   Account
                 </NavLink>
                 <NavLink to="/account/devices">Devices</NavLink>
+                <NavLink to="/account/namespaces">Namespaces</NavLink>
                 <button type="button" className="btn btn-link" onClick={onSignOut}>
                   Sign out
                 </button>
@@ -43,7 +45,10 @@ export function Layout({ narrow, children }: LayoutProps) {
           </nav>
         </div>
       </header>
-      <main className={narrow ? 'main narrow' : 'main'}>{children}</main>
+      <main className={narrow ? 'main narrow' : 'main'}>
+        {session && <VerifyEmailBanner />}
+        {children}
+      </main>
       <footer className="footer">
         <div className="footer-inner">
           <span>zid by zero.tech</span>

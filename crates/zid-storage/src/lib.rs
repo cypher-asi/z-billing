@@ -62,6 +62,8 @@ pub mod backend;
 pub mod cipher;
 mod codec;
 pub mod column_families;
+#[cfg(any(test, feature = "testing"))]
+pub mod conformance;
 mod encrypted;
 pub mod errors;
 mod key_migration;
