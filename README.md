@@ -577,6 +577,7 @@ The server starts on `http://127.0.0.1:9999` by default.
 | `DATABASE_POOL_MAX_CONNECTIONS` | No | `5` | Connection pool size per instance |
 | `DATABASE_MIGRATE_ON_START` | No | `true` | Apply migrations at startup (advisory-locked, safe with many instances) |
 | `DATABASE_PATH` | No | `./data/zid.db` | RocksDB directory, used when `DATABASE_URL` is unset |
+| `DATABASE_ALLOW_PLAINTEXT_HOST` | No | - | Local proofs only: one single-label Postgres host (e.g. a container name) exempt from the forced `verify-full`, keeping the URL's `sslmode`. Refused when `VERCEL` is set; never set it for a hosted database |
 | `PORT` | No | - | Port to listen on all interfaces when `BIND_ADDRESS` is unset (hosting platforms) |
 | `RUN_MODE` | No | `prod` | Run mode (`dev` or `prod`) |
 | `JWT_ISSUER` | No | `https://zid.zero.tech` | JWT issuer claim |

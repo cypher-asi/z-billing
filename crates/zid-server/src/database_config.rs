@@ -11,6 +11,16 @@
 //! | `DATABASE_POOL_MAX_CONNECTIONS` | 5        | Pool size per server instance              |
 //! | `DATABASE_MIGRATE_ON_START`     | true     | Apply migrations when the server starts    |
 //! | `DATABASE_PATH`                 | `./data/zid.db` | RocksDB directory (no `DATABASE_URL`) |
+//! | `DATABASE_ALLOW_PLAINTEXT_HOST` | unset    | Local proofs only, see below               |
+//!
+//! TLS: every Postgres host other than loopback is forced to
+//! `sslmode=verify-full`. `DATABASE_ALLOW_PLAINTEXT_HOST` is the one
+//! deliberate opt-out, for a throwaway Postgres reached by container name
+//! (`scripts/prove-local.sh` in docker mode sets it; nothing else should).
+//! It names that exact host, which must be a single-label name, so it can
+//! never cover a hosted database such as Neon; the URLs must point at it, the
+//! server refuses it when `VERCEL` is set, and logs a warning when it is used.
+//! The URL's own `sslmode` then applies to that host.
 //!
 //! A build without the `rocksdb` feature has no local backend: without
 //! `DATABASE_URL` it fails at startup instead of guessing.
@@ -18,7 +28,7 @@
 use anyhow::{Context, Result};
 #[cfg(feature = "rocksdb")]
 use std::path::PathBuf;
-use zid_storage::PostgresConfig;
+use zid_storage::{PlaintextHost, PostgresConfig};
 
 use crate::config::StorageConfig;
 
@@ -69,7 +79,27 @@ fn postgres_config(
         config.migrate_on_connect =
             parse_bool(&raw).context("DATABASE_MIGRATE_ON_START must be true or false")?;
     }
+    config.plaintext_host = plaintext_host(&non_empty)?;
     Ok(config)
+}
+
+/// The explicit TLS opt-out for a local Postgres container; see the module
+/// docs for why it cannot reach a hosted database by accident.
+fn plaintext_host(non_empty: impl Fn(&str) -> Option<String>) -> Result<Option<PlaintextHost>> {
+    let Some(raw) = non_empty("DATABASE_ALLOW_PLAINTEXT_HOST") else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        non_empty("VERCEL").is_none(),
+        "DATABASE_ALLOW_PLAINTEXT_HOST is for local proofs and is refused when VERCEL is set"
+    );
+    let host = PlaintextHost::new(&raw).context("invalid DATABASE_ALLOW_PLAINTEXT_HOST")?;
+    tracing::warn!(
+        host = host.as_str(),
+        "DATABASE_ALLOW_PLAINTEXT_HOST is set: Postgres TLS verification is not enforced \
+         for this host; local proofs only"
+    );
+    Ok(Some(host))
 }
 
 fn parse_bool(raw: &str) -> Option<bool> {
@@ -140,6 +170,30 @@ mod tests {
             zid_storage::backend::postgres::DEFAULT_MAX_CONNECTIONS
         );
         assert!(config.migrate_on_connect);
+        assert_eq!(config.plaintext_host, None);
+    }
+
+    #[test]
+    fn plaintext_host_is_an_explicit_local_opt_in() {
+        let url = ("DATABASE_URL", "postgres://u:p@proof-pg/db?sslmode=disable");
+        let config = config_from(&[url, ("DATABASE_ALLOW_PLAINTEXT_HOST", "proof-pg")]).unwrap();
+        assert_eq!(
+            config.plaintext_host.as_ref().map(PlaintextHost::as_str),
+            Some("proof-pg")
+        );
+
+        let rejected: [&[(&str, &str)]; 3] = [
+            &[
+                url,
+                ("DATABASE_ALLOW_PLAINTEXT_HOST", "proof-pg"),
+                ("VERCEL", "1"),
+            ],
+            &[url, ("DATABASE_ALLOW_PLAINTEXT_HOST", "ep-1.aws.neon.tech")],
+            &[url, ("DATABASE_ALLOW_PLAINTEXT_HOST", "10.0.0.5")],
+        ];
+        for vars in rejected {
+            assert!(config_from(vars).is_err(), "{vars:?}");
+        }
     }
 
     #[test]

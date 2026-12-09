@@ -46,6 +46,10 @@ ENVIRONMENT VARIABLES:
     DATABASE_MIGRATE_ON_START     Apply migrations at startup (default: true)
     DATABASE_PATH                 RocksDB path when DATABASE_URL is unset
                                   (default: ./data/zid.db)
+    DATABASE_ALLOW_PLAINTEXT_HOST Local proofs only: the one single-label
+                                  Postgres host (e.g. a container name) that
+                                  keeps the URL's sslmode instead of the forced
+                                  verify-full; refused when VERCEL is set
     CRON_SECRET                   When set, cleanup runs only on GET /cron/cleanup
     INTEGRATIONS_ENABLED          true/false (default: false when VERCEL is set)
     CLIENT_IP_HEADER              Header with the client IP, or none

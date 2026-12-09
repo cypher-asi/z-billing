@@ -1,14 +1,13 @@
 //! Connection settings for the Postgres backend.
 //!
-//! TLS policy: any host other than loopback is forced to `sslmode=verify-full`
-//! (certificate chain checked against the bundled webpki roots and host name
-//! checked), whatever the URL asks for. Loopback hosts and Unix sockets keep
-//! the URL's mode so local development and tests can use a plain Postgres.
+//! TLS policy: see [`super::tls`]. Any host other than loopback is forced to
+//! `sslmode=verify-full` unless it is the host named in
+//! [`PostgresConfig::plaintext_host`], an explicit opt-in for local proofs.
 
+use super::tls::{ssl_mode_for, PlaintextHost};
 use crate::errors::{Result, StorageError};
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions, PgSslMode};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
-use std::net::IpAddr;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -42,6 +41,10 @@ pub struct PostgresConfig {
     pub operation_timeout: Duration,
     /// Run the embedded migrations when connecting.
     pub migrate_on_connect: bool,
+    /// Opt-in: the one private host allowed to keep the URL's `sslmode`
+    /// instead of the forced `verify-full`. Every URL in use must then point
+    /// at it. `None` (the default) for any hosted deployment.
+    pub plaintext_host: Option<PlaintextHost>,
 }
 
 impl std::fmt::Debug for PostgresConfig {
@@ -58,6 +61,7 @@ impl std::fmt::Debug for PostgresConfig {
             .field("max_lifetime", &self.max_lifetime)
             .field("operation_timeout", &self.operation_timeout)
             .field("migrate_on_connect", &self.migrate_on_connect)
+            .field("plaintext_host", &self.plaintext_host)
             .finish()
     }
 }
@@ -74,6 +78,7 @@ impl PostgresConfig {
             max_lifetime: DEFAULT_MAX_LIFETIME,
             operation_timeout: DEFAULT_OPERATION_TIMEOUT,
             migrate_on_connect: true,
+            plaintext_host: None,
         }
     }
 
@@ -84,7 +89,7 @@ impl PostgresConfig {
                 "max_connections must be at least 1".into(),
             ));
         }
-        let options = connect_options(&self.url)?;
+        let options = connect_options(&self.url, self.plaintext_host.as_ref())?;
         Ok(PgPoolOptions::new()
             .max_connections(self.max_connections)
             .min_connections(0)
@@ -99,7 +104,7 @@ impl PostgresConfig {
     /// where session advisory locks are not reliable.
     pub(crate) fn migration_options(&self) -> Result<PgConnectOptions> {
         let url = self.migration_url.as_deref().unwrap_or(&self.url);
-        let options = connect_options(url)?;
+        let options = connect_options(url, self.plaintext_host.as_ref())?;
         if is_pooler_host(options.get_host()) {
             return Err(StorageError::Config(
                 "migrations need a direct connection: set DATABASE_URL_UNPOOLED to Neon's \
@@ -112,27 +117,20 @@ impl PostgresConfig {
 }
 
 /// Parse `url` and apply the TLS policy and pooler-safe statement handling.
-pub(crate) fn connect_options(url: &str) -> Result<PgConnectOptions> {
+pub(crate) fn connect_options(
+    url: &str,
+    plaintext_host: Option<&PlaintextHost>,
+) -> Result<PgConnectOptions> {
     // The parse error is not echoed: it could quote the URL and its password.
     let options = PgConnectOptions::from_str(url)
         .map_err(|_| StorageError::Config("DATABASE_URL is not a valid Postgres URL".into()))?;
-    let options = if is_local_host(options.get_host()) {
-        options
-    } else {
-        options.ssl_mode(PgSslMode::VerifyFull)
-    };
+    let ssl_mode = ssl_mode_for(options.get_host(), options.get_ssl_mode(), plaintext_host)?;
+    let options = options.ssl_mode(ssl_mode);
     // Unnamed statements only: named ones break behind PgBouncer in
     // transaction mode, which Neon's pooled endpoint uses.
     Ok(options
         .statement_cache_capacity(0)
         .application_name(APPLICATION_NAME))
-}
-
-fn is_local_host(host: &str) -> bool {
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    bare.eq_ignore_ascii_case("localhost")
-        || bare.starts_with('/')
-        || bare.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn is_pooler_host(host: &str) -> bool {
@@ -144,6 +142,7 @@ fn is_pooler_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::postgres::PgSslMode;
 
     #[test]
     fn remote_hosts_are_forced_to_verify_full() {
@@ -154,7 +153,7 @@ mod tests {
             "postgres://u:p@10.0.0.5/db",
         ];
         for url in urls {
-            let options = connect_options(url).unwrap();
+            let options = connect_options(url, None).unwrap();
             assert!(
                 matches!(options.get_ssl_mode(), PgSslMode::VerifyFull),
                 "{url}"
@@ -164,15 +163,31 @@ mod tests {
 
     #[test]
     fn loopback_hosts_keep_their_ssl_mode() {
-        let options = connect_options("postgres://u:p@127.0.0.1:5432/db?sslmode=disable").unwrap();
+        let options =
+            connect_options("postgres://u:p@127.0.0.1:5432/db?sslmode=disable", None).unwrap();
         assert!(matches!(options.get_ssl_mode(), PgSslMode::Disable));
-        let options = connect_options("postgres://u:p@localhost/db?sslmode=disable").unwrap();
+        let options = connect_options("postgres://u:p@localhost/db?sslmode=disable", None).unwrap();
         assert!(matches!(options.get_ssl_mode(), PgSslMode::Disable));
     }
 
     #[test]
+    fn named_plaintext_host_keeps_the_url_mode_for_every_connection() {
+        let url = "postgres://u:p@zauth-proof-1-pg:5432/db?sslmode=disable";
+        let mut config = PostgresConfig::new(url);
+        let forced = config.migration_options().unwrap();
+        assert!(matches!(forced.get_ssl_mode(), PgSslMode::VerifyFull));
+
+        config.plaintext_host = Some(PlaintextHost::new("zauth-proof-1-pg").unwrap());
+        let kept = config.migration_options().unwrap();
+        assert!(matches!(kept.get_ssl_mode(), PgSslMode::Disable));
+
+        config.migration_url = Some("postgres://u:p@ep-1.aws.neon.tech/db".into());
+        assert!(config.migration_options().is_err());
+    }
+
+    #[test]
     fn invalid_url_error_does_not_echo_the_url() {
-        let err = connect_options("postgres://u:hunter2@host:notaport/db").unwrap_err();
+        let err = connect_options("postgres://u:hunter2@host:notaport/db", None).unwrap_err();
         assert!(!err.to_string().contains("hunter2"));
     }
 
