@@ -10,3 +10,4 @@ pub mod integrations;
 pub mod machines;
 pub mod namespaces;
 pub mod sessions;
+pub mod wallet_proof;

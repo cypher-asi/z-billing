@@ -4,10 +4,10 @@
 //!   init → blinded registration request → response
 //!   finish → registration upload → identity created + auto-login
 //!
-//! OAuth and wallet flows are unchanged.
+//! Wallet sign-up signs an EIP-4361 message over a server nonce.
 
 mod handlers;
-mod helpers;
+pub(crate) mod helpers;
 mod types;
 
 pub use handlers::{

@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::infra::http_client::HttpClient;
@@ -44,20 +43,36 @@ pub async fn link_email(
     })
 }
 
+/// Ask the server for the EIP-4361 message the wallet must sign to be linked.
+pub async fn wallet_link_message(
+    client: &HttpClient,
+    wallet_address: &str,
+) -> Result<String, AppError> {
+    #[derive(Deserialize)]
+    struct Resp {
+        message: String,
+    }
+    let body = serde_json::json!({ "address": wallet_address });
+    let resp: Resp = client.post("/v1/credentials/wallet/nonce", &body).await?;
+    Ok(resp.message)
+}
+
+/// Link a wallet with its signature over the message from
+/// [`wallet_link_message`].
 pub async fn link_wallet(
     client: &HttpClient,
     wallet_address: &str,
-    _signature: &str,
-    _challenge_id: &Uuid,
+    message: &str,
+    signature: &str,
 ) -> Result<CredentialViewModel, AppError> {
     let body = serde_json::json!({
-        "wallet_address": wallet_address,
-        "chain": "evm",
+        "message": message,
+        "signature": signature.trim(),
     });
     let _: serde_json::Value = client.post("/v1/credentials/wallet", &body).await?;
     Ok(CredentialViewModel {
         method_type: "wallet".into(),
-        method_id: wallet_address.to_string(),
+        method_id: wallet_address.to_lowercase(),
         primary: false,
         verified: true,
     })

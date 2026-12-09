@@ -49,8 +49,7 @@ pub enum ApiError {
     #[error("Machine revoked")]
     MachineRevoked,
 
-    /// Challenge has expired
-    #[allow(dead_code)] // Returned by challenge validation paths.
+    /// Challenge or wallet nonce has expired
     #[error("Challenge expired")]
     ChallengeExpired,
 
@@ -189,6 +188,9 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
             }
             _ => {} // Fall through to string matching for other errors
         }
+        if let Some(api_err) = map_wallet_error(auth_err) {
+            return api_err;
+        }
     }
 
     if let Some(core_err) = error.downcast_ref::<zid_identity_core::IdentityCoreError>() {
@@ -231,6 +233,24 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
         )
     } else {
         ApiError::Internal(error)
+    }
+}
+
+/// Wallet proof errors: a bad or replayed message is the client's fault, a
+/// wrong signer is an invalid signature (without echoing the recovered
+/// address).
+fn map_wallet_error(error: &zid_methods::AuthMethodsError) -> Option<ApiError> {
+    use zid_methods::AuthMethodsError as E;
+    match error {
+        E::WalletMessageInvalid(_) | E::WalletNonceInvalid => {
+            Some(ApiError::InvalidRequest(error.to_string()))
+        }
+        E::WalletNonceExpired => Some(ApiError::ChallengeExpired),
+        E::WalletSignatureInvalid(_) | E::WalletAddressMismatch { .. } => {
+            Some(ApiError::InvalidSignature)
+        }
+        E::WalletCredentialRevoked => Some(ApiError::Forbidden(error.to_string())),
+        _ => None,
     }
 }
 
@@ -309,6 +329,29 @@ mod tests {
     fn machine_not_found_is_not_found() {
         let error = anyhow::Error::new(IdentityCoreError::MachineNotFound(uuid::Uuid::nil()));
         assert!(matches!(map_service_error(error), ApiError::NotFound(_)));
+    }
+
+    #[test]
+    fn wallet_errors_map_to_client_errors() {
+        use zid_methods::AuthMethodsError as E;
+        let map = |error: E| map_service_error(anyhow::Error::new(error));
+        assert!(matches!(
+            map(E::WalletMessageInvalid("domain".into())),
+            ApiError::InvalidRequest(_)
+        ));
+        assert!(matches!(
+            map(E::WalletNonceInvalid),
+            ApiError::InvalidRequest(_)
+        ));
+        assert!(matches!(
+            map(E::WalletNonceExpired),
+            ApiError::ChallengeExpired
+        ));
+        let mismatch = E::WalletAddressMismatch {
+            expected: "0xa".into(),
+            recovered: "0xb".into(),
+        };
+        assert!(matches!(map(mismatch), ApiError::InvalidSignature));
     }
 
     #[test]

@@ -267,6 +267,19 @@ pub enum AuthMethodsError {
         recovered: String,
     },
 
+    /// Signed wallet message is malformed or does not match what the server
+    /// issued (domain, URI, chain, address, purpose, timing)
+    #[error("Invalid wallet sign-in message: {0}")]
+    WalletMessageInvalid(String),
+
+    /// Wallet nonce is unknown or was already used
+    #[error("Wallet nonce is unknown or already used")]
+    WalletNonceInvalid,
+
+    /// Wallet nonce or signed message has expired
+    #[error("Wallet nonce expired")]
+    WalletNonceExpired,
+
     /// Wallet credential not found
     #[error("Wallet credential not found: {0}")]
     WalletCredentialNotFound(String),

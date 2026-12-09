@@ -12,6 +12,7 @@ mod middleware;
 mod opaque_setup;
 mod request_context;
 mod validation;
+mod wallet_auth_config;
 
 use axum::{
     http::{HeaderValue, Method},
@@ -177,6 +178,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             post(api::auth::login_email_finish),
         )
         .route(
+            "/v1/auth/wallet/nonce",
+            post(api::auth_wallet::wallet_sign_in_nonce),
+        )
+        .route(
             "/v1/auth/login/wallet",
             post(api::auth_wallet::login_wallet),
         )
@@ -194,6 +199,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route(
             "/v1/credentials/email/register/finish",
             post(api::credentials::add_email_credential_finish),
+        )
+        .route(
+            "/v1/credentials/wallet/nonce",
+            post(api::credentials::wallet_link_nonce),
         )
         .route(
             "/v1/credentials/wallet",
@@ -286,6 +295,7 @@ pub fn embedded_config(
         cors_allowed_origins: vec![],
         trusted_proxies: vec![],
         deployment: deployment::DeploymentConfig::self_hosted(),
+        wallet_auth: zid_methods::WalletAuthConfig::default(),
     }
 }
 

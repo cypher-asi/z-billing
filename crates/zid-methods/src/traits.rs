@@ -92,36 +92,6 @@ pub trait AuthMethods: Send + Sync {
     /// Removes OAuth credential from identity.
     async fn revoke_oauth_link(&self, identity_id: Uuid, provider: OAuthProvider) -> Result<()>;
 
-    /// Authenticate with EVM wallet signature
-    ///
-    /// Verifies SECP256k1 signature and returns auth result.
-    async fn authenticate_wallet(
-        &self,
-        signature: WalletSignature,
-        ip_address: String,
-        user_agent: String,
-    ) -> Result<AuthResult>;
-
-    /// Authenticate with pre-verified wallet address
-    ///
-    /// Used for message-based authentication where signature is already verified.
-    async fn authenticate_wallet_by_address(
-        &self,
-        wallet_address: String,
-        ip_address: String,
-        user_agent: String,
-    ) -> Result<AuthResult>;
-
-    /// Attach wallet credential to existing identity
-    ///
-    /// Links a wallet address to an identity.
-    async fn attach_wallet_credential(
-        &self,
-        identity_id: Uuid,
-        wallet_address: String,
-        chain: String,
-    ) -> Result<()>;
-
     /// Revoke wallet credential
     ///
     /// Removes wallet credential from identity.
