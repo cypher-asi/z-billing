@@ -10,6 +10,10 @@ pub enum IdentityCoreError {
     #[error("Identity not found: {0}")]
     NotFound(Uuid),
 
+    /// An identity with this ID already exists
+    #[error("Identity already exists: {0}")]
+    IdentityAlreadyExists(Uuid),
+
     /// Identity not active
     #[error("Identity not active: status={status:?}, reason={reason}")]
     IdentityNotActive {

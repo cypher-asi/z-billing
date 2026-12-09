@@ -256,8 +256,10 @@ where
             )?;
         }
 
+        // New machines are inserts: a machine_id that is already taken (by
+        // any identity) fails the whole rotation and changes nothing.
         for new_machine in new_machines {
-            batch.put(CF_MACHINE_KEYS, &new_machine.machine_id, &new_machine)?;
+            batch.insert(CF_MACHINE_KEYS, &new_machine.machine_id, &new_machine)?;
             let index_key = (identity_id, new_machine.machine_id);
             batch.put(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
         }
