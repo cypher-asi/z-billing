@@ -6,13 +6,13 @@
 
 use crate::wallet_auth::{ExpectedProof, VerifiedWallet, WalletNoncePurpose, WalletProof};
 use crate::{errors::*, types::*};
-use tracing::info;
+use tracing::{info, warn};
 use uuid::Uuid;
 use zid_crypto::current_timestamp;
 use zid_identity_core::IdentityCore;
 use zid_policy::{Operation, PolicyContext, PolicyEngine, Verdict};
 use zid_storage::column_families::CF_AUTH_LINKS_BY_METHOD;
-use zid_storage::Storage;
+use zid_storage::{traits::BatchExt, Storage, StorageError};
 
 use super::identity_status::{ensure_can_sign_in, policy_status};
 use super::{AuthMethodsService, CF_WALLET_CREDENTIALS, CF_WALLET_CREDENTIALS_BY_IDENTITY};
@@ -81,28 +81,26 @@ where
         Ok(())
     }
 
-    /// Store the credential and its identity index. Two concurrent links of
-    /// one wallet cannot both succeed: the credential insert is atomic.
+    /// Store the credential and its identity index in one batch, so neither
+    /// exists without the other. Two concurrent links of one wallet cannot
+    /// both succeed: the credential insert is atomic.
     pub(super) async fn store_wallet_credential(
         &self,
         identity_id: Uuid,
         wallet: &VerifiedWallet,
     ) -> Result<()> {
         let credential = new_wallet_credential(identity_id, wallet);
-        if !self
-            .storage
-            .put_if_absent(CF_WALLET_CREDENTIALS, &wallet.address, &credential)
-            .await?
-        {
-            return Err(AuthMethodsError::Other(
+        let mut batch = self.storage.batch();
+        batch.insert(CF_WALLET_CREDENTIALS, &wallet.address, &credential)?;
+        let identity_index_key = wallet_index_key(identity_id, &wallet.address);
+        batch.put(CF_WALLET_CREDENTIALS_BY_IDENTITY, &identity_index_key, &())?;
+        match batch.commit().await {
+            Ok(()) => Ok(()),
+            Err(StorageError::AlreadyExists) => Err(AuthMethodsError::Other(
                 "Wallet already linked to an identity".to_string(),
-            ));
+            )),
+            Err(e) => Err(e.into()),
         }
-        let identity_index_key = format!("{}:{}", identity_id, wallet.address);
-        self.storage
-            .put(CF_WALLET_CREDENTIALS_BY_IDENTITY, &identity_index_key, &())
-            .await?;
-        Ok(())
     }
 
     /// Log in the identity a proven wallet is linked to. Callers must have
@@ -138,7 +136,14 @@ where
         Ok(auth_result)
     }
 
-    async fn get_wallet_credential(&self, wallet_address: &str) -> Result<WalletCredential> {
+    /// The credential of a wallet to sign in with. It must be listed (have
+    /// its identity index row): an unlisted credential, such as one a sign-in
+    /// wrote back over a removal before writes were conditional, cannot be
+    /// seen or removed by its owner, so it must not sign in either.
+    pub(super) async fn get_wallet_credential(
+        &self,
+        wallet_address: &str,
+    ) -> Result<WalletCredential> {
         let credential: WalletCredential = self
             .storage
             .get(CF_WALLET_CREDENTIALS, &wallet_address)
@@ -148,6 +153,15 @@ where
             })?;
 
         if credential.revoked {
+            return Err(AuthMethodsError::WalletCredentialRevoked);
+        }
+        let index_key = wallet_index_key(credential.identity_id, wallet_address);
+        if !self
+            .storage
+            .exists(CF_WALLET_CREDENTIALS_BY_IDENTITY, &index_key)
+            .await?
+        {
+            warn!(identity_id = %credential.identity_id, "Refused sign-in with an unlisted wallet credential");
             return Err(AuthMethodsError::WalletCredentialRevoked);
         }
         Ok(credential)
@@ -200,18 +214,50 @@ where
         })
     }
 
-    async fn update_wallet_credential_usage(
+    /// Record a sign-in on `read`, the credential as read at its start.
+    ///
+    /// The write is a compare-and-swap: a plain write would bring back a
+    /// credential removed in between, without its index row, so unlisted and
+    /// unremovable yet able to sign in. Losing to a concurrent sign-in of the
+    /// same credential is fine; if the credential is gone or replaced, the
+    /// sign-in fails and nothing is written.
+    pub(super) async fn update_wallet_credential_usage(
         &self,
         wallet_address: &str,
-        credential: &WalletCredential,
+        read: &WalletCredential,
     ) -> Result<()> {
-        let mut updated_credential = credential.clone();
-        updated_credential.last_used_at = current_timestamp();
-        self.storage
-            .put(CF_WALLET_CREDENTIALS, &wallet_address, &updated_credential)
+        let mut used = read.clone();
+        used.last_used_at = current_timestamp();
+        if self
+            .storage
+            .compare_and_swap(CF_WALLET_CREDENTIALS, &wallet_address, read, &used)
+            .await?
+        {
+            return Ok(());
+        }
+        let current: Option<WalletCredential> = self
+            .storage
+            .get(CF_WALLET_CREDENTIALS, &wallet_address)
             .await?;
-        Ok(())
+        if current.is_some_and(|current| is_same_credential(&current, read)) {
+            return Ok(());
+        }
+        Err(AuthMethodsError::Other(
+            "Wallet not linked to any identity".to_string(),
+        ))
     }
+}
+
+/// Whether `current` is still the credential `read` was, not revoked.
+fn is_same_credential(current: &WalletCredential, read: &WalletCredential) -> bool {
+    current.identity_id == read.identity_id
+        && current.created_at == read.created_at
+        && !current.revoked
+}
+
+/// Key of a wallet's row in `wallet_credentials_by_identity`.
+pub(super) fn wallet_index_key(identity_id: Uuid, address: &str) -> String {
+    format!("{identity_id}:{address}")
 }
 
 /// A fresh, unrevoked credential for a proven wallet.

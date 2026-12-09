@@ -121,6 +121,9 @@ fn oauth(error: &AuthMethodsError) -> Option<ApiError> {
         E::OAuthAccountLinkedElsewhere => {
             conflict("OAuth account already linked to another identity")
         }
+        E::OAuthProviderAlreadyLinked => conflict(
+            "An account is already linked for this provider; remove it before linking another",
+        ),
         E::OAuthLinkRevoked => forbidden("OAuth link has been revoked"),
         E::OAuthNotLinked => not_found("OAuth account not linked to any identity"),
         _ => None,
