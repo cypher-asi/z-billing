@@ -166,6 +166,25 @@ pub async fn run_cleanup(
     Ok(response)
 }
 
+/// Most webhook deliveries one drain attempts.
+const MAX_DELIVERIES_PER_DRAIN: usize = 500;
+
+/// Deliver due webhook outbox rows within the cleanup budget.
+pub async fn run_webhook_drain(
+    state: &AppState,
+    settings: &MaintenanceSettings,
+) -> Result<zid_integrations::DrainReport, ApiError> {
+    let report = state
+        .integrations_service
+        .drain_webhooks(settings.cleanup_budget, MAX_DELIVERIES_PER_DRAIN)
+        .await
+        .map_err(|e| internal("webhook drain", e))?;
+    if report != zid_integrations::DrainReport::default() {
+        tracing::info!(?report, "Webhook drain finished");
+    }
+    Ok(report)
+}
+
 /// Rotate the signing key when it has reached the rotation age.
 pub async fn run_rotation(
     state: &AppState,

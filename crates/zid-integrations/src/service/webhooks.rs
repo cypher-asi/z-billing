@@ -1,243 +1,271 @@
-//! Webhook delivery logic for the integrations service.
+//! Webhooks through a storage outbox, drained by cron.
+//!
+//! Publishing an event writes one outbox row per subscribed service and
+//! nothing else: delivery never runs inside the request that caused the
+//! event (a slow receiver must not slow a revocation, and serverless hosts
+//! do not run work after the response). [`IntegrationsService::drain_webhooks`]
+//! delivers due rows; `/cron/webhooks` calls it every minute on Vercel and the
+//! in-process loop calls it elsewhere.
+//!
+//! Invariants:
+//! - A row is claimed by compare-and-swap (setting a lease) before delivery,
+//!   so two concurrent drains never deliver the same row twice; a drain that
+//!   dies mid-delivery leaves a lease that expires, and the row is retried
+//!   (at-least-once delivery; receivers dedupe on `X-ZeroAuth-Event-Id`).
+//! - The outcome is applied in one batch: the row is removed, and re-queued
+//!   under its next due time when the attempt should be retried.
 
 use crate::types::*;
 use crate::webhook::{calculate_retry_delay, deliver_webhook, should_abandon_webhook};
 use crate::{Error, Result};
-use std::sync::Arc;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 use zid_crypto::current_timestamp;
+use zid_storage::traits::BatchExt;
 use zid_storage::{column_families::*, Storage};
 
 use super::{has_event_scope, should_deliver_event, IntegrationsService};
 
+/// How long a claimed row stays with the drain that claimed it; above the
+/// delivery timeout.
+const LEASE_SECS: u64 = 120;
+/// Rows read per page while draining.
+const DRAIN_PAGE: usize = 50;
+
+/// Outbox key of `entry`.
+fn outbox_key(due_at: u64, service_id: Uuid, event_id: Uuid) -> ([u8; 8], Uuid, Uuid) {
+    (due_at.to_be_bytes(), service_id, event_id)
+}
+
+/// What one drain did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct DrainReport {
+    /// Deliveries the receiver accepted (2xx).
+    pub delivered: usize,
+    /// Deliveries refused with 4xx; not retried.
+    pub client_errors: usize,
+    /// Failed deliveries queued again with backoff.
+    pub retried: usize,
+    /// Deliveries given up (too many attempts or too old, or the service no
+    /// longer takes webhooks).
+    pub abandoned: usize,
+    /// `false` when the budget or `max` stopped the drain with rows still due.
+    pub complete: bool,
+}
+
+/// Refuse webhook URLs other than `https://`, except `http://` to a
+/// loopback host when `allow_http_loopback` (local proofs).
+pub fn validate_webhook_url(url: &str, allow_http_loopback: bool) -> Result<()> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|e| Error::InvalidWebhookUrl(format!("not a URL: {e}")))?;
+    let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" if allow_http_loopback && loopback => Ok(()),
+        _ => Err(Error::InvalidWebhookUrl(
+            "Webhook URL must use HTTPS".to_string(),
+        )),
+    }
+}
+
 impl<S: Storage + 'static> IntegrationsService<S> {
-    /// Queue webhook delivery
-    pub(crate) async fn queue_webhook_delivery(&self, event: &RevocationEvent) -> Result<()> {
-        // Get all services that should receive webhooks
-        let services = self.list_all_services().await?;
-
-        for service in services {
-            // Check if service has webhook configured
-            let webhook_config = match &service.webhook_config {
-                Some(config) if config.enabled => config,
-                _ => continue,
-            };
-
-            // Check filters
-            if !should_deliver_event(&service, event) {
+    /// Queue `event` for every service whose enabled webhook, namespace
+    /// filter and scopes take it.
+    pub(crate) async fn enqueue_webhooks(&self, event: &RevocationEvent) -> Result<()> {
+        let now = current_timestamp();
+        let mut batch = self.storage.batch();
+        let mut queued = 0;
+        for service in self.list_all_services().await? {
+            let enabled = service.webhook_config.as_ref().is_some_and(|c| c.enabled);
+            if service.revoked
+                || !enabled
+                || !should_deliver_event(&service, event)
+                || !has_event_scope(&service, event.event_type)
+            {
                 continue;
             }
-
-            // Check scope
-            if !has_event_scope(&service, event.event_type) {
-                continue;
-            }
-
-            // Create delivery log entry
-            let delivery_log = WebhookDeliveryLog {
-                delivery_id: Uuid::new_v4(),
+            let entry = OutboxEntry {
+                due_at: now,
                 service_id: service.service_id,
-                event_id: event.event_id,
+                event: event.clone(),
                 attempt: 0,
-                status: DeliveryStatus::Queued,
-                attempted_at: current_timestamp(),
-                next_attempt_at: Some(current_timestamp()),
-                abandoned_at: None,
-                http_status: None,
-                error_message: None,
+                first_queued_at: now,
+                lease_until: None,
             };
-
-            // Store delivery log
-            let key = (service.service_id, event.event_id);
-            self.storage
-                .put(CF_WEBHOOK_DELIVERY_LOG, &key, &delivery_log)
-                .await?;
-
-            // Spawn delivery task
-            self.spawn_webhook_delivery(service.service_id, event.clone(), webhook_config.clone())
-                .await;
+            let key = outbox_key(now, service.service_id, event.event_id);
+            batch.put(CF_WEBHOOK_OUTBOX, &key, &entry)?;
+            queued += 1;
         }
-
+        if queued == 0 {
+            batch.rollback();
+            return Ok(());
+        }
+        batch.commit().await?;
+        tracing::debug!(event_id = %event.event_id, queued, "Queued webhook deliveries");
         Ok(())
     }
 
-    /// Spawn webhook delivery task
-    pub(crate) async fn spawn_webhook_delivery(
-        &self,
-        service_id: Uuid,
-        event: RevocationEvent,
-        webhook_config: WebhookConfig,
-    ) {
-        let storage = self.storage.clone();
-
-        tokio::spawn(async move {
-            let mut attempt = 1;
-            let first_attempt_at = current_timestamp();
-
-            loop {
-                let current_time = current_timestamp();
-
-                // Check if should abandon
-                if should_abandon_webhook(attempt, first_attempt_at, current_time) {
-                    let _ =
-                        Self::mark_webhook_abandoned(&storage, service_id, event.event_id).await;
-                    break;
+    /// Deliver due outbox rows until none is due, `budget` has passed or
+    /// `max` rows were attempted.
+    pub async fn drain_webhooks(&self, budget: Duration, max: usize) -> Result<DrainReport> {
+        let deadline = Instant::now() + budget;
+        let now = current_timestamp();
+        let mut report = DrainReport::default();
+        let mut attempted = 0;
+        let mut after: Option<Vec<u8>> = None;
+        loop {
+            let page = self
+                .storage
+                .scan_page::<(), OutboxEntry>(CF_WEBHOOK_OUTBOX, &(), after.as_deref(), DRAIN_PAGE)
+                .await?;
+            for (_, entry) in page.entries {
+                if entry.due_at > now {
+                    report.complete = true;
+                    return Ok(report);
                 }
-
-                // Attempt delivery
-                match deliver_webhook(&event, &webhook_config).await {
-                    Ok(DeliveryStatus::Success) => {
-                        // Success - update log and exit
-                        let _ = Self::mark_webhook_success(
-                            &storage,
-                            service_id,
-                            event.event_id,
-                            attempt,
-                        )
-                        .await;
-                        break;
-                    }
-                    Ok(DeliveryStatus::ClientError) => {
-                        // Client error (4xx) - don't retry
-                        let _ = Self::mark_webhook_client_error(
-                            &storage,
-                            service_id,
-                            event.event_id,
-                            attempt,
-                        )
-                        .await;
-                        break;
-                    }
-                    Ok(DeliveryStatus::ServerError) | Err(_) => {
-                        // Server error (5xx) or network error - retry
-                        let delay = calculate_retry_delay(attempt);
-                        let next_attempt_at = current_time + delay;
-
-                        let _ = Self::mark_webhook_retry(
-                            &storage,
-                            service_id,
-                            event.event_id,
-                            attempt,
-                            next_attempt_at,
-                        )
-                        .await;
-
-                        // Wait for retry delay
-                        tokio::time::sleep(tokio::time::Duration::from_secs(delay)).await;
-                        attempt += 1;
-                    }
-                    _ => break,
+                if attempted >= max || Instant::now() >= deadline {
+                    return Ok(report);
+                }
+                if let Some(leased) = self.claim(&entry, now).await? {
+                    attempted += 1;
+                    self.attempt(leased, now, &mut report).await?;
                 }
             }
-        });
+            match page.next {
+                Some(next) => after = Some(next),
+                None => {
+                    report.complete = true;
+                    return Ok(report);
+                }
+            }
+        }
     }
 
-    /// Mark webhook as successful
-    pub(crate) async fn mark_webhook_success(
-        storage: &Arc<S>,
-        service_id: Uuid,
-        event_id: Uuid,
+    /// Take `entry` for this drain; `None` if another drain holds or took it.
+    async fn claim(&self, entry: &OutboxEntry, now: u64) -> Result<Option<OutboxEntry>> {
+        if entry.lease_until.is_some_and(|until| until > now) {
+            return Ok(None);
+        }
+        let mut leased = entry.clone();
+        leased.lease_until = Some(now + LEASE_SECS);
+        let key = outbox_key(entry.due_at, entry.service_id, entry.event.event_id);
+        let claimed = self
+            .storage
+            .compare_and_swap_entry(CF_WEBHOOK_OUTBOX, &key, Some(entry), Some(&leased))
+            .await?;
+        Ok(claimed.then_some(leased))
+    }
+
+    /// Deliver one claimed entry and apply the outcome.
+    async fn attempt(&self, entry: OutboxEntry, now: u64, report: &mut DrainReport) -> Result<()> {
+        let attempt = entry.attempt + 1;
+        let config = self
+            .service_record_or_none(entry.service_id)
+            .await?
+            .filter(|service| !service.revoked)
+            .and_then(|service| service.webhook_config)
+            .filter(|config| config.enabled);
+        let status = match &config {
+            Some(config) => match deliver_webhook(&entry.event, config).await {
+                Ok(status) => status,
+                Err(error) => {
+                    tracing::warn!(service_id = %entry.service_id, %error, "Webhook delivery failed");
+                    DeliveryStatus::ServerError
+                }
+            },
+            None => DeliveryStatus::Abandoned,
+        };
+        let final_status = match status {
+            DeliveryStatus::ServerError
+                if !should_abandon_webhook(attempt, entry.first_queued_at, now) =>
+            {
+                DeliveryStatus::Retrying
+            }
+            DeliveryStatus::ServerError => DeliveryStatus::Abandoned,
+            other => other,
+        };
+        self.apply_outcome(entry, attempt, final_status, now)
+            .await?;
+        match final_status {
+            DeliveryStatus::Success => report.delivered += 1,
+            DeliveryStatus::ClientError => report.client_errors += 1,
+            DeliveryStatus::Retrying => report.retried += 1,
+            _ => report.abandoned += 1,
+        }
+        Ok(())
+    }
+
+    /// Remove the row, re-queue it when retrying, and log the attempt.
+    async fn apply_outcome(
+        &self,
+        entry: OutboxEntry,
         attempt: u32,
+        status: DeliveryStatus,
+        now: u64,
     ) -> Result<()> {
-        let key = (service_id, event_id);
-        let mut log: WebhookDeliveryLog = storage
-            .get(CF_WEBHOOK_DELIVERY_LOG, &key)
-            .await?
-            .ok_or(Error::Other("Delivery log not found".to_string()))?;
-
-        log.status = DeliveryStatus::Success;
-        log.attempt = attempt;
-        log.attempted_at = current_timestamp();
-        log.next_attempt_at = None;
-
-        storage.put(CF_WEBHOOK_DELIVERY_LOG, &key, &log).await?;
+        let (service_id, event_id) = (entry.service_id, entry.event.event_id);
+        let mut batch = self.storage.batch();
+        batch.delete(
+            CF_WEBHOOK_OUTBOX,
+            &outbox_key(entry.due_at, service_id, event_id),
+        )?;
+        let next_attempt_at =
+            (status == DeliveryStatus::Retrying).then(|| now + calculate_retry_delay(attempt));
+        if let Some(due_at) = next_attempt_at {
+            let retry = OutboxEntry {
+                due_at,
+                attempt,
+                lease_until: None,
+                ..entry
+            };
+            batch.put(
+                CF_WEBHOOK_OUTBOX,
+                &outbox_key(due_at, service_id, event_id),
+                &retry,
+            )?;
+        }
+        let log = WebhookDeliveryLog {
+            delivery_id: Uuid::new_v4(),
+            service_id,
+            event_id,
+            attempt,
+            status,
+            attempted_at: now,
+            next_attempt_at,
+            abandoned_at: (status == DeliveryStatus::Abandoned).then_some(now),
+            http_status: None,
+            error_message: None,
+        };
+        batch.put(CF_WEBHOOK_DELIVERY_LOG, &(service_id, event_id), &log)?;
+        batch.commit().await?;
         Ok(())
     }
 
-    /// Mark webhook as client error (4xx)
-    pub(crate) async fn mark_webhook_client_error(
-        storage: &Arc<S>,
-        service_id: Uuid,
-        event_id: Uuid,
-        attempt: u32,
-    ) -> Result<()> {
-        let key = (service_id, event_id);
-        let mut log: WebhookDeliveryLog = storage
-            .get(CF_WEBHOOK_DELIVERY_LOG, &key)
-            .await?
-            .ok_or(Error::Other("Delivery log not found".to_string()))?;
-
-        log.status = DeliveryStatus::ClientError;
-        log.attempt = attempt;
-        log.attempted_at = current_timestamp();
-        log.next_attempt_at = None;
-
-        storage.put(CF_WEBHOOK_DELIVERY_LOG, &key, &log).await?;
-        Ok(())
-    }
-
-    /// Mark webhook for retry
-    pub(crate) async fn mark_webhook_retry(
-        storage: &Arc<S>,
-        service_id: Uuid,
-        event_id: Uuid,
-        attempt: u32,
-        next_attempt_at: u64,
-    ) -> Result<()> {
-        let key = (service_id, event_id);
-        let mut log: WebhookDeliveryLog = storage
-            .get(CF_WEBHOOK_DELIVERY_LOG, &key)
-            .await?
-            .ok_or(Error::Other("Delivery log not found".to_string()))?;
-
-        log.status = DeliveryStatus::Retrying;
-        log.attempt = attempt;
-        log.attempted_at = current_timestamp();
-        log.next_attempt_at = Some(next_attempt_at);
-
-        storage.put(CF_WEBHOOK_DELIVERY_LOG, &key, &log).await?;
-        Ok(())
-    }
-
-    /// Mark webhook as abandoned
-    pub(crate) async fn mark_webhook_abandoned(
-        storage: &Arc<S>,
-        service_id: Uuid,
-        event_id: Uuid,
-    ) -> Result<()> {
-        let key = (service_id, event_id);
-        let mut log: WebhookDeliveryLog = storage
-            .get(CF_WEBHOOK_DELIVERY_LOG, &key)
-            .await?
-            .ok_or(Error::Other("Delivery log not found".to_string()))?;
-
-        log.status = DeliveryStatus::Abandoned;
-        log.abandoned_at = Some(current_timestamp());
-        log.next_attempt_at = None;
-
-        storage.put(CF_WEBHOOK_DELIVERY_LOG, &key, &log).await?;
-        Ok(())
+    async fn service_record_or_none(&self, service_id: Uuid) -> Result<Option<IntegrationService>> {
+        Ok(self
+            .storage
+            .get(CF_INTEGRATION_SERVICES, &service_id.as_bytes())
+            .await?)
     }
 
     /// Apply a 30-day retention ([`Self::cleanup_expired`]) to delivery logs,
     /// events and dedup markers; returns the number of delivery logs removed.
     pub async fn cleanup_old_webhooks(&self) -> Result<usize> {
         const RETENTION_SECS: u64 = 30 * 24 * 3600;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(50);
+        let deadline = Instant::now() + Duration::from_secs(50);
         let stats = self
             .cleanup_expired(current_timestamp(), deadline, RETENTION_SECS)
             .await?;
         Ok(stats.webhook_logs_removed)
     }
 
-    /// Get webhook queue size (for monitoring)
-    ///
-    /// Returns count of pending/retrying webhooks
+    /// Outbox rows waiting for delivery (for monitoring).
     pub async fn get_webhook_queue_size(&self) -> Result<usize> {
-        // Note: This is a placeholder implementation
-        // In production, would need Storage trait support for prefix scanning
-        // and would count webhooks with status Queued or Retrying
-
-        Ok(0)
+        let rows: Vec<(Vec<u8>, OutboxEntry)> = self.storage.scan_all(CF_WEBHOOK_OUTBOX).await?;
+        Ok(rows.len())
     }
 }
+
+#[cfg(test)]
+#[path = "webhooks_tests.rs"]
+mod tests;

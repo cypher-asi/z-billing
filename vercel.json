@@ -11,6 +11,7 @@
   ],
   "crons": [
     { "path": "/cron/cleanup", "schedule": "0 * * * *" },
+    { "path": "/cron/webhooks", "schedule": "* * * * *" },
     { "path": "/cron/rotate-signing-key", "schedule": "30 3 * * *" }
   ]
 }
