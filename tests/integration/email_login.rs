@@ -1,0 +1,268 @@
+//! Email sign-up and login over HTTP, end to end, on Postgres.
+//!
+//! Wire contract (base64 standard in JSON): requests carry opaque-ke's
+//! binary `serialize()` bytes, responses are JSON-serialized opaque-ke
+//! messages. The stored password file must be readable at login: an earlier
+//! build stored it as JSON and every login after sign-up returned 500.
+
+use base64::prelude::*;
+use opaque_ke::{
+    ClientLogin, ClientLoginFinishParameters, ClientRegistration,
+    ClientRegistrationFinishParameters, CredentialResponse, RegistrationResponse,
+};
+use reqwest::{Client, StatusCode};
+use serde_json::{json, Value};
+use uuid::Uuid;
+use zid_crypto::{
+    canonicalize_challenge, canonicalize_identity_creation_message,
+    derive_identity_signing_keypair, derive_machine_keypair, generate_neural_key, sign_as_identity,
+    sign_as_machine, Challenge, MachineKeyCapabilities, SignaturePurpose, ZeroAuthOpaque,
+};
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const PASSWORD: &str = "correct horse battery staple 42";
+
+struct Api {
+    http: Client,
+    base: String,
+}
+
+impl Api {
+    async fn start() -> TestResult<Self> {
+        let url = zid_storage::testing::fresh_database_url().await?;
+        let storage =
+            zid_server::config::StorageConfig::Postgres(zid_storage::testing::test_config(&url));
+        // Binding before spawning means requests queue until the server is up.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let config = zid_server::embedded_config(address, [7u8; 32], storage);
+        tokio::spawn(zid_server::serve(listener, config));
+        Ok(Self {
+            http: Client::new(),
+            base: format!("http://{address}"),
+        })
+    }
+
+    async fn post(&self, path: &str, body: &Value, token: Option<&str>) -> (StatusCode, Value) {
+        let mut request = self.http.post(format!("{}{path}", self.base)).json(body);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request.send().await.expect("request");
+        let status = response.status();
+        (status, response.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn ok(&self, path: &str, body: &Value, token: Option<&str>) -> TestResult<Value> {
+        let (status, value) = self.post(path, body, token).await;
+        if status != StatusCode::OK {
+            return Err(format!("POST {path} returned {status}: {value}").into());
+        }
+        Ok(value)
+    }
+
+    async fn current_identity(&self, token: &str) -> TestResult<String> {
+        let response = self
+            .http
+            .get(format!("{}/v1/identity", self.base))
+            .bearer_auth(token)
+            .send()
+            .await?;
+        let body: Value = response.json().await?;
+        Ok(field(&body, "identity_id")?.to_string())
+    }
+}
+
+fn field<'a>(value: &'a Value, name: &str) -> TestResult<&'a str> {
+    value[name]
+        .as_str()
+        .ok_or_else(|| format!("missing {name} in {value}").into())
+}
+
+fn decode_b64(value: &Value, name: &str) -> TestResult<Vec<u8>> {
+    Ok(BASE64_STANDARD.decode(field(value, name)?)?)
+}
+
+/// OPAQUE registration against `{prefix}/init` and `{prefix}/finish`.
+async fn register(api: &Api, prefix: &str, email: &str, token: Option<&str>) -> TestResult<Value> {
+    let mut rng = rand::rngs::OsRng;
+    let start = ClientRegistration::<ZeroAuthOpaque>::start(&mut rng, PASSWORD.as_bytes())?;
+    let init = json!({
+        "email": email,
+        "registration_request": BASE64_STANDARD.encode(start.message.serialize()),
+    });
+    let init = api.ok(&format!("{prefix}/init"), &init, token).await?;
+    let response: RegistrationResponse<ZeroAuthOpaque> =
+        serde_json::from_slice(&decode_b64(&init, "registration_response")?)?;
+    let finish = start.state.finish(
+        &mut rng,
+        PASSWORD.as_bytes(),
+        response,
+        ClientRegistrationFinishParameters::default(),
+    )?;
+    let finish = json!({
+        "email": email,
+        "registration_upload": BASE64_STANDARD.encode(finish.message.serialize()),
+    });
+    api.ok(&format!("{prefix}/finish"), &finish, token).await
+}
+
+/// Login step 1; returns the client state, the server's response and its state id.
+async fn login_init(
+    api: &Api,
+    email: &str,
+    password: &str,
+) -> TestResult<(
+    ClientLogin<ZeroAuthOpaque>,
+    CredentialResponse<ZeroAuthOpaque>,
+    String,
+)> {
+    let start = ClientLogin::<ZeroAuthOpaque>::start(&mut rand::rngs::OsRng, password.as_bytes())?;
+    let init = json!({
+        "email": email,
+        "credential_request": BASE64_STANDARD.encode(start.message.serialize()),
+    });
+    let init = api.ok("/v1/auth/login/email/init", &init, None).await?;
+    let response = serde_json::from_slice(&decode_b64(&init, "credential_response")?)?;
+    let state_id = field(&init, "login_state_id")?.to_string();
+    Ok((start.state, response, state_id))
+}
+
+async fn login_finish(api: &Api, state_id: &str, finalization: &[u8]) -> (StatusCode, Value) {
+    let body = json!({
+        "login_state_id": state_id,
+        "credential_finalization": BASE64_STANDARD.encode(finalization),
+    });
+    api.post("/v1/auth/login/email/finish", &body, None).await
+}
+
+/// Full email login; returns the access token.
+async fn login(api: &Api, email: &str) -> TestResult<String> {
+    let (client, response, state_id) = login_init(api, email, PASSWORD).await?;
+    let finish = client.finish(
+        &mut rand::rngs::OsRng,
+        PASSWORD.as_bytes(),
+        response,
+        ClientLoginFinishParameters::default(),
+    )?;
+    let (status, body) = login_finish(api, &state_id, &finish.message.serialize()).await;
+    if status != StatusCode::OK {
+        return Err(format!("email login returned {status}: {body}").into());
+    }
+    Ok(field(&body, "access_token")?.to_string())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn email_sign_up_then_login_and_wrong_password() -> TestResult {
+    let api = Api::start().await?;
+    let email = "Signup.Then.Login@Example.com";
+    let created = register(&api, "/v1/identity/email/register", email, None).await?;
+    let identity_id = field(&created, "identity_id")?;
+
+    let token = login(&api, email).await?;
+    assert_eq!(api.current_identity(&token).await?, identity_id);
+
+    // Wrong password: the client cannot finish, so the user never gets a
+    // session, and the server rejects a finalization not bound to this login.
+    let (client, response, state_id) = login_init(&api, email, "not the password").await?;
+    let finished = client.finish(
+        &mut rand::rngs::OsRng,
+        b"not the password",
+        response,
+        ClientLoginFinishParameters::default(),
+    );
+    assert!(finished.is_err(), "wrong password must not finish");
+    let (_, _, other_state) = login_init(&api, email, PASSWORD).await?;
+    let (client, response, _) = login_init(&api, email, PASSWORD).await?;
+    let foreign = client.finish(
+        &mut rand::rngs::OsRng,
+        PASSWORD.as_bytes(),
+        response,
+        ClientLoginFinishParameters::default(),
+    )?;
+    let (status, _) = login_finish(&api, &other_state, &foreign.message.serialize()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = login_finish(&api, &state_id, &foreign.message.serialize()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn email_login_into_self_custody_identity() -> TestResult {
+    let api = Api::start().await?;
+    let (identity_id, token) = create_self_custody_identity(&api).await?;
+    let email = "self.custody@example.com";
+    register(&api, "/v1/credentials/email/register", email, Some(&token)).await?;
+
+    let email_token = login(&api, email).await?;
+    assert_eq!(api.current_identity(&email_token).await?, identity_id);
+    Ok(())
+}
+
+/// Create a self-sovereign identity with one machine and log that machine in.
+async fn create_self_custody_identity(api: &Api) -> TestResult<(String, String)> {
+    let (identity_id, machine_id) = (Uuid::new_v4(), Uuid::new_v4());
+    let neural_key = generate_neural_key()?;
+    let (identity_public_key, identity_key) =
+        derive_identity_signing_keypair(&neural_key, &identity_id)?;
+    let machine = derive_machine_keypair(
+        &neural_key,
+        &identity_id,
+        &machine_id,
+        0,
+        MachineKeyCapabilities::AUTHENTICATE | MachineKeyCapabilities::SIGN,
+    )?;
+    let machine_public_key = machine.public_key().to_bytes();
+    let created_at = chrono::Utc::now().timestamp() as u64;
+    let message = canonicalize_identity_creation_message(
+        &identity_id,
+        &identity_public_key,
+        &machine_id,
+        &machine_public_key,
+        created_at,
+    );
+    let signature = sign_as_identity(&identity_key, SignaturePurpose::IdentityCreation, &message)?;
+    let request = json!({
+        "identity_id": identity_id,
+        "identity_signing_public_key": hex::encode(&identity_public_key),
+        "authorization_signature": hex::encode(&signature),
+        "machine_key": {
+            "machine_id": machine_id,
+            "public_key": hex::encode(&machine_public_key),
+            "capabilities": ["AUTHENTICATE", "SIGN"],
+            "device_name": "Test Device",
+            "device_platform": "TEST"
+        },
+        "namespace_name": "Personal",
+        "created_at": created_at
+    });
+    api.ok("/v1/identity", &request, None).await?;
+
+    let challenge = api
+        .http
+        .get(format!(
+            "{}/v1/auth/challenge?machine_id={machine_id}",
+            api.base
+        ))
+        .send()
+        .await?
+        .json::<Value>()
+        .await?;
+    let decoded: Challenge = serde_json::from_slice(&decode_b64(&challenge, "challenge")?)?;
+    let signature = sign_as_machine(
+        &machine,
+        SignaturePurpose::MachineChallenge,
+        &canonicalize_challenge(&decoded),
+    )?;
+    let login = json!({
+        "challenge_id": field(&challenge, "challenge_id")?,
+        "machine_id": machine_id,
+        "signature": hex::encode(&signature),
+    });
+    let session = api.ok("/v1/auth/login/machine", &login, None).await?;
+    Ok((
+        identity_id.to_string(),
+        field(&session, "access_token")?.to_string(),
+    ))
+}
