@@ -4,7 +4,7 @@ use crate::{errors::*, types::*};
 use tracing::info;
 use uuid::Uuid;
 use zid_crypto::{
-    blake3_hash, current_timestamp, OpaqueLoginState, ZeroAuthOpaque, OPAQUE_LOGIN_STATE_TTL_SECS,
+    current_timestamp, OpaqueLoginState, ZeroAuthOpaque, OPAQUE_LOGIN_STATE_TTL_SECS,
 };
 use zid_identity_core::{IdentityCore, IdentityStatus};
 use zid_policy::{Operation, PolicyContext, PolicyEngine, Verdict};
@@ -26,11 +26,6 @@ where
         &self,
         request: EmailLoginInitRequest,
     ) -> Result<EmailLoginInitResponse> {
-        info!(
-            "OPAQUE login init for email hash: {}",
-            email_hash_for_log(&request.email)
-        );
-
         let email_lower = request.email.trim().to_lowercase();
         let credential: Option<EmailCredential> =
             self.storage.get(CF_AUTH_CREDENTIALS, &email_lower).await?;
@@ -324,11 +319,6 @@ pub(crate) fn decode_password_file(
             ))
         })
     })
-}
-
-fn email_hash_for_log(email: &str) -> String {
-    let hash = blake3_hash(email.as_bytes());
-    hex::encode(&hash[..8])
 }
 
 #[cfg(test)]

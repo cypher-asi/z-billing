@@ -93,9 +93,25 @@ async fn revoke(ctx: &Ctx, identity: &SelfCustodyRun, machine: &Machine) -> Resu
             short(&reply.body)
         );
     }
-    list(ctx, identity, machine, true).await?;
+    let listing = revoked_listing(ctx, identity, machine).await?;
     match machine_session(&ctx.api, machine).await {
         Ok(_) => bail!("revoked machine still logs in"),
-        Err(error) => Ok(format!("listed as revoked; login refused ({error:#})")),
+        Err(error) => Ok(format!("{listing}; login refused ({error:#})")),
+    }
+}
+
+/// GET /v1/machines lists active devices only, so a revoked one is either
+/// gone from the list or, if listed, marked revoked.
+async fn revoked_listing(
+    ctx: &Ctx,
+    identity: &SelfCustodyRun,
+    machine: &Machine,
+) -> Result<String> {
+    let all = machines(ctx, identity).await?;
+    let id = machine.machine_id.to_string();
+    match all.iter().find(|m| m["machine_id"] == id.as_str()) {
+        None => Ok("no longer listed".to_string()),
+        Some(entry) if entry["revoked"] == true => Ok("listed as revoked".to_string()),
+        Some(_) => bail!("machine {id} still listed as active"),
     }
 }

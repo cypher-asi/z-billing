@@ -80,6 +80,13 @@ async fn run_suites(ctx: &mut Ctx) {
         suites::machines::run(ctx, identity).await;
     }
     let managed = suites::email::run(ctx).await;
+    if let (Some(identity), Some(managed)) = (&identity, &managed) {
+        let other = identity.keys.identity_id.to_string();
+        let hidden =
+            suites::self_custody::other_identity_hidden(ctx, &managed.session, &other).await;
+        ctx.report
+            .check("GET /v1/identity/:id hides other identities (404)", hidden);
+    }
     suites::linking::run(ctx, identity.as_ref()).await;
     suites::wallet::run(ctx).await;
     match &identity {
