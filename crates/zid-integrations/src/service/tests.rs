@@ -18,6 +18,7 @@ async fn test_register_service() {
     let request = RegisterServiceRequest {
         service_name: "Test Service".to_string(),
         namespace_filter: vec![],
+        all_namespaces: true,
         scopes: vec![Scope::EventsMachineRevoked],
         webhook_config: None,
     };
@@ -33,6 +34,7 @@ async fn test_revoke_service() {
     let request = RegisterServiceRequest {
         service_name: "Test Service".to_string(),
         namespace_filter: vec![],
+        all_namespaces: true,
         scopes: vec![Scope::EventsMachineRevoked],
         webhook_config: None,
     };
@@ -166,6 +168,7 @@ async fn test_update_webhook_config() {
     let request = RegisterServiceRequest {
         service_name: "Test Service".to_string(),
         namespace_filter: vec![],
+        all_namespaces: true,
         scopes: vec![Scope::EventsMachineRevoked],
         webhook_config: None,
     };
@@ -200,6 +203,7 @@ async fn test_invalid_webhook_url() {
     let request = RegisterServiceRequest {
         service_name: "Test Service".to_string(),
         namespace_filter: vec![],
+        all_namespaces: true,
         scopes: vec![Scope::EventsMachineRevoked],
         webhook_config: None,
     };
@@ -253,6 +257,7 @@ async fn test_service_name_too_long() {
     let request = RegisterServiceRequest {
         service_name: "a".repeat(129), // 129 characters (max is 128)
         namespace_filter: vec![],
+        all_namespaces: true,
         scopes: vec![Scope::EventsMachineRevoked],
         webhook_config: None,
     };
@@ -271,6 +276,7 @@ async fn test_too_many_namespaces() {
     let request = RegisterServiceRequest {
         service_name: "Test Service".to_string(),
         namespace_filter: namespaces,
+        all_namespaces: false,
         scopes: vec![Scope::EventsMachineRevoked],
         webhook_config: None,
     };
@@ -287,6 +293,7 @@ async fn test_service_lifecycle() {
     let request = RegisterServiceRequest {
         service_name: "Test Service".to_string(),
         namespace_filter: vec![],
+        all_namespaces: true,
         scopes: vec![Scope::EventsMachineRevoked, Scope::EventsSessionRevoked],
         webhook_config: None,
     };
@@ -308,12 +315,13 @@ async fn test_service_lifecycle() {
 }
 
 #[tokio::test]
-async fn test_empty_namespace_filter_allows_all() {
-    let service = IntegrationService {
+async fn stored_empty_filter_delivers_nothing_and_the_marker_delivers_all() {
+    let mut service = IntegrationService {
         service_id: Uuid::new_v4(),
         service_name: "Test".to_string(),
         client_cert_fingerprint: [0u8; 32],
-        namespace_filter: vec![], // Empty = all namespaces
+        // A record stored before `all_namespaces` existed.
+        namespace_filter: vec![],
         scopes: vec![Scope::EventsMachineRevoked],
         webhook_config: None,
         created_at: 0,
@@ -325,7 +333,7 @@ async fn test_empty_namespace_filter_allows_all() {
     let event = RevocationEvent {
         event_id: Uuid::new_v4(),
         event_type: EventType::MachineRevoked,
-        namespace_id: Uuid::new_v4(), // Any namespace
+        namespace_id: Uuid::new_v4(),
         identity_id: Uuid::new_v4(),
         machine_id: Some(Uuid::new_v4()),
         session_id: None,
@@ -334,7 +342,9 @@ async fn test_empty_namespace_filter_allows_all() {
         reason: "Test".to_string(),
     };
 
-    // Empty namespace filter should allow all events
+    assert!(!should_deliver_event(&service, &event));
+    service.namespace_filter = vec![ALL_NAMESPACES];
+    assert!(service.has_all_namespaces());
     assert!(should_deliver_event(&service, &event));
 }
 

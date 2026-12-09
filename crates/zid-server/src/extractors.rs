@@ -12,7 +12,12 @@ use zid_sessions::SessionManager;
 
 use crate::{error::ApiError, state::AppState};
 
-/// Custom JSON extractor that provides detailed error messages on parse failure
+/// JSON body extractor whose parse errors never repeat the body back.
+///
+/// Serde messages quote the offending value (`invalid type: string "..."`),
+/// so a secret sent in a mistyped field would reach the response and the
+/// logs. The client gets only "Invalid JSON" with line and column; the log
+/// gets the error category and position.
 pub struct JsonWithErrors<T>(pub T);
 
 #[async_trait]
@@ -28,13 +33,18 @@ where
             .await
             .map_err(|e| ApiError::InvalidRequest(format!("Failed to read body: {}", e)))?;
 
-        let value: T = serde_json::from_slice(&bytes).map_err(|e| {
-            tracing::warn!("JSON parse error: {}", e);
-            ApiError::InvalidRequest(format!("Invalid JSON: {}", e))
-        })?;
+        let value: T = serde_json::from_slice(&bytes).map_err(|e| json_parse_error(&e))?;
 
         Ok(JsonWithErrors(value))
     }
+}
+
+/// Logs and reports a body parse failure without its message, which may
+/// quote the input: only the category and position leave this function.
+fn json_parse_error(error: &serde_json::Error) -> ApiError {
+    let (line, column) = (error.line(), error.column());
+    tracing::warn!(category = ?error.classify(), line, column, "JSON parse error");
+    ApiError::InvalidRequest(format!("Invalid JSON at line {line}, column {column}"))
 }
 
 /// JWT claims extracted from Authorization header
@@ -191,6 +201,8 @@ impl FromRequestParts<Arc<AppState>> for AdminUser {
 /// an API key of a registered, unrevoked integration service.
 pub struct IntegrationClient {
     pub service: zid_integrations::IntegrationService,
+    /// The presented key, kept so a long-lived stream can recheck it.
+    pub(crate) api_key: String,
 }
 
 #[async_trait]
@@ -212,15 +224,104 @@ impl FromRequestParts<Arc<AppState>> for IntegrationClient {
             .get("Authorization")
             .and_then(|h| h.to_str().ok())
             .and_then(|h| h.strip_prefix("Bearer "))
-            .ok_or(ApiError::Unauthorized)?;
+            .ok_or(ApiError::Unauthorized)?
+            .to_string();
         let service = state
             .integrations_service
-            .authenticate_api_key(api_key)
+            .authenticate_api_key(&api_key)
             .await
             .map_err(|e| {
                 tracing::warn!(error = %e, "Integration API key refused");
                 ApiError::Unauthorized
             })?;
-        Ok(IntegrationClient { service })
+        Ok(IntegrationClient { service, api_key })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use axum::{body::Body, http::StatusCode, response::IntoResponse};
+
+    use super::*;
+
+    const SECRET: &str = "sk_live_TOPSECRET_hunter2";
+
+    #[derive(Debug, serde::Deserialize)]
+    #[allow(dead_code)] // Only the parse outcome matters here.
+    struct Payload {
+        count: u64,
+        kind: Kind,
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    enum Kind {
+        Plain,
+    }
+
+    /// Log lines written while the test's subscriber is the default.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Status, message and log text produced by parsing `body`.
+    async fn reject(body: String) -> (StatusCode, String, String) {
+        let logs = Captured::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let request = Request::builder().body(Body::from(body)).unwrap();
+        let Err(error) = JsonWithErrors::<Payload>::from_request(request, &()).await else {
+            panic!("malformed body was accepted");
+        };
+        let response = error.into_response();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let message = json["error"]["message"].as_str().unwrap().to_string();
+        let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+        (status, message, logged)
+    }
+
+    /// A secret in a mistyped field, an unknown enum variant or broken
+    /// syntax is neither answered back nor logged; position still is.
+    #[tokio::test]
+    async fn parse_errors_do_not_echo_the_body() {
+        let cases = [
+            (
+                format!(r#"{{"count": "{SECRET}", "kind": "Plain"}}"#),
+                "Data",
+            ),
+            (format!(r#"{{"count": 1, "kind": "{SECRET}"}}"#), "Data"),
+            (format!(r#"{{"count": 1, "kind": {SECRET}}}"#), "Syntax"),
+            (format!(r#"{{"count": "{SECRET}"#), "Eof"),
+        ];
+        for (body, category) in cases {
+            let (status, message, logged) = reject(body.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert!(
+                message.starts_with("Invalid JSON at line 1, column "),
+                "{message}"
+            );
+            assert!(!message.contains("TOPSECRET"), "{message}");
+            assert!(!logged.contains("TOPSECRET"), "{logged}");
+            assert!(logged.contains(&format!("category={category}")), "{logged}");
+        }
     }
 }

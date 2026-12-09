@@ -49,11 +49,10 @@ where
         request: WalletNonceRequest,
         now: u64,
     ) -> Result<WalletNonceChallenge> {
+        // Whether the wallet is linked is checked only when the signed proof
+        // comes back: answering here would tell anyone which wallets have
+        // accounts.
         let record = self.nonce_record(&request, now)?;
-        if request.purpose != WalletNoncePurpose::SignIn {
-            self.ensure_wallet_unlinked(record.wallet_type, &record.address)
-                .await?;
-        }
         let nonce = new_nonce();
         let fields = issue_message(&self.wallet_auth, &record, &nonce)?;
         if !self

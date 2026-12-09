@@ -134,7 +134,9 @@ async fn delivery_refuses_internal_targets_without_connecting() {
             secret: [1; 32],
             enabled: true,
         };
-        let error = deliver_webhook(&event(), &config, false).await.unwrap_err();
+        let error = deliver_webhook(&event(), &config, false, 0)
+            .await
+            .unwrap_err();
         assert!(
             matches!(error, Error::InvalidWebhookUrl(_)),
             "{url}: {error}"
@@ -192,7 +194,7 @@ async fn redirects_are_not_followed_and_count_as_client_errors() {
         secret: [1; 32],
         enabled: true,
     };
-    let status = deliver_webhook(&event(), &config, true).await.unwrap();
+    let status = deliver_webhook(&event(), &config, true, 0).await.unwrap();
     assert_eq!(status, DeliveryStatus::ClientError);
     assert_eq!(
         hits.load(Ordering::SeqCst),

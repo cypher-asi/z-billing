@@ -32,7 +32,7 @@ pub use email_token::{EmailTokenPurpose, IssuedEmailToken};
 pub use errors::{AuthMethodsError, Result};
 pub use service::{
     start_cleanup_task, AuthMethodsService, CleanupStats, OAuthConfigs, OAuthProviderConfig,
-    DEFAULT_CLEANUP_INTERVAL_SECS,
+    PasswordUpdate, DEFAULT_CLEANUP_INTERVAL_SECS,
 };
 pub use traits::AuthMethods;
 pub use types::*;

@@ -13,6 +13,7 @@ use zid_policy::PolicyEngineImpl;
 use zid_storage::column_families::{CF_LOGIN_VIRTUAL_MACHINES, CF_MACHINE_KEYS};
 use zid_storage::{EncryptedStorage, Storage};
 
+use super::email_test_support::TEST_CLIENT_IP;
 use super::virtual_machine::legacy_virtual_machine_id;
 use super::AuthMethodsService;
 use crate::errors::AuthMethodsError;
@@ -263,10 +264,13 @@ async fn email_login(service: &Service, email: &str, password: &str) -> AuthResu
     let mut rng = rand::rngs::OsRng;
     let start = ClientLogin::<ZeroAuthOpaque>::start(&mut rng, password.as_bytes()).unwrap();
     let init = service
-        .email_login_init(EmailLoginInitRequest {
-            email: email.to_string(),
-            credential_request: start.message.serialize().to_vec(),
-        })
+        .email_login_init(
+            EmailLoginInitRequest {
+                email: email.to_string(),
+                credential_request: start.message.serialize().to_vec(),
+            },
+            TEST_CLIENT_IP,
+        )
         .await
         .unwrap();
     let response = serde_json::from_slice(&init.credential_response).unwrap();

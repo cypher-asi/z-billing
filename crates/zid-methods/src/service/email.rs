@@ -1,7 +1,7 @@
 //! OPAQUE-based email authentication and credential attachment.
 
 use crate::{errors::*, types::*};
-use tracing::info;
+use tracing::{info, warn};
 use uuid::Uuid;
 use zid_crypto::{
     current_timestamp, OpaqueLoginState, ZeroAuthOpaque, OPAQUE_LOGIN_STATE_TTL_SECS,
@@ -24,9 +24,11 @@ where
     ///
     /// Returns a `CredentialResponse` (and persists ephemeral server state)
     /// regardless of whether the email exists, to prevent user enumeration.
+    /// The attempt is counted from the client IP bucket of `ip_address`.
     pub(super) async fn email_login_init(
         &self,
         request: EmailLoginInitRequest,
+        ip_address: &str,
     ) -> Result<EmailLoginInitResponse> {
         let credential_request = opaque_ke::CredentialRequest::<ZeroAuthOpaque>::deserialize(
             &request.credential_request,
@@ -34,50 +36,64 @@ where
         .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
 
         let email_lower = request.email.trim().to_lowercase();
+        let client_bucket = zid_policy::client_bucket(ip_address);
         let credential: Option<EmailCredential> =
             self.storage.get(CF_AUTH_CREDENTIALS, &email_lower).await?;
+        let identity_id = credential.as_ref().map(|c| c.identity_id);
         let gate = self
-            .admit_login_attempt(&email_lower, credential.as_ref().map(|c| c.identity_id))
+            .admit_login_attempt(&email_lower, identity_id, &client_bucket)
             .await?;
 
         // A locked account is answered like an unknown address (see
         // `login_limits`): no password file, so no guess can be checked.
-        let password_file = credential
-            .as_ref()
-            .filter(|_| gate == LoginGate::Open)
-            .map(|c| decode_password_file(&c.opaque_record))
-            .transpose()?;
-
-        let mut rng = rand::rngs::OsRng;
-        let server_login_result = opaque_ke::ServerLogin::start(
-            &mut rng,
-            &self.opaque_server_setup,
-            password_file,
-            credential_request,
-            email_lower.as_bytes(),
-            opaque_ke::ServerLoginParameters::default(),
-        )
-        .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+        let credential = credential.filter(|_| gate == LoginGate::Open);
+        let (message, server_login_bytes) =
+            self.start_server_login(credential.as_ref(), credential_request, &email_lower)?;
 
         let login_state_id = Uuid::new_v4();
         let state = OpaqueLoginState {
-            server_login_bytes: serde_json::to_vec(&server_login_result.state)
-                .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?,
+            server_login_bytes,
             email: email_lower,
             created_at: current_timestamp(),
+            credential_fingerprint: credential.map(|c| password_fingerprint(&c.opaque_record)),
+            client_bucket,
         };
-
         self.storage
             .put(CF_OPAQUE_LOGIN_STATE, &login_state_id, &state)
             .await?;
 
-        let response_bytes = serde_json::to_vec(&server_login_result.message)
-            .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
-
         Ok(EmailLoginInitResponse {
-            credential_response: response_bytes,
+            credential_response: message,
             login_state_id,
         })
+    }
+
+    /// Run `ServerLogin::start` against the credential's password file (or
+    /// none). Returns the serialized response message and server state.
+    fn start_server_login(
+        &self,
+        credential: Option<&EmailCredential>,
+        credential_request: opaque_ke::CredentialRequest<ZeroAuthOpaque>,
+        email: &str,
+    ) -> Result<(Vec<u8>, Vec<u8>)> {
+        let password_file = credential
+            .map(|c| decode_password_file(&c.opaque_record))
+            .transpose()?;
+        let mut rng = rand::rngs::OsRng;
+        let started = opaque_ke::ServerLogin::start(
+            &mut rng,
+            &self.opaque_server_setup,
+            password_file,
+            credential_request,
+            email.as_bytes(),
+            opaque_ke::ServerLoginParameters::default(),
+        )
+        .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+        let message = serde_json::to_vec(&started.message)
+            .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+        let state = serde_json::to_vec(&started.state)
+            .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+        Ok((message, state))
     }
 
     /// OPAQUE login step 2: verify the credential finalisation.
@@ -122,25 +138,16 @@ where
 
     /// Consume a login state and check its finalisation, which proves the
     /// password. Returns the credential the login was for.
+    ///
+    /// The state is used up atomically, so of racing finishes at most one
+    /// succeeds. A login started before the password file was replaced
+    /// (reset or change) is refused, even with the old password.
     pub(crate) async fn finish_opaque_login(
         &self,
         login_state_id: Uuid,
         credential_finalization: &[u8],
     ) -> Result<EmailCredential> {
-        let state: OpaqueLoginState = self
-            .storage
-            .get(CF_OPAQUE_LOGIN_STATE, &login_state_id)
-            .await?
-            .ok_or(AuthMethodsError::OpaqueLoginStateNotFound(login_state_id))?;
-
-        self.storage
-            .delete(CF_OPAQUE_LOGIN_STATE, &login_state_id)
-            .await?;
-
-        if current_timestamp() > state.created_at + OPAQUE_LOGIN_STATE_TTL_SECS {
-            return Err(AuthMethodsError::OpaqueLoginStateNotFound(login_state_id));
-        }
-
+        let state = self.take_login_state(login_state_id).await?;
         let server_login: opaque_ke::ServerLogin<ZeroAuthOpaque> =
             serde_json::from_slice(&state.server_login_bytes)
                 .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
@@ -163,14 +170,38 @@ where
             .get(CF_AUTH_CREDENTIALS, &state.email)
             .await?
             .ok_or(AuthMethodsError::InvalidCredentials)?;
+        if state.credential_fingerprint != Some(password_fingerprint(&credential.opaque_record)) {
+            warn!(identity_id = %credential.identity_id, "Email login refused: password replaced since it started");
+            return Err(AuthMethodsError::InvalidCredentials);
+        }
         // The password is proven, so earlier attempts were not guesses.
         if let Err(e) = self
-            .clear_login_attempts(&state.email, credential.identity_id)
+            .clear_login_attempts(&state.email, credential.identity_id, &state.client_bucket)
             .await
         {
-            tracing::warn!(error = %e, "Could not clear login attempts");
+            warn!(error = %e, "Could not clear login attempts");
         }
         Ok(credential)
+    }
+
+    /// Delete a login state and return it, if this call deleted it and it
+    /// has not expired.
+    async fn take_login_state(&self, login_state_id: Uuid) -> Result<OpaqueLoginState> {
+        let not_found = || AuthMethodsError::OpaqueLoginStateNotFound(login_state_id);
+        let state: OpaqueLoginState = self
+            .storage
+            .get(CF_OPAQUE_LOGIN_STATE, &login_state_id)
+            .await?
+            .ok_or_else(not_found)?;
+        // Delete only if unchanged: of racing finishes, one wins this swap.
+        let taken = self
+            .storage
+            .compare_and_swap_entry(CF_OPAQUE_LOGIN_STATE, &login_state_id, Some(&state), None)
+            .await?;
+        if !taken || current_timestamp() > state.created_at + OPAQUE_LOGIN_STATE_TTL_SECS {
+            return Err(not_found());
+        }
+        Ok(state)
     }
 
     // ========================================================================
@@ -274,6 +305,12 @@ where
             warning,
         })
     }
+}
+
+/// `BLAKE3` of a stored password file: changes whenever the password file
+/// is replaced, even by the same password (registration is randomized).
+pub(crate) fn password_fingerprint(opaque_record: &[u8]) -> [u8; 32] {
+    zid_crypto::blake3_hash(opaque_record)
 }
 
 /// Read a stored OPAQUE password file.

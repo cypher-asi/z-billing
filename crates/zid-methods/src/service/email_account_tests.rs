@@ -221,13 +221,10 @@ async fn password_reset_replaces_the_password_and_verifies_the_address() {
         .unwrap();
     let upload = finish_registration(start, "brand new pw 2", &response);
     assert_eq!(
-        service
-            .password_reset_finish(&token.token, &upload)
-            .await
-            .unwrap(),
+        finish_reset(&service, &token.token, &upload).await.unwrap(),
         id
     );
-    let replay = service.password_reset_finish(&token.token, &upload).await;
+    let replay = finish_reset(&service, &token.token, &upload).await;
     assert!(matches!(replay, Err(AuthMethodsError::InvalidEmailToken)));
 
     assert_eq!(
@@ -260,6 +257,7 @@ pub(super) async fn change_password(
                 credential_request: login.message.serialize().to_vec(),
                 registration_request: registration.message.serialize().to_vec(),
             },
+            TEST_CLIENT_IP,
         )
         .await?;
     let response = serde_json::from_slice(&init.credential_response).unwrap();
@@ -275,16 +273,13 @@ pub(super) async fn change_password(
         registration_response: init.registration_response,
     };
     let registration_upload = finish_registration(registration, new, &upload);
-    service
-        .change_password_finish(
-            id,
-            ChangePasswordFinishRequest {
-                login_state_id: init.login_state_id,
-                credential_finalization: finalization,
-                registration_upload,
-            },
-        )
-        .await
+    let request = ChangePasswordFinishRequest {
+        login_state_id: init.login_state_id,
+        credential_finalization: finalization,
+        registration_upload,
+    };
+    let update = service.change_password_prepare(id, request).await?;
+    service.apply_password_update(update, TEST_CLIENT_IP).await
 }
 
 #[tokio::test(flavor = "multi_thread")]

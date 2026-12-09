@@ -83,8 +83,7 @@ impl<S: Storage + 'static> IntegrationsService<S> {
         limit: usize,
     ) -> Result<Vec<RevocationEvent>> {
         let limit = limit.clamp(1, MAX_EVENTS_PAGE);
-        if !service.namespace_filter.is_empty() && !service.namespace_filter.contains(&namespace_id)
-        {
+        if !service.covers_namespace(namespace_id) {
             return Ok(Vec::new());
         }
         let prefix = (EVENT_KEY_LEN, *namespace_id.as_bytes());
