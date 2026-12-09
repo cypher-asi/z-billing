@@ -73,6 +73,7 @@ export interface Credential {
   primary: boolean
   verified: boolean
   created_at: string
+  last_used_at?: string | null
 }
 
 /** Answer of the OAuth initiate endpoints; the browser keeps state and verifier. */

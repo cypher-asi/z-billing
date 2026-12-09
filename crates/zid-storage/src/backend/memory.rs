@@ -34,6 +34,10 @@ fn entry_key(cf: &str, key: &[u8]) -> (String, Vec<u8>) {
 
 #[async_trait]
 impl KvBackend for MemoryBackend {
+    fn backend_name(&self) -> &'static str {
+        "memory"
+    }
+
     async fn get(&self, cf: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
         Ok(self.lock()?.get(&entry_key(cf, key)).cloned())
     }
@@ -141,4 +145,11 @@ mod tests {
     }
 
     crate::kv_backend_conformance!(conformance, memory_backend);
+
+    async fn memory_storage() -> Fixture<crate::EncryptedStorage> {
+        Fixture::new(Arc::new(crate::EncryptedStorage::open_test().unwrap()))
+    }
+
+    // Keeps the macro for `Storage` impls without a `KvBackend` exercised.
+    crate::storage_conformance!(typed_only, memory_storage);
 }

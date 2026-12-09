@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import { Code, Text } from '@cypher-asi/zui'
+import { PageTitle } from './PageTitle'
+import { Checkbox } from './Checkbox'
 import { Alert } from './Alert'
 import { Button } from './Button'
 import { CopyButton } from './CopyButton'
@@ -33,13 +36,13 @@ export function RecoveryPhrases({ identityId, phrases, onDone }: RecoveryPhrases
   const all = `Account ID: ${identityId}\n` + phrases.map((p, i) => `Phrase ${i + 1}: ${p}`).join('\n')
   return (
     <div>
-      <h1>Save your recovery phrases</h1>
+      <PageTitle>Save your recovery phrases</PageTitle>
       <Alert kind="warning">
         These phrases are the only way back into your account if you lose this browser. zid cannot show them again
         or reset them for you.
       </Alert>
       <p>
-        Your account ID is <code>{identityId}</code>. Keep it with the phrases: recovery needs both.
+        Your account ID is <Code>{identityId}</Code>. Keep it with the phrases: recovery needs both.
       </p>
       <ol className="phrases">
         {phrases.map((phrase) => (
@@ -47,19 +50,18 @@ export function RecoveryPhrases({ identityId, phrases, onDone }: RecoveryPhrases
         ))}
       </ol>
       <div className="row">
-        <CopyButton value={all} label="Copy all" />
+        <CopyButton value={all} label="Copy all" size="md" />
         <Button variant="secondary" onClick={() => download(identityId, phrases)}>
           Download as text
         </Button>
       </div>
-      <p className="muted small">
+      <Text variant="muted" size="sm">
         Store them offline, ideally in different places. Your account is stored as five pieces; this browser keeps two,
         encrypted with your passphrase, and any three pieces rebuild your key.
-      </p>
-      <label className="check">
-        <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
-        <span>I have saved my account ID and all three recovery phrases.</span>
-      </label>
+      </Text>
+      <Checkbox checked={saved} onChange={setSaved}>
+        I have saved my account ID and all three recovery phrases.
+      </Checkbox>
       <Button block disabled={!saved} onClick={onDone}>
         Continue
       </Button>

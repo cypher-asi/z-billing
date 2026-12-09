@@ -53,6 +53,10 @@ pub(super) struct KeyEntry {
     /// Other rows of the same epoch (legacy rows keyed by `key_id`), removed
     /// together with the kept one.
     pub(super) duplicate_storage_keys: Vec<Vec<u8>>,
+    /// Whether this instance can unseal the private key, i.e. sign with it.
+    /// Keys sealed under another key (the service master key, before the
+    /// token-signing purpose key) only verify.
+    pub(super) can_sign: bool,
 }
 
 impl KeyEntry {
@@ -99,6 +103,7 @@ impl KeyRing {
                         key,
                         storage_key,
                         duplicate_storage_keys: Vec::new(),
+                        can_sign: true,
                     });
                 }
                 Entry::Occupied(mut slot) => slot.get_mut().absorb(key, storage_key),
@@ -109,6 +114,22 @@ impl KeyRing {
             loaded_at,
             forced_reload_at: None,
         }
+    }
+
+    /// Mark the keys for which `can_sign` is false as verify-only.
+    pub(super) fn set_signers(&mut self, can_sign: impl Fn(&JwtSigningKey) -> bool) {
+        for entry in self.entries.values_mut() {
+            entry.can_sign = can_sign(&entry.key);
+        }
+    }
+
+    /// Active keys this instance cannot sign with; they are demoted to
+    /// `Rotating` in storage when a usable key replaces them.
+    pub(super) fn unusable_active(&self) -> Vec<&KeyEntry> {
+        self.entries
+            .values()
+            .filter(|entry| !entry.can_sign && entry.key.status == KeyStatus::Active)
+            .collect()
     }
 
     /// Whether the ring should be reloaded at `at`: it is older than the
@@ -152,12 +173,13 @@ impl KeyRing {
         self.current_epoch().is_none_or(|current| epoch > current)
     }
 
-    /// Epoch of the signing key: the highest one not retired.
+    /// Epoch of the signing key: the highest one not retired that this
+    /// instance can sign with.
     pub(super) fn current_epoch(&self) -> Option<u64> {
         self.entries
             .iter()
             .rev()
-            .find(|(_, entry)| entry.key.status != KeyStatus::Retired)
+            .find(|(_, entry)| entry.can_sign && entry.key.status != KeyStatus::Retired)
             .map(|(epoch, _)| *epoch)
     }
 

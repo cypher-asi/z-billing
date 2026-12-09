@@ -8262,6 +8262,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "validator",
+ "zeroize",
  "zid-crypto",
  "zid-identity-core",
  "zid-integrations",

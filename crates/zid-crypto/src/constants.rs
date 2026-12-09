@@ -81,9 +81,6 @@ pub const DOMAIN_SHARE_BACKUP_KEK: &str = "cypher:share-backup-kek:v1";
 /// Domain separation for recovery share backup AAD
 pub const DOMAIN_SHARE_BACKUP_AAD: &str = "cypher:share-backup:v1";
 
-/// Domain separation for managed identity signing key derivation
-pub const DOMAIN_MANAGED_IDENTITY: &str = "cypher:managed:identity:v1";
-
 /// Domain separation for Shared Vault Key (SVK) derivation (zero-vault)
 pub const DOMAIN_VAULT_SVK: &str = "cypher:vault:svk:v1";
 
@@ -137,7 +134,6 @@ mod tests {
         let domains = [
             DOMAIN_IDENTITY_SIGNING,
             DOMAIN_JWT_SIGNING,
-            DOMAIN_MANAGED_IDENTITY,
             DOMAIN_SHARE_BACKUP_KEK,
             DOMAIN_SHARE_BACKUP_AAD,
             DOMAIN_VAULT_SVK,

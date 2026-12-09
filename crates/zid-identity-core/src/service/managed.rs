@@ -1,8 +1,8 @@
 //! Managed identity creation service.
 //!
-//! This module handles the creation of managed identities - identities where the
-//! Identity Signing Key (ISK) is derived from the service master key rather than
-//! a client-generated Neural Key.
+//! This module handles the creation of managed identities - identities whose
+//! Identity Signing Key (ISK) is a random key held by the server (see
+//! [`crate::managed_keys`]) rather than one derived from a client Neural Key.
 //!
 //! Managed identities can be created via:
 //! - Email + password
@@ -15,14 +15,13 @@
 use crate::{errors::*, traits::EventPublisher, types::*};
 use tracing::info;
 use uuid::Uuid;
-use zid_crypto::{
-    current_timestamp, derive_managed_identity_signing_keypair, MachineKeyCapabilities,
-};
+use zid_crypto::{current_timestamp, MachineKeyCapabilities};
 use zid_policy::PolicyEngine;
 use zid_storage::{
     traits::{Batch, BatchExt},
     Storage, CF_IDENTITIES, CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_MACHINE_KEYS,
-    CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES, CF_NAMESPACES_BY_IDENTITY,
+    CF_MACHINE_KEYS_BY_IDENTITY, CF_MANAGED_IDENTITY_KEYS, CF_NAMESPACES,
+    CF_NAMESPACES_BY_IDENTITY,
 };
 
 use super::IdentityCoreService;
@@ -30,8 +29,6 @@ use super::IdentityCoreService;
 /// Request to create a managed identity
 #[derive(Debug, Clone)]
 pub struct CreateManagedIdentityRequest {
-    /// Service master key (used to derive ISK)
-    pub service_master_key: [u8; 32],
     /// Authentication method type (e.g., "oauth:google", "email", "wallet:evm")
     pub method_type: String,
     /// Optional namespace name for the personal namespace
@@ -62,8 +59,8 @@ where
     /// method, so a sign-up can never resolve to someone else's identity.
     /// The identity record is staged as an insert, so the commit fails with
     /// `StorageError::AlreadyExists` instead of overwriting an identity.
-    /// The Identity Signing Key is derived from the service master key, the
-    /// method type and the identity id.
+    /// The Identity Signing Key is random; its sealed record is staged in the
+    /// same batch, so an identity never exists without its key.
     pub fn stage_managed_identity(
         &self,
         request: CreateManagedIdentityRequest,
@@ -72,12 +69,10 @@ where
         let identity_id = Uuid::new_v4();
         info!(identity_id = %identity_id, method = %request.method_type, "Staging managed identity");
 
-        let (identity_signing_public_key, _keypair) = derive_managed_identity_signing_keypair(
-            &request.service_master_key,
-            &request.method_type,
-            &identity_id.to_string(),
-        )?;
         let timestamp = current_timestamp();
+        let (key_record, _) = self.managed_keyring()?.generate(identity_id, timestamp)?;
+        batch.insert(CF_MANAGED_IDENTITY_KEYS, &identity_id, &key_record)?;
+        let identity_signing_public_key = key_record.public_key;
         let identity = Identity {
             identity_id,
             identity_signing_public_key,
@@ -99,12 +94,8 @@ where
             active: true,
         };
         let machine_id = Self::derive_virtual_machine_id(identity_id);
-        let virtual_machine = Self::build_virtual_machine_for_managed(
-            identity_id,
-            machine_id,
-            &request.service_master_key,
-            timestamp,
-        )?;
+        let virtual_machine =
+            Self::build_virtual_machine_for_managed(identity_id, machine_id, timestamp)?;
         stage_managed_records(batch, &identity, &namespace, &virtual_machine, timestamp)?;
 
         Ok(CreateManagedIdentityResponse {
@@ -127,26 +118,19 @@ where
             zid_crypto::blake3_hash(identity_id.as_bytes())
         });
 
-        let mut uuid_bytes = [0u8; 16];
-        uuid_bytes.copy_from_slice(&hash[..16]);
-        Uuid::from_bytes(uuid_bytes)
+        uuid_from_hash(&hash)
     }
 
-    /// Build a virtual machine for managed identity authentication
+    /// Build a virtual machine for managed identity authentication.
+    ///
+    /// Its key is random and its private half is discarded: the virtual
+    /// machine only anchors sessions and never signs anything.
     fn build_virtual_machine_for_managed(
         identity_id: Uuid,
         machine_id: Uuid,
-        service_master_key: &[u8; 32],
         timestamp: u64,
     ) -> Result<MachineKey> {
-        use zid_crypto::hkdf_derive_32;
-
-        let mut ikm = Vec::with_capacity(48);
-        ikm.extend_from_slice(service_master_key);
-        ikm.extend_from_slice(identity_id.as_bytes());
-
-        let vm_seed = zeroize::Zeroizing::new(hkdf_derive_32(&ikm, b"cypher:managed:vm-seed:v1")?);
-        let nk = zid_crypto::NeuralKey::from_bytes(&vm_seed);
+        let nk = zid_crypto::generate_neural_key()?;
         let keypair = zid_crypto::derive_machine_keypair(
             &nk,
             &identity_id,
@@ -191,6 +175,15 @@ where
         }
         Ok(())
     }
+}
+
+/// UUID from the first 16 bytes of a 32-byte hash.
+fn uuid_from_hash(hash: &[u8; 32]) -> Uuid {
+    let mut uuid_bytes = [0u8; 16];
+    for (byte, source) in uuid_bytes.iter_mut().zip(hash) {
+        *byte = *source;
+    }
+    Uuid::from_bytes(uuid_bytes)
 }
 
 /// Stage the records of a new managed identity: the identity itself as an
@@ -240,14 +233,14 @@ mod tests {
         let policy = std::sync::Arc::new(zid_policy::PolicyEngineImpl::new(storage.clone()));
         let events = std::sync::Arc::new(crate::traits::mocks::MockEventPublisher);
         (
-            IdentityCoreService::new(policy, events, storage.clone()),
+            IdentityCoreService::new(policy, events, storage.clone())
+                .with_managed_keys(crate::ManagedKeyring::new(1, [9u8; 32])),
             storage,
         )
     }
 
     fn request() -> CreateManagedIdentityRequest {
         CreateManagedIdentityRequest {
-            service_master_key: [3u8; 32],
             method_type: "email".to_string(),
             namespace_name: None,
         }

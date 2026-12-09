@@ -35,7 +35,9 @@ pub struct SessionService<S: Storage, I: IdentityCore, E: EventPublisher> {
     /// Snapshot of the stored signing keys, reloaded so that rotations made
     /// by other instances are seen.
     key_ring: Arc<RwLock<KeyRing>>,
-    pub(super) service_master_key: Zeroizing<[u8; 32]>,
+    /// Token-signing purpose key: derives JWT seeds and seals their private
+    /// keys. Never the service master key itself.
+    pub(super) token_signing_key: Zeroizing<[u8; 32]>,
 }
 
 impl<S: Storage, I: IdentityCore, E: EventPublisher> Drop for SessionService<S, I, E> {
@@ -49,7 +51,7 @@ impl<S: Storage, I: IdentityCore> SessionService<S, I, NoOpEventPublisher> {
     pub fn new(
         storage: Arc<S>,
         identity_core: Arc<I>,
-        service_master_key: [u8; 32],
+        token_signing_key: [u8; 32],
         issuer: String,
         default_audience: Vec<String>,
     ) -> Self {
@@ -57,7 +59,7 @@ impl<S: Storage, I: IdentityCore> SessionService<S, I, NoOpEventPublisher> {
             storage,
             identity_core,
             Arc::new(NoOpEventPublisher),
-            service_master_key,
+            token_signing_key,
             issuer,
             default_audience,
             900,     // Default: 15 minutes for access token
@@ -73,7 +75,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         storage: Arc<S>,
         identity_core: Arc<I>,
         event_publisher: Arc<E>,
-        service_master_key: [u8; 32],
+        token_signing_key: [u8; 32],
         issuer: String,
         default_audience: Vec<String>,
         access_token_ttl: u64,
@@ -88,7 +90,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             access_token_ttl,
             refresh_token_ttl,
             key_ring: Arc::new(RwLock::new(KeyRing::from_rows(Vec::new(), Instant::now()))),
-            service_master_key: Zeroizing::new(service_master_key),
+            token_signing_key: Zeroizing::new(token_signing_key),
         }
     }
 

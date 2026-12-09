@@ -56,11 +56,13 @@ pub async fn request_id_middleware(
         .and_then(|h| h.to_str().ok())
         .unwrap_or("unknown");
 
+    // Path only: query strings carry secrets (OAuth codes, emailed link
+    // tokens on SPA routes), and the IP is personal data.
     tracing::info!(
         request_id = %request_id,
         method = %req.method(),
-        uri = %req.uri(),
-        ip = %ip_address,
+        path = %req.uri().path(),
+        ip_pseudonym = %state.log_pseudonyms.ip(&ip_address),
         user_agent = %user_agent,
         "Request started"
     );
@@ -100,7 +102,7 @@ pub async fn rate_limit_middleware(
     match state.policy_engine.check_ip_rate_limit(ip_address.as_str()) {
         Some(rate_limit) => {
             tracing::trace!(
-                ip = %ip_address,
+                ip_pseudonym = %state.log_pseudonyms.ip(&ip_address),
                 remaining = rate_limit.remaining,
                 "Rate limit check passed"
             );
@@ -124,7 +126,10 @@ pub async fn rate_limit_middleware(
         }
         None => {
             // Rate limit exceeded
-            tracing::warn!(ip = %ip_address, "Rate limit exceeded");
+            tracing::warn!(
+                ip_pseudonym = %state.log_pseudonyms.ip(&ip_address),
+                "Rate limit exceeded"
+            );
 
             // Return 429 Too Many Requests
             let mut response = Response::new(Body::from("Rate limit exceeded"));

@@ -9,7 +9,7 @@ use zid_policy::{Operation, PolicyContext, PolicyEngine};
 use zid_storage::Storage;
 
 use super::oauth::oauth_link_key;
-use super::{AuthMethodsService, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY};
+use super::{AuthMethodsService, CF_OAUTH_LINKS};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
 where
@@ -125,8 +125,7 @@ where
             // Another request linked this account first.
             return Err(AuthMethodsError::OAuthAccountLinkedElsewhere);
         }
-        self.store_oauth_identity_index(identity_id, provider, link.link_id)
-            .await?;
+        self.store_oauth_identity_index(&link).await?;
 
         info!(link_id = %link.link_id, identity_id = %identity_id, "OAuth link created");
         Ok(link)
@@ -151,21 +150,10 @@ where
 
         link.last_auth_at = current_timestamp();
         self.storage.put(CF_OAUTH_LINKS, link_key, &link).await?;
+        // Rewrites an index row left by an earlier release.
+        self.store_oauth_identity_index(&link).await?;
         info!(identity_id = %identity_id, "OAuth link already exists");
         Ok(link)
-    }
-
-    pub(super) async fn store_oauth_identity_index(
-        &self,
-        identity_id: Uuid,
-        provider: OAuthProvider,
-        link_id: Uuid,
-    ) -> Result<()> {
-        let identity_index_key = format!("{}:{}", identity_id, provider.as_str());
-        self.storage
-            .put(CF_OAUTH_LINKS_BY_IDENTITY, &identity_index_key, &link_id)
-            .await?;
-        Ok(())
     }
 }
 

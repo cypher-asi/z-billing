@@ -10,11 +10,11 @@ use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 use uuid::Uuid;
 use zid_crypto::{
-    canonicalize_challenge, canonicalize_enrollment_message,
-    canonicalize_identity_creation_message, derive_identity_signing_keypair,
-    derive_machine_keypair, generate_neural_key, shamir_combine, shamir_split, sign_as_identity,
-    sign_as_machine, Challenge, IdentitySigningKey, MachineKeyCapabilities, MachineKeyPair,
-    NeuralKey, SignaturePurpose,
+    blake3_hash, canonicalize_challenge, canonicalize_enrollment_message,
+    canonicalize_identity_creation_message, canonicalize_upgrade_message,
+    derive_identity_signing_keypair, derive_machine_keypair, generate_neural_key, shamir_combine,
+    shamir_split, sign_as_identity, sign_as_machine, Challenge, IdentitySigningKey,
+    MachineKeyCapabilities, MachineKeyPair, NeuralKey, SignaturePurpose,
 };
 
 /// Capabilities the proof's machines are created with (same as zid-client).
@@ -93,12 +93,12 @@ pub struct SelfCustody {
 impl SelfCustody {
     /// Generate all keys for a new identity, entirely client-side.
     pub fn generate(device_name: &str) -> Result<Self> {
-        Self::generate_with_id(Uuid::new_v4(), device_name)
+        Self::for_identity(Uuid::new_v4(), device_name)
     }
 
-    /// Like [`Self::generate`] for a chosen identity id (the admin proof
-    /// registers the id the server was told to trust).
-    pub fn generate_with_id(identity_id: Uuid, device_name: &str) -> Result<Self> {
+    /// Keys for the existing `identity_id`, as a managed identity's upgrade
+    /// to self-custody generates them.
+    pub fn for_identity(identity_id: Uuid, device_name: &str) -> Result<Self> {
         let neural_key = generate_neural_key().context("generating Neural Key")?;
         let (identity_public_key, identity_key) =
             derive_identity_signing_keypair(&neural_key, &identity_id)
@@ -159,6 +159,28 @@ impl SelfCustody {
             "device_name": machine.device_name,
             "device_platform": "zauth-proof",
             "authorization_signature": hex::encode(signature),
+            "created_at": created_at,
+        }))
+    }
+
+    /// Body of `POST /v1/identity/upgrade`: the new identity key signs the
+    /// upgrade and enrolls the first machine at `created_at`.
+    pub fn upgrade_body(&self, created_at: u64) -> Result<Value> {
+        let commitment = blake3_hash(self.neural_key.as_bytes());
+        let message =
+            canonicalize_upgrade_message(&self.identity_id, &self.identity_public_key, &commitment);
+        let signature = sign_as_identity(
+            &self.identity_key,
+            SignaturePurpose::IdentityUpgrade,
+            &message,
+        )?;
+        let enrollment = self.enrollment_body(&self.machine, created_at)?;
+        Ok(json!({
+            "new_isk_public": hex::encode(&self.identity_public_key),
+            "commitment": hex::encode(commitment),
+            "new_isk_signature": hex::encode(signature),
+            "machine_key": self.machine.to_json(),
+            "machine_authorization_signature": enrollment["authorization_signature"],
             "created_at": created_at,
         }))
     }

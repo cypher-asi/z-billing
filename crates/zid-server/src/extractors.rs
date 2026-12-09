@@ -47,7 +47,8 @@ pub struct JwtClaims {
     /// device for policy checks; it is never an authority over other
     /// machines (authorization goes by the identity in `sub`).
     pub machine_id: Uuid,
-    /// The session the token belongs to.
+    /// The session the token belongs to; its start is the user's last
+    /// sign-in (refreshing a token does not move it).
     pub session_id: Uuid,
 }
 

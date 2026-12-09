@@ -24,9 +24,6 @@ pub struct Api {
 pub struct Reply {
     pub status: u16,
     pub body: Value,
-    /// The first attempt was rate limited and this is the retry, sent a
-    /// minute later: anything short-lived in the request may have expired.
-    pub retried: bool,
 }
 
 impl Api {
@@ -92,9 +89,7 @@ impl Api {
         }
         println!("      (rate limited on {path}; waiting {RATE_LIMIT_WAIT:?} and retrying once)");
         tokio::time::sleep(RATE_LIMIT_WAIT).await;
-        let mut reply = self.send_once(method, path, token, body).await?;
-        reply.retried = true;
-        Ok(reply)
+        self.send_once(method, path, token, body).await
     }
 
     async fn send_once(
@@ -125,11 +120,7 @@ impl Api {
             "" => Value::Null,
             trimmed => serde_json::from_str(trimmed).unwrap_or(Value::String(text)),
         };
-        Ok(Reply {
-            status,
-            body,
-            retried: false,
-        })
+        Ok(Reply { status, body })
     }
 }
 

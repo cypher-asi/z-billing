@@ -16,6 +16,7 @@ use zid_integrations::{
 };
 use zid_sessions::SessionManager;
 
+use crate::validation::{ensure_max_len, MAX_NAME_LENGTH, MAX_OAUTH_FIELD_LENGTH};
 use crate::{
     error::{map_service_error, ApiError},
     extractors::AdminUser,
@@ -136,6 +137,7 @@ fn enabled_by_default() -> bool {
 
 impl WebhookRequest {
     fn into_config(self) -> Result<WebhookConfig, ApiError> {
+        ensure_max_len("webhook.url", &self.url, MAX_OAUTH_FIELD_LENGTH)?;
         let bytes = hex::decode(self.secret.trim())
             .map_err(|_| ApiError::InvalidRequest("Webhook secret must be hex".to_string()))?;
         let secret: [u8; 32] = bytes
@@ -175,6 +177,7 @@ pub async fn register_integration(
     admin: AdminUser,
     Json(req): Json<RegisterIntegrationRequest>,
 ) -> Result<Json<IssuedKey>, ApiError> {
+    ensure_max_len("service_name", &req.service_name, MAX_NAME_LENGTH)?;
     let request = CoreRegisterServiceRequest {
         service_name: req.service_name,
         namespace_filter: req.namespace_filter,

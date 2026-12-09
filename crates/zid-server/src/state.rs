@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use std::sync::Arc;
 use zid_identity_core::IdentityCoreService;
@@ -6,12 +6,12 @@ use zid_integrations::IntegrationsService;
 use zid_methods::AuthMethodsService;
 use zid_policy::PolicyEngineImpl;
 use zid_sessions::{NoOpEventPublisher, SessionService};
-#[cfg(feature = "rocksdb")]
-use zid_storage::RocksDbStorage;
-use zid_storage::{AnyStorage, EncryptedStorage, StorageCipher};
+use zid_storage::{AnyStorage, EncryptedStorage};
 
 use crate::config::{Config, StorageConfig};
+use crate::log_privacy::LogPseudonyms;
 use crate::opaque_setup::load_or_generate_opaque_setup;
+use crate::service_keys::ServiceKeys;
 
 /// No-op event publisher for identity core (we'll use integrations for real events)
 #[derive(Clone)]
@@ -48,27 +48,24 @@ pub struct AppState {
     pub policy_engine: Arc<PolicyEngine>,
     /// Sends verification and password-reset emails.
     pub mailer: crate::email::Mailer,
+    /// Keyed pseudonyms for emails and IP addresses in logs.
+    pub(crate) log_pseudonyms: LogPseudonyms,
 }
 
 /// Open the configured backend (see [`StorageConfig`]). For Postgres this
 /// builds the pool and, unless disabled in the config, applies migrations
 /// first under an advisory lock (safe when instances start together).
 pub async fn open_storage(config: &Config) -> Result<AnyStorage> {
+    let cipher = ServiceKeys::new(&config.service_master_key).storage_cipher()?;
     let storage = match &config.storage {
-        StorageConfig::Postgres(postgres) => {
-            let cipher = StorageCipher::from_master_key(&config.service_master_key)?;
-            AnyStorage::Encrypted(EncryptedStorage::postgres(postgres, cipher).await?)
-        }
+        StorageConfig::Postgres(postgres) => EncryptedStorage::postgres(postgres, cipher).await?,
+        // A directory written by an earlier release (plaintext) is migrated
+        // to the encrypted format once, on this open.
         #[cfg(feature = "rocksdb")]
-        StorageConfig::RocksDb(path) => {
-            let path = path.clone();
-            let db = tokio::task::spawn_blocking(move || RocksDbStorage::open(path)).await??;
-            AnyStorage::RocksDb(db)
-        }
+        StorageConfig::RocksDb(path) => EncryptedStorage::rocksdb(path, cipher).await?,
         StorageConfig::Memory => {
-            let cipher = StorageCipher::from_master_key(&config.service_master_key)?;
             tracing::warn!("STORAGE_BACKEND=memory: nothing is persisted (dev only)");
-            AnyStorage::Encrypted(EncryptedStorage::in_memory(cipher))
+            EncryptedStorage::in_memory(cipher)
         }
     };
     tracing::info!(backend = storage.backend_name(), "Storage opened");
@@ -87,7 +84,10 @@ pub async fn migrate_database(storage: &StorageConfig) -> Result<()> {
         }
         #[cfg(feature = "rocksdb")]
         StorageConfig::RocksDb(path) => {
-            tracing::info!(path = %path.display(), "RocksDB has no schema migrations");
+            tracing::info!(
+                path = %path.display(),
+                "RocksDB has no schema migrations; its format migration runs when the server opens it"
+            );
         }
         StorageConfig::Memory => tracing::info!("Memory storage has no schema migrations"),
     }
@@ -109,25 +109,34 @@ fn oauth_configs(config: &Config) -> zid_methods::OAuthConfigs {
 
 impl AppState {
     pub async fn new(config: Config) -> Result<Self> {
+        let keys = ServiceKeys::new(&config.service_master_key);
         let storage = Arc::new(open_storage(&config).await?);
 
         let policy_engine = init_policy_engine(&storage).await;
 
-        let identity_service = Arc::new(IdentityCoreService::new(
-            policy_engine.clone(),
-            Arc::new(IdentityNoOpPublisher),
-            storage.clone(),
-        ));
+        let identity_service = Arc::new(
+            IdentityCoreService::new(
+                policy_engine.clone(),
+                Arc::new(IdentityNoOpPublisher),
+                storage.clone(),
+            )
+            .with_managed_keys(keys.managed_identity_keyring()?),
+        );
 
+        let opaque_kek = keys.opaque_setup_kek()?;
         let opaque_server_setup =
-            load_or_generate_opaque_setup(storage.as_ref(), &config.service_master_key).await?;
+            load_or_generate_opaque_setup(storage.as_ref(), &opaque_kek).await?;
+        // After the setup: it is the first read, and names a wrong master key.
+        identity_service
+            .migrate_managed_identity_keys()
+            .await
+            .context("migrating managed identity keys")?;
 
         let auth_service = Arc::new(
             AuthMethodsService::with_oauth_configs(
                 identity_service.clone(),
                 policy_engine.clone(),
                 storage.clone(),
-                config.service_master_key,
                 oauth_configs(&config),
                 Arc::new(opaque_server_setup),
             )
@@ -138,7 +147,7 @@ impl AppState {
             storage.clone(),
             identity_service.clone(),
             Arc::new(NoOpEventPublisher),
-            config.service_master_key,
+            *keys.token_signing_key()?,
             config.jwt_issuer.clone(),
             vec![config.jwt_audience.clone()],
             config.access_token_expiry,
@@ -149,9 +158,11 @@ impl AppState {
         let integrations_service = Arc::new(IntegrationsService::new(storage.clone()));
 
         let mailer = crate::email::Mailer::from_config(&config.email);
+        let log_pseudonyms = LogPseudonyms::from_master_key(&config.service_master_key)?;
 
         Ok(AppState {
             mailer,
+            log_pseudonyms,
             config,
             storage,
             identity_service,

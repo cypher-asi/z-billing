@@ -28,6 +28,8 @@ mod harness;
 mod samples;
 #[path = "stored_types/server_samples.rs"]
 mod server_samples;
+#[path = "stored_types/sign_in_records.rs"]
+mod sign_in_records;
 
 use harness::{Db, Write};
 use samples::*;
@@ -49,6 +51,8 @@ const SKIPPED: &[&str] = &[
 /// Column families round-tripped by the tests below.
 const COVERED: &[&str] = &[
     CF_IDENTITIES,
+    CF_MANAGED_IDENTITY_KEYS,
+    CF_IDENTITY_UPGRADES,
     CF_MACHINE_KEYS,
     CF_MACHINE_KEYS_BY_IDENTITY,
     CF_NAMESPACES,
@@ -63,6 +67,8 @@ const COVERED: &[&str] = &[
     CF_OAUTH_LINKS_BY_IDENTITY,
     CF_WALLET_CREDENTIALS,
     CF_WALLET_CREDENTIALS_BY_IDENTITY,
+    CF_EMAIL_CREDENTIALS_BY_IDENTITY,
+    CF_SIGN_IN_SETTINGS,
     CF_AUTH_LINKS,
     CF_AUTH_LINKS_BY_METHOD,
     CF_PRIMARY_AUTH_METHOD,
@@ -109,6 +115,22 @@ async fn identity_core_records() {
     let marker = FROZEN_REASON.as_bytes();
     db.round_trip(CF_IDENTITIES, &identity_id, &ident, Write::Batch, marker)
         .await;
+    let ring = zid_identity_core::ManagedKeyring::new(1, [0x4d; 32]);
+    let (managed_key, _) = ring.generate(identity_id, 1).unwrap();
+    let cf = CF_MANAGED_IDENTITY_KEYS;
+    let marker = managed_key.sealed_seed.clone();
+    db.round_trip(cf, &identity_id, &managed_key, Write::PutIfAbsent, &marker)
+        .await;
+    let upgrade = upgrade_record(identity_id);
+    let marker = upgrade.handover_signature.clone();
+    db.round_trip(
+        CF_IDENTITY_UPGRADES,
+        &identity_id,
+        &upgrade,
+        Write::Batch,
+        &marker,
+    )
+    .await;
     let ns = namespace(namespace_id, identity_id);
     let marker = NAMESPACE_NAME.as_bytes();
     db.round_trip(CF_NAMESPACES, &namespace_id, &ns, Write::Batch, marker)
@@ -317,18 +339,14 @@ async fn oauth_and_wallet_records() {
     let link_key = format!("{google}:{OAUTH_SUBJECT}");
     db.round_trip(CF_OAUTH_LINKS, &link_key, &link, Write::Put, subject)
         .await;
-    // Linking stores the link id; identity creation stores the subject.
+    // Linking and identity creation store the link id and subject.
     let cf = CF_OAUTH_LINKS_BY_IDENTITY;
     let index_key = format!("{identity_id}:{google}");
-    db.round_trip(cf, &index_key, &link.link_id, Write::Put, b"")
-        .await;
-    // The two writers store different value types in this family, so the
-    // second is checked on its own database (`scan_all` decodes one type).
-    let created_key = format!("{}:{google}", Uuid::new_v4());
-    let subject_value = OAUTH_SUBJECT.to_string();
-    Db::new()
-        .await
-        .round_trip(cf, &created_key, &subject_value, Write::Put, subject)
+    let entry = zid_methods::OAuthIdentityIndex {
+        link_id: link.link_id,
+        provider_user_id: OAUTH_SUBJECT.to_string(),
+    };
+    db.round_trip(cf, &index_key, &entry, Write::Put, subject)
         .await;
 
     let wallet = WALLET.as_bytes();

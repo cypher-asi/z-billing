@@ -8,6 +8,14 @@
 /// Identity records: identity_id → Identity
 pub const CF_IDENTITIES: &str = "identities";
 
+/// Server-held signing keys of managed identities: identity_id →
+/// ManagedIdentityKey (random seed, sealed again under the managed-key wrap key)
+pub const CF_MANAGED_IDENTITY_KEYS: &str = "managed_identity_keys";
+
+/// Completed managed-to-self-custody upgrades: identity_id →
+/// IdentityUpgradeRecord (written once; its insert makes an upgrade exclusive)
+pub const CF_IDENTITY_UPGRADES: &str = "identity_upgrades";
+
 /// Machine keys: machine_id → MachineKey
 pub const CF_MACHINE_KEYS: &str = "machine_keys";
 
@@ -47,7 +55,8 @@ pub const CF_OAUTH_STATES: &str = "oauth_states";
 /// OAuth/OIDC links: (provider, provider_user_id) → OAuthLink
 pub const CF_OAUTH_LINKS: &str = "oauth_links";
 
-/// OAuth/OIDC links by identity: (identity_id, provider) → link_id
+/// OAuth/OIDC links by identity: "{identity_id}:{provider}" →
+/// OAuthIdentityIndex (link id and provider user id)
 pub const CF_OAUTH_LINKS_BY_IDENTITY: &str = "oauth_links_by_identity";
 
 /// Wallet credentials: wallet_address → WalletCredential
@@ -55,6 +64,15 @@ pub const CF_WALLET_CREDENTIALS: &str = "wallet_credentials";
 
 /// Wallet credentials by identity: (identity_id, wallet_address) → ()
 pub const CF_WALLET_CREDENTIALS_BY_IDENTITY: &str = "wallet_credentials_by_identity";
+
+/// Email addresses attached to an identity: (identity_id, entry_id) → email.
+/// The address is only in the sealed value, so the key carries no user
+/// identifier and a prefix scan reads one identity's rows.
+pub const CF_EMAIL_CREDENTIALS_BY_IDENTITY: &str = "email_credentials_by_identity";
+
+/// Sign-in settings of an identity: identity_id → SignInSettings (chosen
+/// primary method and the lease held while a method is being removed)
+pub const CF_SIGN_IN_SETTINGS: &str = "sign_in_settings";
 
 /// Auth method links: (identity_id, method_type) → AuthLinkRecord
 pub const CF_AUTH_LINKS: &str = "auth_links";
@@ -179,6 +197,8 @@ pub fn is_known_column_family(cf: &str) -> bool {
 pub fn all_column_families() -> Vec<&'static str> {
     vec![
         CF_IDENTITIES,
+        CF_MANAGED_IDENTITY_KEYS,
+        CF_IDENTITY_UPGRADES,
         CF_MACHINE_KEYS,
         CF_MACHINE_KEYS_BY_IDENTITY,
         CF_MACHINE_KEYS_BY_NAMESPACE,
@@ -194,6 +214,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_OAUTH_LINKS_BY_IDENTITY,
         CF_WALLET_CREDENTIALS,
         CF_WALLET_CREDENTIALS_BY_IDENTITY,
+        CF_EMAIL_CREDENTIALS_BY_IDENTITY,
+        CF_SIGN_IN_SETTINGS,
         CF_AUTH_LINKS,
         CF_AUTH_LINKS_BY_METHOD,
         CF_PRIMARY_AUTH_METHOD,

@@ -74,7 +74,7 @@ async fn non_admin_refused(ctx: &Ctx, session: &Session) -> Result<String> {
 }
 
 async fn admin_session(ctx: &Ctx, admin_id: Uuid) -> Result<(Session, String)> {
-    let keys = SelfCustody::generate_with_id(admin_id, &ctx.label())?;
+    let keys = SelfCustody::for_identity(admin_id, &ctx.label())?;
     let body = keys.creation_body(&ctx.label(), now())?;
     let reply = ctx.api.post("/v1/identity", None, &body).await?;
     if reply.status != 200 {

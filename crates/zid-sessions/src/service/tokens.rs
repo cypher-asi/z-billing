@@ -167,7 +167,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         // The decrypted key and its PKCS#8 encoding are wiped on drop, on
         // every path out of this function including early error returns.
         let private_key = Zeroizing::new(zid_crypto::decrypt_jwt_signing_key(
-            &self.service_master_key,
+            &self.token_signing_key,
             &signing_key.private_key_encrypted,
             &signing_key.private_key_nonce,
             &signing_key.key_id,

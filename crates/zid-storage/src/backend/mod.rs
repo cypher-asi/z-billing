@@ -6,6 +6,8 @@
 
 pub mod memory;
 pub mod postgres;
+#[cfg(feature = "rocksdb")]
+pub mod rocksdb;
 
 use crate::errors::Result;
 use async_trait::async_trait;
@@ -33,6 +35,11 @@ pub enum BatchOp {
 /// Object-safe byte store underneath [`crate::EncryptedStorage`].
 #[async_trait]
 pub trait KvBackend: Send + Sync {
+    /// Short backend name for logs and diagnostics.
+    fn backend_name(&self) -> &'static str {
+        "custom"
+    }
+
     /// Value stored under `key`, if any.
     async fn get(&self, cf: &str, key: &[u8]) -> Result<Option<Vec<u8>>>;
 

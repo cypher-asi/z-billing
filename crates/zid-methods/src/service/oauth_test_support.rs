@@ -59,16 +59,18 @@ pub(super) fn test_service_with_epic(mock: &MockProvider) -> TestService {
 fn service_with(mock: &MockProvider, configs: OAuthConfigs) -> TestService {
     let storage = Arc::new(EncryptedStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
-    let identity_core = Arc::new(IdentityCoreService::new(
-        Arc::clone(&policy),
-        Arc::new(NoEvents),
-        Arc::clone(&storage),
-    ));
+    let identity_core = Arc::new(
+        IdentityCoreService::new(
+            Arc::clone(&policy),
+            Arc::new(NoEvents),
+            Arc::clone(&storage),
+        )
+        .with_managed_keys(zid_identity_core::ManagedKeyring::new(1, [0x4d; 32])),
+    );
     let mut service = AuthMethodsService::with_oauth_configs(
         identity_core,
         policy,
         storage,
-        [7u8; 32],
         configs,
         Arc::new(zid_crypto::generate_server_setup()),
     );

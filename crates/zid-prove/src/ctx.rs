@@ -63,15 +63,14 @@ impl Session {
 
 /// Machine login: fetch a challenge for `machine_id`, sign it with
 /// `signer`'s key and exchange the signature for tokens.
+///
+/// A login that waited out the rate limit (see [`Api`]) may find its
+/// challenge expired; it then starts over once with a new challenge.
 pub async fn login_machine(api: &Api, machine_id: Uuid, signer: &Machine) -> Result<Value> {
-    let reply = try_login_machine(api, machine_id, signer).await?;
-    // A login delayed by the rate-limit wait carries an expired challenge:
-    // start over once with a fresh one.
-    let reply = if reply.retried && reply.status != 200 {
-        try_login_machine(api, machine_id, signer).await?
-    } else {
-        reply
-    };
+    let mut reply = login_attempt(api, machine_id, signer).await?;
+    if reply.error_code() == "CHALLENGE_EXPIRED" {
+        reply = login_attempt(api, machine_id, signer).await?;
+    }
     if reply.status != 200 {
         bail!(
             "machine login HTTP {} {}: {}",
@@ -83,7 +82,7 @@ pub async fn login_machine(api: &Api, machine_id: Uuid, signer: &Machine) -> Res
     Ok(reply.body)
 }
 
-async fn try_login_machine(api: &Api, machine_id: Uuid, signer: &Machine) -> Result<Reply> {
+async fn login_attempt(api: &Api, machine_id: Uuid, signer: &Machine) -> Result<Reply> {
     let challenge = api
         .get(&format!("/v1/auth/challenge?machine_id={machine_id}"), None)
         .await?
