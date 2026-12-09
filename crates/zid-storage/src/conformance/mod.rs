@@ -144,6 +144,10 @@ macro_rules! storage_conformance {
                 compare_and_swap_race,
                 batch_insert,
                 batch_insert_race,
+                compare_and_swap_entry,
+                compare_and_swap_entry_race,
+                scan_page_walks_every_entry,
+                scan_page_hashed_family,
             );
         }
     };
@@ -167,6 +171,7 @@ macro_rules! kv_backend_conformance {
                 kv_compare_and_swap,
                 kv_compare_and_swap_one_winner,
                 kv_batch_insert_is_all_or_nothing,
+                kv_scan_prefix_page,
             );
             $crate::__zid_conformance_cases!(
                 $ctor,
@@ -183,6 +188,10 @@ macro_rules! kv_backend_conformance {
                 compare_and_swap_race,
                 batch_insert,
                 batch_insert_race,
+                compare_and_swap_entry,
+                compare_and_swap_entry_race,
+                scan_page_walks_every_entry,
+                scan_page_hashed_family,
             );
             $crate::__zid_conformance_cases!($ctor, |fixture| fixture.shared(), sealed:
                 sealed_backend_holds_no_plaintext,

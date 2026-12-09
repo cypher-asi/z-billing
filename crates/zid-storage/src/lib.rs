@@ -84,4 +84,4 @@ pub use errors::{Result, StorageError};
 pub use key_migration::KeyMigrationReport;
 #[cfg(feature = "rocksdb")]
 pub use rocksdb_impl::RocksDbStorage;
-pub use traits::{Batch, Storage};
+pub use traits::{Batch, ScanPage, Storage};

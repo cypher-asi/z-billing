@@ -11,7 +11,7 @@ use crate::encrypted::EncryptedStorage;
 use crate::errors::Result;
 #[cfg(feature = "rocksdb")]
 use crate::rocksdb_impl::RocksDbStorage;
-use crate::traits::{Batch, Storage};
+use crate::traits::{Batch, ScanPage, Storage};
 use async_trait::async_trait;
 use serde::{de::DeserializeOwned, Serialize};
 
@@ -85,6 +85,24 @@ impl Storage for AnyStorage {
         }
     }
 
+    async fn compare_and_swap_entry<K, V>(
+        &self,
+        cf: &str,
+        key: &K,
+        expected: Option<&V>,
+        new: Option<&V>,
+    ) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + DeserializeOwned + Send + Sync,
+    {
+        match self {
+            #[cfg(feature = "rocksdb")]
+            Self::RocksDb(s) => s.compare_and_swap_entry(cf, key, expected, new).await,
+            Self::Encrypted(s) => s.compare_and_swap_entry(cf, key, expected, new).await,
+        }
+    }
+
     async fn delete<K>(&self, cf: &str, key: &K) -> Result<()>
     where
         K: Serialize + Send + Sync,
@@ -127,6 +145,24 @@ impl Storage for AnyStorage {
             #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.scan_all(cf).await,
             Self::Encrypted(s) => s.scan_all(cf).await,
+        }
+    }
+
+    async fn scan_page<K, V>(
+        &self,
+        cf: &str,
+        prefix: &K,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<ScanPage<V>>
+    where
+        K: Serialize + Send + Sync,
+        V: DeserializeOwned + Send,
+    {
+        match self {
+            #[cfg(feature = "rocksdb")]
+            Self::RocksDb(s) => s.scan_page(cf, prefix, after, limit).await,
+            Self::Encrypted(s) => s.scan_page(cf, prefix, after, limit).await,
         }
     }
 
