@@ -57,8 +57,8 @@ where
     ///
     /// The identity id is random: it is never derived from the sign-up
     /// method, so a sign-up can never resolve to someone else's identity.
-    /// The identity record is staged as an insert, so the commit fails with
-    /// `StorageError::AlreadyExists` instead of overwriting an identity.
+    /// The identity's records are staged as inserts, so the commit fails with
+    /// `StorageError::AlreadyExists` instead of overwriting any of them.
     /// The Identity Signing Key is random; its sealed record is staged in the
     /// same batch, so an identity never exists without its key.
     pub fn stage_managed_identity(
@@ -186,8 +186,8 @@ fn uuid_from_hash(hash: &[u8; 32]) -> Uuid {
     Uuid::from_bytes(uuid_bytes)
 }
 
-/// Stage the records of a new managed identity: the identity itself as an
-/// insert (a taken id fails the whole batch), everything else as puts.
+/// Stage the records of a new managed identity, all as inserts: a taken
+/// identity, namespace, membership or machine key fails the whole batch.
 fn stage_managed_records(
     batch: &mut dyn Batch,
     identity: &Identity,
@@ -204,17 +204,17 @@ fn stage_managed_records(
         joined_at: timestamp,
     };
     batch.insert(CF_IDENTITIES, &identity_id, identity)?;
-    batch.put(CF_NAMESPACES, &namespace_id, namespace)?;
+    batch.insert(CF_NAMESPACES, &namespace_id, namespace)?;
     let membership_key = (identity_id, namespace_id);
-    batch.put(
+    batch.insert(
         CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
         &membership_key,
         &membership,
     )?;
-    batch.put(CF_NAMESPACES_BY_IDENTITY, &membership_key, &())?;
-    batch.put(CF_MACHINE_KEYS, &machine_key.machine_id, machine_key)?;
+    batch.insert(CF_NAMESPACES_BY_IDENTITY, &membership_key, &())?;
+    batch.insert(CF_MACHINE_KEYS, &machine_key.machine_id, machine_key)?;
     let index_key = (identity_id, machine_key.machine_id);
-    batch.put(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
+    batch.insert(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
     Ok(())
 }
 

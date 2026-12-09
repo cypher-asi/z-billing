@@ -105,7 +105,7 @@ async fn duplicate(ctx: &Ctx, email: &str) -> Result<String> {
 }
 
 async fn login(ctx: &Ctx, managed: &ManagedRun) -> Result<String> {
-    let body = opaque::login(&ctx.api, &managed.email, TEST_PASSWORD, None).await?;
+    let body = opaque::login(&ctx.api, &managed.email, TEST_PASSWORD).await?;
     let session = Session::from_response(&body)?;
     let me = crate::ctx::identity_of(&ctx.api, &session.access_token).await?;
     if field(&me, "identity_id")? != managed.identity_id {
@@ -115,7 +115,7 @@ async fn login(ctx: &Ctx, managed: &ManagedRun) -> Result<String> {
 }
 
 async fn wrong_password(ctx: &Ctx, email: &str) -> Result<String> {
-    match opaque::login(&ctx.api, email, "Wrong-Password-For-Proof-1!", None).await {
+    match opaque::login(&ctx.api, email, "Wrong-Password-For-Proof-1!").await {
         Ok(_) => bail!("login succeeded with a wrong password"),
         // Only a real rejection counts: the client's OPAQUE finish fails
         // (wrong password detected) or the server answers 401.

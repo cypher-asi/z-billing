@@ -26,6 +26,8 @@
 mod email_delivery_records;
 #[path = "stored_types/harness.rs"]
 mod harness;
+#[path = "stored_types/login_machine_records.rs"]
+mod login_machine_records;
 #[path = "stored_types/samples.rs"]
 mod samples;
 #[path = "stored_types/server_samples.rs"]
@@ -57,6 +59,7 @@ const COVERED: &[&str] = &[
     CF_IDENTITY_UPGRADES,
     CF_MACHINE_KEYS,
     CF_MACHINE_KEYS_BY_IDENTITY,
+    CF_LOGIN_VIRTUAL_MACHINES,
     CF_NAMESPACES,
     CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
     CF_NAMESPACES_BY_IDENTITY,

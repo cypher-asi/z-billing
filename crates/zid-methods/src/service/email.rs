@@ -91,15 +91,16 @@ where
             .await?;
         let identity = self.check_identity_status_opaque(&credential).await?;
 
-        let (final_machine_id, warning) = self
-            .resolve_machine_id(credential.identity_id, request.machine_id)
-            .await?;
+        // A password proves no device key, so the session is always on the
+        // login virtual machine; never on a device the caller merely names.
+        let machine_id = self.create_virtual_machine(credential.identity_id).await?;
+        let warning = Some("Consider enrolling a real device for enhanced security".to_string());
 
         let auth_result = self
             .evaluate_email_auth_policy(
                 credential.identity_id,
                 identity.identity_id,
-                final_machine_id,
+                machine_id,
                 ip_address,
                 user_agent,
                 warning,
@@ -234,42 +235,6 @@ where
         }
 
         Ok(identity)
-    }
-
-    /// Resolve machine ID – verify provided or create virtual.
-    pub(crate) async fn resolve_machine_id(
-        &self,
-        identity_id: Uuid,
-        machine_id: Option<Uuid>,
-    ) -> Result<(Uuid, Option<String>)> {
-        if let Some(mid) = machine_id {
-            let machine = self
-                .identity_core
-                .get_machine_key(mid)
-                .await
-                .map_err(|_| AuthMethodsError::MachineNotFound(mid))?;
-
-            if machine.identity_id != identity_id {
-                return Err(AuthMethodsError::MachineNotOwned {
-                    machine_id: mid,
-                    identity_id,
-                });
-            }
-            if machine.revoked {
-                return Err(AuthMethodsError::MachineRevoked(mid));
-            }
-            Ok((mid, None))
-        } else {
-            let virtual_machine_id = self.create_virtual_machine(identity_id).await?;
-            info!(
-                "Using virtual machine {} for email auth (identity {})",
-                virtual_machine_id, identity_id
-            );
-            Ok((
-                virtual_machine_id,
-                Some("Consider enrolling a real device for enhanced security".to_string()),
-            ))
-        }
     }
 
     /// Evaluate policy for email authentication.

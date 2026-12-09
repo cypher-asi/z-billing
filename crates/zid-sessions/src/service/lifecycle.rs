@@ -27,6 +27,15 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         // Check machine status
         let machine = self.identity_core.get_machine_key(machine_id).await?;
 
+        // A session carries its machine's capabilities, so it may only be
+        // bound to a machine of the identity it is for.
+        if machine.identity_id != identity_id {
+            return Err(SessionError::MachineNotOwned {
+                machine_id,
+                identity_id,
+            });
+        }
+
         if machine.revoked {
             return Err(SessionError::MachineRevoked);
         }

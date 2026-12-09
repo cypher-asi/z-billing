@@ -152,6 +152,28 @@ async fn session_and_rate_limit_errors_have_client_statuses() {
     }
 }
 
+/// POST /v1/identity on a taken identity, machine or namespace ID answers
+/// 409, as does a bare storage insert conflict.
+#[tokio::test]
+async fn creation_conflicts_are_409() {
+    let id = Uuid::nil();
+    let errors = [
+        map(IdentityCoreError::IdentityAlreadyExists(id)),
+        map(IdentityCoreError::MachineAlreadyExists(id)),
+        map(IdentityCoreError::NamespaceAlreadyExists(id)),
+        map(IdentityCoreError::Storage(StorageError::AlreadyExists)),
+    ];
+    for error in errors {
+        let label = format!("{error:?}");
+        let (status, code, _) = answer(error).await;
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::CONFLICT, "CONFLICT"),
+            "{label}"
+        );
+    }
+}
+
 /// Revoking another identity's machine must look like an unknown machine.
 #[test]
 fn machine_not_found_is_not_found() {
@@ -165,6 +187,11 @@ fn machine_not_found_is_not_found() {
         identity_id: id,
     };
     assert!(matches!(map(not_owned), ApiError::NotFound(_)));
+    let session_not_owned = SessionError::MachineNotOwned {
+        machine_id: id,
+        identity_id: id,
+    };
+    assert!(matches!(map(session_not_owned), ApiError::NotFound(_)));
 }
 
 #[test]

@@ -55,16 +55,14 @@ pub async fn login_with_passphrase(
 }
 
 /// OPAQUE-based email login (2 round-trips, password never leaves client).
-pub async fn login_email(
-    server: &str,
-    email: &str,
-    password: &str,
-    machine_id: Option<Uuid>,
-) -> Result<()> {
+///
+/// The session is on the identity's login virtual machine: a password
+/// proves no device key, so the server never binds it to a device.
+pub async fn login_email(server: &str, email: &str, password: &str) -> Result<()> {
     println!("{}", "=== OPAQUE Email Authentication ===".bold().cyan());
-    print_email_login_info(email, machine_id.as_ref());
+    print_email_login_info(email);
 
-    let login_result = attempt_opaque_email_login(server, email, password, machine_id).await?;
+    let login_result = attempt_opaque_email_login(server, email, password).await?;
     print_email_login_success(&login_result);
     save_session_data(&default_session_dir(), &login_result)?;
     Ok(())
@@ -74,7 +72,6 @@ async fn attempt_opaque_email_login(
     server: &str,
     email: &str,
     password: &str,
-    machine_id: Option<Uuid>,
 ) -> Result<LoginResponse> {
     use opaque_ke::{ClientLogin, ClientLoginFinishParameters};
 
@@ -141,7 +138,6 @@ async fn attempt_opaque_email_login(
     let finish_request = serde_json::json!({
         "login_state_id": login_state_id,
         "credential_finalization": base64::engine::general_purpose::STANDARD.encode(&finalization_bytes),
-        "machine_id": machine_id,
     });
 
     let finish_resp = client
@@ -259,12 +255,9 @@ fn print_login_success(login_result: &LoginResponse) {
     println!("  {}...", "...".dimmed());
 }
 
-fn print_email_login_info(email: &str, machine_id: Option<&Uuid>) {
+fn print_email_login_info(email: &str) {
     println!("\n{}", "Step 1: Validating credentials...".yellow());
     println!("  Email: {}", email);
-    if let Some(mid) = machine_id {
-        println!("  Machine ID: {}", mid);
-    }
 }
 
 fn print_email_login_success(login_result: &LoginResponse) {

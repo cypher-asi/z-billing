@@ -11,7 +11,6 @@ use opaque_ke::{
     ClientRegistrationFinishParameters, CredentialResponse, RegistrationResponse,
 };
 use serde_json::{json, Value};
-use uuid::Uuid;
 use zid_crypto::ZeroAuthOpaque;
 
 use crate::api::{field, Api};
@@ -66,14 +65,9 @@ pub async fn register(
         .context("registration finish")
 }
 
-/// Log in with `email`/`password`; `machine_id` picks a machine of a
-/// self-custody identity. Returns the login response (tokens).
-pub async fn login(
-    api: &Api,
-    email: &str,
-    password: &str,
-    machine_id: Option<Uuid>,
-) -> Result<Value> {
+/// Log in with `email`/`password`. Returns the login response (tokens),
+/// whose session is always on the identity's login virtual machine.
+pub async fn login(api: &Api, email: &str, password: &str) -> Result<Value> {
     let mut rng = rand::rngs::OsRng;
     let start = ClientLogin::<ZeroAuthOpaque>::start(&mut rng, password.as_bytes())
         .map_err(|e| anyhow!("OPAQUE login start: {e}"))?;
@@ -103,7 +97,6 @@ pub async fn login(
     let body = json!({
         "login_state_id": field(&reply, "login_state_id")?,
         "credential_finalization": STANDARD.encode(finish.message.serialize()),
-        "machine_id": machine_id,
     });
     api.post("/v1/auth/login/email/finish", None, &body)
         .await?
