@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::api::{field, short};
 use crate::ctx::{Ctx, Session};
+use crate::suites::credentials;
 use crate::wallet::Wallet;
 
 const SIGN_UP_NONCE: &str = "/v1/identity/wallet/challenge";
@@ -18,13 +19,21 @@ const SIGN_IN: &str = "/v1/auth/login/wallet";
 pub async fn run(ctx: &mut Ctx) {
     ctx.report.section("Wallet identity (EVM)");
     let wallet = Wallet::generate();
-    let identity_id = ctx.report.keep(
+    let created = ctx.report.keep(
         "POST /v1/identity/wallet/challenge+verify creates an identity and signs in",
         sign_up(ctx, &wallet).await,
     );
-    let Some(identity_id) = identity_id else {
+    let Some((identity_id, session)) = created else {
         return;
     };
+    let listed = credentials::lists_only(ctx, &session, "wallet", &wallet.address).await;
+    ctx.report
+        .check("GET /v1/credentials lists the sign-up wallet", listed);
+    let kept = credentials::last_method_kept(ctx, &session, "wallet", &wallet.address).await;
+    ctx.report.check(
+        "DELETE /v1/credentials/wallet/:address refuses the only sign-in method (409)",
+        kept,
+    );
     let impostor = impostor_login(ctx, &wallet).await;
     ctx.report.check(
         "Wallet login refuses a signature from another wallet",
@@ -55,7 +64,7 @@ fn signed_message(signer: &Wallet, message: &str) -> Result<Value> {
     Ok(json!({ "message": message, "signature": signer.sign(message)? }))
 }
 
-async fn sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<(String, String)> {
+async fn sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<((String, Session), String)> {
     let message = nonce_message(ctx, SIGN_UP_NONCE, wallet).await?;
     let mut body = signed_message(wallet, &message)?;
     body["namespace_name"] = json!(ctx.label());
@@ -64,13 +73,13 @@ async fn sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<(String, String)> {
         .post(SIGN_UP_VERIFY, None, &body)
         .await?
         .expect(200)?;
-    Session::from_response(&reply)?;
+    let session = Session::from_response(&reply)?;
     if reply["tier"] != "managed" {
         bail!("unexpected wallet sign-up: {}", short(&reply));
     }
     let identity_id = field(&reply, "identity_id")?;
     let detail = format!("identity {identity_id} for {}", wallet.address);
-    Ok((identity_id, detail))
+    Ok(((identity_id, session), detail))
 }
 
 async fn impostor_login(ctx: &Ctx, wallet: &Wallet) -> Result<String> {
