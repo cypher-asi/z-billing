@@ -201,19 +201,6 @@ pub struct OAuthCompleteRequest {
 // Re-export them here for backward compatibility
 pub use crate::oauth::oidc::{IdTokenClaims, JwksKey, JwksKeySet, OidcConfiguration};
 
-/// EVM wallet signature
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WalletSignature {
-    /// Challenge ID
-    pub challenge_id: Uuid,
-
-    /// Wallet address (0x...)
-    pub wallet_address: String,
-
-    /// SECP256k1 signature (65 bytes: r, s, v)
-    pub signature: Vec<u8>,
-}
-
 /// Wallet blockchain types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

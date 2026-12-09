@@ -8,10 +8,12 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use zid_methods::{
     traits::CredentialType, AuthMethods, EmailRegisterFinishRequest, EmailRegisterInitRequest,
+    WalletNoncePurpose,
 };
 
 use crate::{
     api::helpers::{format_timestamp_rfc3339, hash_for_log, parse_oauth_provider},
+    api::wallet_proof::{issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse},
     error::{map_service_error, ApiError},
     extractors::AuthenticatedUser,
     state::AppState,
@@ -231,12 +233,6 @@ pub struct CredentialListResponse {
     pub credentials: Vec<CredentialRecord>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct AddWalletCredentialRequest {
-    pub wallet_address: String,
-    pub chain: String,
-}
-
 /// GET /v1/credentials
 pub async fn list_credentials(
     State(state): State<Arc<AppState>>,
@@ -273,25 +269,33 @@ pub async fn list_credentials(
     }))
 }
 
-/// POST /v1/credentials/wallet
+/// POST /v1/credentials/wallet/nonce: nonce and message to link a wallet to
+/// the signed-in identity.
+pub async fn wallet_link_nonce(
+    State(state): State<Arc<AppState>>,
+    auth: AuthenticatedUser,
+    Json(body): Json<WalletNonceBody>,
+) -> Result<Json<WalletNonceResponse>, ApiError> {
+    let identity_id = auth.claims.identity_id()?;
+    issue_nonce(&state, body, WalletNoncePurpose::Link, Some(identity_id)).await
+}
+
+/// POST /v1/credentials/wallet: link a wallet, proven by a signed link nonce.
 pub async fn add_wallet_credential(
     State(state): State<Arc<AppState>>,
     auth: AuthenticatedUser,
-    Json(req): Json<AddWalletCredentialRequest>,
+    Json(req): Json<SignedWalletMessage>,
 ) -> Result<Json<AddCredentialResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
-
-    state
+    let proof = req.into_proof()?;
+    let wallet = state
         .auth_service
-        .attach_wallet_credential(identity_id, req.wallet_address.clone(), req.chain)
+        .link_wallet(identity_id, proof)
         .await
         .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
 
     Ok(Json(AddCredentialResponse {
-        message: format!(
-            "Wallet credential '{}' added successfully",
-            req.wallet_address
-        ),
+        message: format!("Wallet credential '{}' added successfully", wallet.address),
     }))
 }
 

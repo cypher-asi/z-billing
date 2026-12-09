@@ -116,7 +116,7 @@ start_server_docker() {
     docker run -d --name "$server_name" --network "$network" \
         --env-file <(server_env) \
         -e DATABASE_URL="postgres://postgres:$pg_password@$pg_name:5432/zid?sslmode=disable" \
-        -p "127.0.0.1:$server_port:80" "$run_tag-image" >/dev/null
+        -p "127.0.0.1:$server_port:8080" "$run_tag-image" >/dev/null
 }
 
 start_postgres
