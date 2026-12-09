@@ -106,26 +106,52 @@ pub struct TierStatusResponse {
     pub can_upgrade: bool,
     /// Requirements for upgrade
     pub upgrade_requirements: Vec<String>,
+    /// The upgrade needs a sign-in at most this many seconds old
+    pub reauth_max_age_seconds: u64,
 }
 
-/// Request to upgrade identity
+/// `POST /v1/identity/upgrade`: move a managed identity to self-custody.
+///
+/// Every signature is made by the NEW identity signing key; the server adds
+/// the managed key's handover signature itself.
 #[derive(Debug, Deserialize)]
 pub struct UpgradeIdentityRequest {
-    /// New identity signing public key (hex)
+    /// New identity signing public key (hex, ML-DSA-87)
     pub new_isk_public: String,
-    /// Neural key commitment (hex)
+    /// BLAKE3 commitment to the Neural Key (hex, 32 bytes)
     pub commitment: String,
-    /// Upgrade signature from current ISK (hex)
-    pub upgrade_signature: String,
+    /// New key's `IdentityUpgrade` signature of
+    /// `canonicalize_upgrade_message(identity_id, new_isk_public, commitment)` (hex)
+    pub new_isk_signature: String,
+    /// First self-custody machine, enrolled with the upgrade
+    pub machine_key: crate::api::identity::MachineKeyRequest,
+    /// New key's `MachineEnrollment` signature of
+    /// `canonicalize_enrollment_message(machine_id, identity_id, public_key,
+    /// capabilities, created_at)` (hex)
+    pub machine_authorization_signature: String,
+    /// Unix seconds signed into the machine's enrollment message
+    pub created_at: u64,
 }
 
-/// Response from upgrade ceremony
+/// Response from the upgrade ceremony
 #[derive(Debug, Serialize)]
 pub struct UpgradeIdentityResponse {
-    /// Whether upgrade was successful
+    /// Always true: failures answer with an error status
     pub success: bool,
-    /// New tier
+    pub identity_id: Uuid,
+    /// New tier: `self_sovereign`
     pub tier: String,
-    /// Message about shard backup
+    /// The identity signing public key now in control (hex)
+    pub identity_signing_public_key: String,
+    /// The first self-custody machine; sign in with it via machine login
+    pub machine_id: Uuid,
+    /// The managed key's `IdentityUpgrade` signature of the upgrade message,
+    /// verifiable against `previous_public_key` (hex)
+    pub handover_signature: String,
+    /// The managed identity signing public key that was retired (hex)
+    pub previous_public_key: String,
+    /// RFC 3339
+    pub upgraded_at: String,
+    /// Next steps for the user
     pub message: String,
 }

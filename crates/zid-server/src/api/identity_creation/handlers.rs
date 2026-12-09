@@ -13,16 +13,13 @@ use zid_methods::{
 use zid_sessions::SessionManager;
 
 use super::helpers::{
-    format_expires_at, parse_hex_32, parse_oauth_provider, provider_display_name,
-    truncate_wallet_address,
+    format_expires_at, parse_oauth_provider, provider_display_name, truncate_wallet_address,
 };
 use super::types::{
     CompleteWalletIdentityRequest, CreateEmailIdentityFinishRequest,
     CreateEmailIdentityInitRequest, CreateEmailIdentityInitResponse, IdentityCreationResponse,
-    OAuthIdentityCallbackRequest, OAuthIdentityInitiateResponse, TierStatusResponse,
-    UpgradeIdentityRequest, UpgradeIdentityResponse,
+    OAuthIdentityCallbackRequest, OAuthIdentityInitiateResponse,
 };
-use crate::api::helpers::{parse_hex_signature, parse_hex_verifying_key, require_verified_email};
 use crate::api::wallet_proof::{
     issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse,
 };
@@ -319,65 +316,5 @@ pub async fn complete_wallet_identity(
         expires_at: format_expires_at(session.expires_in)?,
         warning: response.warning,
         email_verified: None,
-    }))
-}
-
-/// GET /v1/identity/tier - Get tier status
-pub async fn get_tier_status(
-    State(state): State<Arc<AppState>>,
-    auth: crate::extractors::AuthenticatedUser,
-) -> Result<Json<TierStatusResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
-
-    let auth_methods_count = state
-        .auth_service
-        .get_auth_method_count(identity_id)
-        .await
-        .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-
-    let status = state
-        .identity_service
-        .get_tier_status(identity_id, auth_methods_count)
-        .await
-        .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-
-    Ok(Json(TierStatusResponse {
-        tier: status.tier.as_str().to_string(),
-        auth_methods_count: status.auth_methods_count,
-        can_upgrade: status.can_upgrade,
-        upgrade_requirements: status.upgrade_requirements,
-    }))
-}
-
-/// POST /v1/identity/upgrade - Upgrade to self-sovereign
-pub async fn upgrade_identity(
-    State(state): State<Arc<AppState>>,
-    auth: crate::extractors::AuthenticatedUser,
-    JsonWithErrors(req): JsonWithErrors<UpgradeIdentityRequest>,
-) -> Result<Json<UpgradeIdentityResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
-    require_verified_email(&state, identity_id).await?;
-
-    let new_isk = parse_hex_verifying_key(&req.new_isk_public)?;
-    let commitment = parse_hex_32(&req.commitment)?;
-    let signature = parse_hex_signature(&req.upgrade_signature)?;
-
-    let upgrade_request = zid_identity_core::UpgradeIdentityRequest {
-        identity_id,
-        new_identity_signing_public_key: new_isk,
-        neural_key_commitment: commitment,
-        upgrade_signature: signature,
-    };
-
-    let result = state
-        .identity_service
-        .upgrade_identity(upgrade_request)
-        .await
-        .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-
-    Ok(Json(UpgradeIdentityResponse {
-        success: result.success,
-        tier: result.tier.as_str().to_string(),
-        message: result.message,
     }))
 }

@@ -8,4 +8,5 @@ pub mod public;
 pub mod recovery;
 pub mod self_custody;
 pub mod sessions;
+pub mod upgrade;
 pub mod wallet;

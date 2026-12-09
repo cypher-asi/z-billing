@@ -82,6 +82,7 @@ async fn run_suites(ctx: &mut Ctx) {
     let managed = suites::email::run(ctx).await;
     suites::linking::run(ctx, identity.as_ref()).await;
     suites::wallet::run(ctx).await;
+    suites::upgrade::run(ctx).await;
     match &identity {
         Some(identity) => {
             let member = managed.as_ref().map(|m| m.identity_id.as_str());

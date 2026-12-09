@@ -103,3 +103,8 @@ harness = true
 name = "managed_key_migration"
 path = "integration/managed_key_migration.rs"
 harness = true
+
+[[test]]
+name = "identity_upgrade"
+path = "integration/identity_upgrade.rs"
+harness = true

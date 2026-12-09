@@ -3,7 +3,6 @@
 
 use anyhow::{bail, Result};
 use serde_json::json;
-use zid_crypto::{canonicalize_upgrade_message, sign_as_identity, SignaturePurpose};
 
 use crate::api::{field, short};
 use crate::ctx::{Ctx, Session};
@@ -130,25 +129,12 @@ async fn unknown_email_init(ctx: &Ctx) -> Result<String> {
     Ok("answered with a credential response (no account enumeration)".to_string())
 }
 
-/// A managed identity's key is derived by the server from SERVICE_MASTER_KEY,
-/// so a client cannot produce the upgrade signature. A fresh sign-up has not
-/// opened its verification link, so the server refuses before checking it.
+/// A fresh sign-up has not opened its verification link, so the server
+/// refuses the upgrade before looking at it.
 async fn upgrade_gate(ctx: &Ctx, managed: &ManagedRun) -> Result<String> {
-    let new_keys = SelfCustody::generate("zauth-proof upgrade")?;
     let identity_id: uuid::Uuid = managed.identity_id.parse()?;
-    let commitment = zid_crypto::blake3_hash(new_keys.neural_key.as_bytes());
-    let message =
-        canonicalize_upgrade_message(&identity_id, &new_keys.identity_public_key, &commitment);
-    let signature = sign_as_identity(
-        &new_keys.identity_key,
-        SignaturePurpose::IdentityUpgrade,
-        &message,
-    )?;
-    let body = json!({
-        "new_isk_public": hex::encode(&new_keys.identity_public_key),
-        "commitment": hex::encode(commitment),
-        "upgrade_signature": hex::encode(signature),
-    });
+    let new_keys = SelfCustody::for_identity(identity_id, "zauth-proof upgrade")?;
+    let body = new_keys.upgrade_body(crate::keys::now())?;
     ctx.api
         .post("/v1/identity/upgrade", managed.session.token(), &body)
         .await?

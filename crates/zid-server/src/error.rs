@@ -60,6 +60,14 @@ pub enum ApiError {
     #[error("Email not verified")]
     EmailNotVerified,
 
+    /// The operation needs a sign-in at most `max_age_secs` old
+    #[error("Re-authentication required")]
+    ReauthRequired { max_age_secs: u64 },
+
+    /// The identity is already self-sovereign
+    #[error("Already self-sovereign")]
+    AlreadySelfSovereign,
+
     /// Email verification or password-reset token is unknown, expired or used
     #[error("Invalid or expired token")]
     InvalidToken,
@@ -85,6 +93,18 @@ impl IntoResponse for ApiError {
                 StatusCode::FORBIDDEN,
                 "EMAIL_NOT_VERIFIED",
                 "Verify your email address first".to_string(),
+                None,
+            ),
+            ApiError::ReauthRequired { max_age_secs } => (
+                StatusCode::UNAUTHORIZED,
+                "REAUTH_REQUIRED",
+                format!("Sign in again: this needs a sign-in from the last {max_age_secs} seconds"),
+                Some(serde_json::json!({ "max_age_seconds": max_age_secs })),
+            ),
+            ApiError::AlreadySelfSovereign => (
+                StatusCode::CONFLICT,
+                "ALREADY_SELF_SOVEREIGN",
+                "This identity is already self-custody".to_string(),
                 None,
             ),
             ApiError::InvalidToken => (
@@ -298,7 +318,13 @@ fn map_identity_core_error(error: &zid_identity_core::IdentityCoreError) -> Opti
         E::RecoveryRequestReplayed => Some(ApiError::Conflict(
             "Recovery request was already used".to_string(),
         )),
-        E::SelfSovereignRequired(_) => Some(ApiError::InvalidRequest(error.to_string())),
+        E::SelfSovereignRequired(_) | E::InvalidUpgradeRequest(_) | E::InvalidMachinePublicKey => {
+            Some(ApiError::InvalidRequest(error.to_string()))
+        }
+        E::AlreadySelfSovereign(_) => Some(ApiError::AlreadySelfSovereign),
+        E::ReauthenticationRequired { max_age_secs } => Some(ApiError::ReauthRequired {
+            max_age_secs: *max_age_secs,
+        }),
         E::PolicyDenied(reason) => Some(policy_refusal(reason)),
         E::IdentityNotActive { .. }
         | E::NotNamespaceMember { .. }
@@ -355,6 +381,23 @@ mod tests {
             ApiError::IdentityFrozen => "IDENTITY_FROZEN",
             _ => "OTHER",
         }
+    }
+
+    #[test]
+    fn upgrade_refusals_have_their_own_codes() {
+        let map = |error: IdentityCoreError| map_service_error(anyhow::Error::new(error));
+        let stale = map(IdentityCoreError::ReauthenticationRequired { max_age_secs: 300 });
+        assert!(matches!(
+            stale,
+            ApiError::ReauthRequired { max_age_secs: 300 }
+        ));
+        assert_eq!(stale.into_response().status(), StatusCode::UNAUTHORIZED);
+        let done = map(IdentityCoreError::AlreadySelfSovereign(uuid::Uuid::nil()));
+        assert_eq!(done.into_response().status(), StatusCode::CONFLICT);
+        let bad = map(IdentityCoreError::InvalidUpgradeRequest("x".into()));
+        assert!(matches!(bad, ApiError::InvalidRequest(_)));
+        let key = map(IdentityCoreError::InvalidMachinePublicKey);
+        assert!(matches!(key, ApiError::InvalidRequest(_)));
     }
 
     /// Revoking another identity's machine must look like an unknown machine.
