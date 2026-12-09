@@ -62,6 +62,18 @@ export SERVICE_MASTER_KEY=$(openssl rand -hex 32)
 ./scripts/prod.sh
 ```
 
+## Vercel build check
+
+```bash
+# Runs `vercel build` (CLI 68.6.0 via npx) on a copy of the working tree, no
+# login needed. PASS means Vercel found Dockerfile.vercel and only stopped at
+# the registry token.
+./scripts/vercel-check.sh
+
+# Mimic a Vercel project whose Root Directory is a subfolder (fails).
+ROOT_DIRECTORY=crates/zid-server ./scripts/vercel-check.sh
+```
+
 ## Environment Variables
 
 | Variable | Dev Default | Prod Default | Description |
