@@ -79,6 +79,8 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
 .footer { border-top: 1px solid var(--border); color: var(--text-muted); font-size: 0.85rem; }
 .footer-inner { display: flex; justify-content: space-between; padding-top: var(--space-4); padding-bottom: var(--space-4); }
 .footer a { color: var(--text-muted); }
+.footer-links { display: flex; align-items: baseline; gap: var(--space-3); }
+.footer-commit { font-family: var(--mono); font-size: 0.8rem; }
 
 /* Surfaces */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-5); margin-bottom: var(--space-4); }
