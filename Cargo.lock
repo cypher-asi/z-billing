@@ -8079,7 +8079,7 @@ dependencies = [
 [[package]]
 name = "zid"
 version = "0.9.0"
-source = "git+https://github.com/cypher-asi/zid?rev=3a18b3b479fef05e3e1a05ad4e1a600f544b7ada#3a18b3b479fef05e3e1a05ad4e1a600f544b7ada"
+source = "git+https://github.com/cypher-asi/zid?rev=fb62b6e15b2b9c261845018cafe4b50914227a80#fb62b6e15b2b9c261845018cafe4b50914227a80"
 dependencies = [
  "aes-gcm",
  "bitflags 2.13.2",
