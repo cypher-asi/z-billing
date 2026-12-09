@@ -14,14 +14,20 @@
 //!
 //! - Only self-sovereign, active identities can be recovered.
 //! - The timestamp must be within [`RECOVERY_MAX_SKEW_SECS`] of server time.
-//! - Each nonce is accepted once: it is stored in `used_nonces` in the same
-//!   batch that enrolls the machine, with an expiry past the timestamp window
-//!   (after which the timestamp check alone rejects the request).
+//! - Each nonce is accepted once, across every server instance: it is
+//!   claimed in `used_nonces` with [`Storage::put_if_absent`], which the
+//!   shared database makes atomic, before anything else is written. Of
+//!   concurrent copies of one request only the claimant proceeds; the rest
+//!   fail with [`IdentityCoreError::RecoveryRequestReplayed`]. The claim
+//!   expires past the timestamp window, after which the timestamp check
+//!   alone rejects the request.
+//! - A claimed nonce stays spent even if the recovery then fails (the machine
+//!   already exists, or the batch fails): releasing it could let a copy of a
+//!   request whose batch did commit run again. The client retries with a
+//!   fresh nonce and signature.
 //! - The batch enrolls the new machine and revokes every other active machine
 //!   of the identity, all or nothing: the lost device may be in someone
 //!   else's hands.
-//! - `recovery_lock` serializes recoveries so two copies of one request can't
-//!   both pass the nonce check before either commits.
 
 use tracing::info;
 use uuid::Uuid;
@@ -56,17 +62,13 @@ where
         check_timestamp(request.timestamp, current_timestamp())?;
         Self::verify_recovery_signature(&identity, &request)?;
 
-        let _guard = self.recovery_lock.lock().await;
-        let nonce_key = nonce_storage_key(&request.nonce);
-        if self.storage.exists(CF_USED_NONCES, &nonce_key).await? {
-            return Err(IdentityCoreError::RecoveryRequestReplayed);
-        }
+        self.claim_recovery_nonce(&request).await?;
         let machine_id = request.machine_key.machine_id;
         if self.storage.exists(CF_MACHINE_KEYS, &machine_id).await? {
             return Err(IdentityCoreError::MachineAlreadyExists(machine_id));
         }
 
-        let revoked = self.commit_recovery(&request, &nonce_key).await?;
+        let revoked = self.commit_recovery(&request).await?;
         self.publish_recovery_revocations(request.identity_id, &revoked)
             .await?;
 
@@ -119,13 +121,24 @@ where
         .map_err(|_| IdentityCoreError::InvalidAuthorizationSignature)
     }
 
-    /// Enroll the new machine, revoke the others and spend the nonce in one
-    /// batch. Returns the revoked machines.
-    async fn commit_recovery(
-        &self,
-        request: &RecoveryRequest,
-        nonce_key: &str,
-    ) -> Result<Vec<MachineKey>> {
+    /// Atomically mark the request's nonce as used, failing if any instance
+    /// already has.
+    async fn claim_recovery_nonce(&self, request: &RecoveryRequest) -> Result<()> {
+        let nonce_key = nonce_storage_key(&request.nonce);
+        let nonce_expiry = request.timestamp + 2 * RECOVERY_MAX_SKEW_SECS + 60;
+        let claimed = self
+            .storage
+            .put_if_absent(CF_USED_NONCES, &nonce_key, &nonce_expiry)
+            .await?;
+        if !claimed {
+            return Err(IdentityCoreError::RecoveryRequestReplayed);
+        }
+        Ok(())
+    }
+
+    /// Enroll the new machine and revoke the others in one batch. Returns the
+    /// revoked machines.
+    async fn commit_recovery(&self, request: &RecoveryRequest) -> Result<Vec<MachineKey>> {
         let identity_id = request.identity_id;
         let new_machine = &request.machine_key;
         let now = current_timestamp();
@@ -150,8 +163,6 @@ where
             &(identity_id, new_machine.machine_id),
             &(),
         )?;
-        let nonce_expiry = request.timestamp + 2 * RECOVERY_MAX_SKEW_SECS + 60;
-        batch.put(CF_USED_NONCES, &nonce_key.to_string(), &nonce_expiry)?;
         batch.commit().await?;
         Ok(revoked)
     }
