@@ -1,0 +1,11 @@
+{
+  "id": "01a2533b3275001c",
+  "title": "COO9: Check release prerequisites from this computer",
+  "state": "closed",
+  "agent_id": "9ca2d8a5d4c52ae7bf4b581c03c4fcfaf56a31e25d1ce012d8f74920bc07eccc",
+  "agent_name": "explorer #179",
+  "items": [],
+  "summary": "**No Vercel session is usable from where I run, so the Vercel and database items are still unchecked. The production address `https://zpay.zero.tech` is live on Vercel and returns 500 (`FUNCTION_INVOCATION_FAILED`) on `/health` and `/`.** The GitHub items are fully checked: all three secrets exist on the environment, but it has no branch restriction and no required reviewers.",
+  "updated_ms": 1796693032047,
+  "created_ms": 1796692718197
+}

@@ -1,7 +1,7 @@
 {
   "id": "01a2535357730040",
   "title": "Implement the plan in `.aura/plans/unblock-the-user-s-zpay-checkout_b1c3cb54.plan.md`. Read it first. Your todo list al…",
-  "state": "running",
+  "state": "completed",
   "agent_id": "dec4e437b058c3642aa6ea15f6e31d9478227ed4fc4b1505f2b9eb473baa9a2b",
   "agent_name": "engineer #116",
   "plan": ".aura/plans/unblock-the-user-s-zpay-checkout_b1c3cb54.plan.md",
@@ -64,7 +64,7 @@
       }
     }
   ],
-  "summary": "Index is back to its earlier state. Now the anchor ref for the kept copy.",
-  "updated_ms": 1796694466780,
+  "summary": "Shipped, but the user's checkout is still blocked: the harness sandbox would not let me revert the two files in the user's working tree. The stale lock is gone and both edits are safely kept in git, so one command from someone who can write there finishes it.",
+  "updated_ms": 1796694511808,
   "created_ms": 1796694300531
 }
