@@ -1,11 +1,6 @@
 //! Policy Engine trait and implementation.
 
-use crate::{
-    errors::Result,
-    evaluator::PolicyEvaluator,
-    rate_limit::{PersistentRateLimiter, RateLimiter},
-    types::*,
-};
+use crate::{errors::Result, evaluator::PolicyEvaluator, request_limits, types::*};
 use async_trait::async_trait;
 use std::sync::Arc;
 use zid_storage::{Storage, CF_REPUTATION};
@@ -27,68 +22,36 @@ pub trait PolicyEngine: Send + Sync {
     /// Get reputation score for an identity
     async fn get_reputation(&self, identity_id: uuid::Uuid) -> Result<i32>;
 
-    /// Check rate limit for an IP address
-    /// Returns Some(RateLimit) if allowed, None if rate limited
-    fn check_ip_rate_limit(&self, ip_address: &str) -> Option<RateLimit>;
+    /// Count one request from an IP address against its global limit.
+    /// Returns `Some(RateLimit)` if allowed, `None` if rate limited (or the
+    /// limit could not be read: fail closed).
+    async fn check_ip_rate_limit(&self, ip_address: &str) -> Option<RateLimit>;
 
-    /// Check rate limit for an identity
-    /// Returns Some(RateLimit) if allowed, None if rate limited
-    fn check_identity_rate_limit(&self, identity_id: uuid::Uuid) -> Option<RateLimit>;
+    /// Count one request by an identity against its global limit.
+    /// Returns `Some(RateLimit)` if allowed, `None` if rate limited (or the
+    /// limit could not be read: fail closed).
+    async fn check_identity_rate_limit(&self, identity_id: uuid::Uuid) -> Option<RateLimit>;
 }
 
 /// Policy Engine implementation with persistent reputation and rate limit storage
+///
+/// Rate limits are fixed windows stored per key and updated by
+/// compare-and-swap (see `request_limits`), so every instance enforces one
+/// global limit and nothing is loaded at startup.
 pub struct PolicyEngineImpl<S: Storage> {
     storage: Arc<S>,
-    /// In-memory rate limiter for synchronous checks (used by middleware)
-    rate_limiter: Arc<RateLimiter>,
-    /// Persistent rate limiter for async operations
-    persistent_rate_limiter: Arc<PersistentRateLimiter<S>>,
     config: RateLimitConfig,
 }
 
 impl<S: Storage + 'static> PolicyEngineImpl<S> {
     /// Create a new policy engine with storage and default config
     pub fn new(storage: Arc<S>) -> Self {
-        Self {
-            persistent_rate_limiter: Arc::new(PersistentRateLimiter::new(Arc::clone(&storage))),
-            storage,
-            rate_limiter: Arc::new(RateLimiter::new()),
-            config: RateLimitConfig::default(),
-        }
+        Self::with_config(storage, RateLimitConfig::default())
     }
 
     /// Create a new policy engine with custom rate limit configuration
     pub fn with_config(storage: Arc<S>, config: RateLimitConfig) -> Self {
-        Self {
-            persistent_rate_limiter: Arc::new(PersistentRateLimiter::new(Arc::clone(&storage))),
-            storage,
-            rate_limiter: Arc::new(RateLimiter::new()),
-            config,
-        }
-    }
-
-    /// Initialize the policy engine by loading persistent state
-    ///
-    /// Should be called at startup to restore rate limit state from storage.
-    /// This prevents rate limit bypass by server restart.
-    pub async fn initialize(&self) -> Result<()> {
-        match self.persistent_rate_limiter.load_from_storage().await {
-            Ok(count) => {
-                tracing::info!(
-                    entries = count,
-                    "Policy engine initialized with persistent rate limit state"
-                );
-                Ok(())
-            }
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    "Failed to load rate limit state from storage, starting fresh"
-                );
-                // Don't fail startup, just log the warning
-                Ok(())
-            }
-        }
+        Self { storage, config }
     }
 
     /// Get the current rate limit configuration
@@ -176,17 +139,6 @@ impl<S: Storage + 'static> PolicyEngine for PolicyEngineImpl<S> {
             );
         }
 
-        // Record in rate limiter for failure tracking
-        if !success {
-            let key = format!("{}:{:?}", identity_id, operation);
-            self.rate_limiter.record_failure(
-                &key,
-                self.config.failure_window_seconds,
-                self.config.failure_max_attempts,
-                current_time,
-            );
-        }
-
         tracing::debug!(
             identity_id = %identity_id,
             operation = ?operation,
@@ -210,22 +162,31 @@ impl<S: Storage + 'static> PolicyEngine for PolicyEngineImpl<S> {
         Ok(record.map(|r| r.score).unwrap_or(50)) // Default to neutral score
     }
 
-    fn check_ip_rate_limit(&self, ip_address: &str) -> Option<RateLimit> {
-        self.rate_limiter.check(
-            &format!("ip:{}", ip_address),
-            self.config.ip_window_seconds,
-            self.config.ip_max_requests,
-            Self::current_time(),
-        )
+    async fn check_ip_rate_limit(&self, ip_address: &str) -> Option<RateLimit> {
+        let key = format!("request:{ip_address}");
+        let (window, max) = (self.config.ip_window_seconds, self.config.ip_max_requests);
+        self.admit(&key, window, max, "ip").await
     }
 
-    fn check_identity_rate_limit(&self, identity_id: uuid::Uuid) -> Option<RateLimit> {
-        self.rate_limiter.check(
-            &format!("identity:{}", identity_id),
-            self.config.identity_window_seconds,
-            self.config.identity_max_requests,
-            Self::current_time(),
-        )
+    async fn check_identity_rate_limit(&self, identity_id: uuid::Uuid) -> Option<RateLimit> {
+        let key = format!("identity:{identity_id}");
+        let window = self.config.identity_window_seconds;
+        let max = self.config.identity_max_requests;
+        self.admit(&key, window, max, "identity").await
+    }
+}
+
+impl<S: Storage + 'static> PolicyEngineImpl<S> {
+    /// Count one request against `key`; a storage failure refuses it.
+    async fn admit(&self, key: &str, window: u64, max: u32, kind: &str) -> Option<RateLimit> {
+        let now = Self::current_time();
+        match request_limits::admit(self.storage.as_ref(), key, window, max, now).await {
+            Ok(limit) => limit,
+            Err(error) => {
+                tracing::error!(kind, %error, "Rate limit check failed; refusing the request");
+                None
+            }
+        }
     }
 }
 
@@ -550,8 +511,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_ip_rate_limit_uses_config() {
+    #[tokio::test]
+    async fn test_ip_rate_limit_uses_config() {
         let storage = Arc::new(MockStorage::new());
         let config = RateLimitConfig {
             ip_window_seconds: 10,
@@ -561,11 +522,13 @@ mod tests {
         let engine = PolicyEngineImpl::with_config(storage, config);
 
         // Should allow first 3 requests
-        assert!(engine.check_ip_rate_limit("192.168.1.1").is_some());
-        assert!(engine.check_ip_rate_limit("192.168.1.1").is_some());
-        assert!(engine.check_ip_rate_limit("192.168.1.1").is_some());
+        assert!(engine.check_ip_rate_limit("192.168.1.1").await.is_some());
+        assert!(engine.check_ip_rate_limit("192.168.1.1").await.is_some());
+        assert!(engine.check_ip_rate_limit("192.168.1.1").await.is_some());
 
-        // Fourth request should be rate limited
-        assert!(engine.check_ip_rate_limit("192.168.1.1").is_none());
+        // Fourth request should be rate limited, per IP and per identity
+        assert!(engine.check_ip_rate_limit("192.168.1.1").await.is_none());
+        let identity = uuid::Uuid::new_v4();
+        assert!(engine.check_identity_rate_limit(identity).await.is_some());
     }
 }

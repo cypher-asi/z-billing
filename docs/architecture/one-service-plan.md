@@ -1,7 +1,7 @@
 # One service on Vercel, storage as an adapter
 
-Status: being built, phase by phase (see Build notes at the end). Owner:
-COO11's channel (#zauth); build led by ENG156.
+Status: implemented, P1-P8 (choices made while building are under Build
+notes at the end). Owner: COO11's channel (#zauth); built by ENG156.
 
 The user gave three directions:
 
@@ -568,3 +568,16 @@ Choices made while building, one line each, with the phase that made them.
   machine) to raise the event: it needs no second device.
 - P7: without `CRON_SECRET` the in-process loop drains webhooks every
   minute; cleanup and rotation stay at five minutes.
+- P8: request limits reuse the stored fixed windows of the per-IP login
+  limits that landed alongside (`IpWindow` rows in `ip_rate_limits`, CAS
+  updates, ended windows removed by the cleanup cron): `request:<ip>` for
+  the global per-IP limit in the middleware and `identity:<id>` for the
+  per-identity limit, which `AuthenticatedUser` (and so `AdminUser`)
+  checks after validating the token. `PolicyEngine::check_*_rate_limit` are
+  now async and fail closed on a storage error. The startup scan
+  (`initialize`, `PersistentRateLimiter`) is gone; old rows of
+  `rate_limits` are no longer read.
+- P8: login routes are not counted again per identity: the login limiter
+  that landed with the rate-limit security fixes already limits attempts
+  per account and per IP. A per-identity 429 carries `Retry-After` and
+  `X-RateLimit-Reset` set to the full window (an upper bound).

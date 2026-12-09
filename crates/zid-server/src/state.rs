@@ -101,7 +101,7 @@ impl AppState {
         let keys = ServiceKeys::new(&config.service_master_key);
         let storage = Arc::new(open_storage(&config).await?);
 
-        let policy_engine = init_policy_engine(&storage).await;
+        let policy_engine = init_policy_engine(&storage);
         let integrations_service = Arc::new(
             IntegrationsService::new(storage.clone())
                 .with_http_loopback_webhooks(config.deployment.webhook_allow_http_loopback),
@@ -168,12 +168,8 @@ impl AppState {
     }
 }
 
-/// Policy engine with persistent reputation and rate limits; loading their
-/// state from storage prevents a rate-limit bypass via restart.
-async fn init_policy_engine(storage: &Arc<AnyStorage>) -> Arc<PolicyEngine> {
-    let policy_engine = Arc::new(PolicyEngineImpl::new(Arc::clone(storage)));
-    if let Err(e) = policy_engine.initialize().await {
-        tracing::warn!(error = %e, "Failed to initialize policy engine, continuing with fresh state");
-    }
-    policy_engine
+/// Policy engine over the shared storage. Rate limits are read per key when
+/// a request needs them, so nothing is loaded here and cold starts stay fast.
+fn init_policy_engine(storage: &Arc<AnyStorage>) -> Arc<PolicyEngine> {
+    Arc::new(PolicyEngineImpl::new(Arc::clone(storage)))
 }

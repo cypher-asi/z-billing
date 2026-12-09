@@ -379,15 +379,15 @@ async fn test_configurable_rate_limits() {
     let policy = PolicyEngineImpl::with_config(storage, config);
 
     // Should allow first 3 requests
-    assert!(policy.check_ip_rate_limit("192.168.1.1").is_some());
-    assert!(policy.check_ip_rate_limit("192.168.1.1").is_some());
-    assert!(policy.check_ip_rate_limit("192.168.1.1").is_some());
+    assert!(policy.check_ip_rate_limit("192.168.1.1").await.is_some());
+    assert!(policy.check_ip_rate_limit("192.168.1.1").await.is_some());
+    assert!(policy.check_ip_rate_limit("192.168.1.1").await.is_some());
 
     // Fourth request should be blocked
-    assert!(policy.check_ip_rate_limit("192.168.1.1").is_none());
+    assert!(policy.check_ip_rate_limit("192.168.1.1").await.is_none());
 
     // Different IP should still be allowed
-    assert!(policy.check_ip_rate_limit("192.168.1.2").is_some());
+    assert!(policy.check_ip_rate_limit("192.168.1.2").await.is_some());
 }
 
 #[tokio::test]
