@@ -92,10 +92,7 @@ impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
         if request.service_name.len() > 128 {
             return Err(Error::ServiceNameTooLong);
         }
-
-        if request.namespace_filter.len() > 100 {
-            return Err(Error::TooManyNamespaces);
-        }
+        let namespace_filter = checked_namespace_filter(&request)?;
 
         // Validate webhook URL if provided
         if let Some(webhook_config) = &request.webhook_config {
@@ -108,7 +105,7 @@ impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
             service_id,
             service_name: request.service_name,
             client_cert_fingerprint: [0; 32],
-            namespace_filter: request.namespace_filter,
+            namespace_filter,
             scopes: request.scopes,
             webhook_config: request.webhook_config,
             created_at: current_timestamp(),
@@ -193,15 +190,37 @@ impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
     }
 }
 
-/// Check if event should be delivered to service (namespace filtering)
-pub fn should_deliver_event(service: &IntegrationService, event: &RevocationEvent) -> bool {
-    // Empty namespace_filter = all namespaces
-    if service.namespace_filter.is_empty() {
-        return true;
-    }
+/// Most namespaces an explicit filter may name.
+const MAX_FILTER_NAMESPACES: usize = 100;
 
-    // Check if event's namespace is in filter
-    service.namespace_filter.contains(&event.namespace_id)
+/// The filter to store for `request`: `[ALL_NAMESPACES]` for
+/// `all_namespaces`, else the explicit list. An empty list without the flag
+/// is refused, so leaving the filter out never grants every namespace; so
+/// are the flag with a list, and nil or marker ids inside a list.
+fn checked_namespace_filter(request: &RegisterServiceRequest) -> Result<Vec<Uuid>> {
+    let filter = &request.namespace_filter;
+    if request.all_namespaces {
+        if !filter.is_empty() {
+            return Err(Error::InvalidNamespaceFilter);
+        }
+        return Ok(vec![ALL_NAMESPACES]);
+    }
+    if filter.is_empty() {
+        return Err(Error::InvalidNamespaceFilter);
+    }
+    if filter.len() > MAX_FILTER_NAMESPACES {
+        return Err(Error::TooManyNamespaces);
+    }
+    if filter.iter().any(|id| id.is_nil() || *id == ALL_NAMESPACES) {
+        return Err(Error::InvalidNamespaceFilter);
+    }
+    Ok(filter.clone())
+}
+
+/// Check if event should be delivered to service (namespace filtering).
+/// An empty filter delivers nothing (see [`ALL_NAMESPACES`]).
+pub fn should_deliver_event(service: &IntegrationService, event: &RevocationEvent) -> bool {
+    service.covers_namespace(event.namespace_id)
 }
 
 /// Check if service has scope for event type
@@ -217,3 +236,7 @@ pub fn has_event_scope(service: &IntegrationService, event_type: EventType) -> b
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "namespace_filter_tests.rs"]
+mod namespace_filter_tests;

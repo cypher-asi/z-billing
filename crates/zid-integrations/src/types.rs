@@ -17,7 +17,9 @@ pub struct IntegrationService {
     /// stored records keep their layout. All zeros for new services.
     pub client_cert_fingerprint: [u8; 32],
 
-    /// Namespace filter (empty = all namespaces)
+    /// Namespaces whose events the service receives. `[ALL_NAMESPACES]`
+    /// means every namespace; an empty list means none (see
+    /// [`ALL_NAMESPACES`]).
     pub namespace_filter: Vec<Uuid>,
 
     /// Permitted scopes
@@ -37,6 +39,33 @@ pub struct IntegrationService {
 
     /// Revoked timestamp
     pub revoked_at: Option<u64>,
+}
+
+/// Stored as the only entry of [`IntegrationService::namespace_filter`] to
+/// grant every namespace, which a service gets only when registered with
+/// `all_namespaces: true`.
+///
+/// A marker in the list instead of a new field keeps the stored (bincode)
+/// layout of [`IntegrationService`], so existing rows still decode. The
+/// all-ones UUID is never a namespace id (those are v4, with version bits
+/// `0100`), and registration refuses it inside an explicit list.
+///
+/// Services stored before the flag existed with an empty filter used to get
+/// every namespace; they now get none until re-registered with the flag or a
+/// list. This is deliberate: no row is migrated to the wider grant.
+pub const ALL_NAMESPACES: Uuid = Uuid::from_u128(u128::MAX);
+
+impl IntegrationService {
+    /// Whether the service was granted every namespace.
+    pub fn has_all_namespaces(&self) -> bool {
+        self.namespace_filter.contains(&ALL_NAMESPACES)
+    }
+
+    /// Whether the service may receive events of `namespace_id`. An empty
+    /// filter covers nothing.
+    pub fn covers_namespace(&self, namespace_id: Uuid) -> bool {
+        self.has_all_namespaces() || self.namespace_filter.contains(&namespace_id)
+    }
 }
 
 /// Service scope (permissions)
@@ -192,8 +221,14 @@ pub struct RegisterServiceRequest {
     /// Service name
     pub service_name: String,
 
-    /// Namespace filter (empty = all)
+    /// Namespaces whose events the service receives (at most 100). Must be
+    /// non-empty unless `all_namespaces` is set.
     pub namespace_filter: Vec<Uuid>,
+
+    /// Grant every namespace. Exclusive with a non-empty `namespace_filter`;
+    /// an empty filter without this flag is refused.
+    #[serde(default)]
+    pub all_namespaces: bool,
 
     /// Requested scopes
     pub scopes: Vec<Scope>,

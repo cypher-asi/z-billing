@@ -37,6 +37,7 @@ async fn with_webhook(url: &str) -> (Arc<IntegrationsService<EncryptedStorage>>,
     let request = RegisterServiceRequest {
         service_name: "outbox test".to_string(),
         namespace_filter: vec![],
+        all_namespaces: true,
         scopes: vec![Scope::EventsMachineRevoked],
         webhook_config: Some(WebhookConfig {
             url: url.to_string(),
@@ -157,4 +158,112 @@ fn webhook_urls_must_be_https_unless_loopback_is_allowed() {
     assert!(validate_webhook_url("http://127.0.0.1:9/x", true).is_ok());
     assert!(validate_webhook_url("http://localhost/x", true).is_ok());
     assert!(validate_webhook_url("not a url", true).is_err());
+}
+
+/// One request a [`recording_sink`] received.
+struct Received {
+    head: String,
+    body: Vec<u8>,
+}
+
+impl Received {
+    fn header(&self, name: &str) -> String {
+        let prefix = format!("{name}: ");
+        self.head
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .starts_with(&prefix)
+                    .then(|| line[prefix.len()..].trim().to_string())
+            })
+            .unwrap_or_else(|| panic!("no {name} header in {}", self.head))
+    }
+}
+
+/// Read one HTTP/1.1 request: the head, then `Content-Length` bytes.
+async fn read_request(socket: &mut tokio::net::TcpStream) -> Received {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let read = socket.read(&mut chunk).await.unwrap();
+        assert!(read > 0, "connection closed mid-request");
+        data.extend_from_slice(&chunk[..read]);
+        let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&data[..end]).to_string();
+        let received = Received {
+            head,
+            body: Vec::new(),
+        };
+        let length: usize = received.header("content-length").parse().unwrap();
+        if data.len() >= end + 4 + length {
+            let body = data[end + 4..end + 4 + length].to_vec();
+            return Received { body, ..received };
+        }
+    }
+}
+
+/// A webhook receiver answering 503 and keeping every request it gets.
+async fn recording_sink() -> (String, Arc<tokio::sync::Mutex<Vec<Received>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/hook", listener.local_addr().unwrap());
+    let requests = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+    let store = Arc::clone(&requests);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let received = read_request(&mut socket).await;
+            store.lock().await.push(received);
+            let reply = "HTTP/1.1 503 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            let _ = socket.write_all(reply.as_bytes()).await;
+        }
+    });
+    (url, requests)
+}
+
+#[tokio::test]
+async fn a_retried_delivery_is_signed_with_a_fresh_timestamp() {
+    use crate::webhook::verify_webhook_signature;
+    let (url, requests) = recording_sink().await;
+    let (service, _) = with_webhook(&url).await;
+    publish(&service).await;
+    let first_at = current_timestamp();
+    let retry_at = first_at + 600;
+
+    let first = service
+        .drain_webhooks_at(first_at, BUDGET, 10)
+        .await
+        .unwrap();
+    let retry = service
+        .drain_webhooks_at(retry_at, BUDGET, 10)
+        .await
+        .unwrap();
+    assert_eq!((first.retried, retry.retried), (1, 1));
+
+    let requests = requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    for (request, sent_at) in requests.iter().zip([first_at, retry_at]) {
+        let timestamp: u64 = request.header("x-zeroauth-timestamp").parse().unwrap();
+        assert_eq!(timestamp, sent_at, "signed with the attempt time");
+        let signature = request.header("x-zeroauth-signature");
+        assert!(verify_webhook_signature(
+            timestamp,
+            &request.body,
+            &signature,
+            &[7; 32],
+            sent_at
+        ));
+    }
+    let first_signature = requests[0].header("x-zeroauth-signature");
+    assert!(
+        !verify_webhook_signature(
+            first_at,
+            &requests[0].body,
+            &first_signature,
+            &[7; 32],
+            retry_at
+        ),
+        "the first attempt's signature is stale by the retry"
+    );
+    assert_ne!(first_signature, requests[1].header("x-zeroauth-signature"));
 }

@@ -18,6 +18,7 @@ mod middleware;
 mod opaque_setup;
 mod request_context;
 mod service_keys;
+mod stream_slots;
 mod validation;
 mod wallet_auth_config;
 
@@ -258,7 +259,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/v1/auth/introspect", post(api::sessions::introspect_token))
         .route("/.well-known/jwks.json", get(api::sessions::jwks_endpoint))
         // Integrations (API key) and their administration
-        .route("/v1/events/stream", get(api::integrations::event_stream))
+        .route("/v1/events/stream", get(api::event_stream::event_stream))
         .route(
             "/v1/integrations/events",
             get(api::integrations::poll_events),

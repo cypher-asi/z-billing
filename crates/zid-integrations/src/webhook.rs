@@ -1,68 +1,104 @@
 //! Webhook signing and delivery implementation.
+//!
+//! # Signature
+//!
+//! Every delivery attempt carries `X-ZeroAuth-Timestamp: <t>` and
+//! `X-ZeroAuth-Signature: sha256=<hex>`, where `<hex>` is
+//! `HMAC-SHA256(secret, "<t>.<raw body>")`. `<t>` is the attempt's time
+//! (Unix seconds), not the event's, and is signed afresh on every retry.
+//! A receiver recomputes the HMAC over the exact bytes it received and
+//! refuses timestamps further than [`WEBHOOK_TIMESTAMP_TOLERANCE_SECS`] from
+//! its clock ([`verify_webhook_signature`]), so a captured delivery cannot
+//! be replayed after that window; within it, receivers dedupe on
+//! `X-ZeroAuth-Event-Id`.
 
 use crate::types::*;
 use crate::webhook_target::{check_webhook_url, pinned_client};
 use crate::{Error, Result};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
-use subtle::ConstantTimeEq;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Sign webhook payload with HMAC-SHA256
-///
-/// # Format
-/// Signature covers: `{event_id}.{timestamp}.{json_payload}`
-///
-/// # Arguments
-/// * `event` - Revocation event
-/// * `webhook_secret` - HMAC secret
-///
-/// # Returns
-/// * Signature in format: `sha256=<hex>`
-pub fn sign_webhook(event: &RevocationEvent, webhook_secret: &[u8; 32]) -> Result<String> {
-    // Serialize event to JSON
-    let json_payload = serde_json::to_string(event)
-        .map_err(|e: serde_json::Error| Error::Serialization(e.to_string()))?;
+/// Prefix of the `X-ZeroAuth-Signature` value.
+const SIGNATURE_PREFIX: &str = "sha256=";
 
-    // Build signing payload: event_id.timestamp.json
-    let payload = format!("{}.{}.{}", event.event_id, event.timestamp, json_payload);
+/// Largest distance between a delivery's signed timestamp and the
+/// receiver's clock that [`verify_webhook_signature`] accepts (5 minutes).
+pub const WEBHOOK_TIMESTAMP_TOLERANCE_SECS: u64 = 300;
 
-    // Compute HMAC-SHA256
-    let mut mac = HmacSha256::new_from_slice(webhook_secret)
-        .map_err(|e| Error::Other(format!("HMAC initialization failed: {}", e)))?;
-    mac.update(payload.as_bytes());
-    let result = mac.finalize();
-
-    // Format as sha256=<hex>
-    Ok(format!("sha256={}", hex::encode(result.into_bytes())))
+/// One signed delivery attempt: the exact body sent, the attempt time and
+/// the signature over both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedDelivery {
+    /// JSON of the event, sent as is.
+    pub body: Vec<u8>,
+    /// Attempt time (Unix seconds), sent as `X-ZeroAuth-Timestamp`.
+    pub timestamp: u64,
+    /// `sha256=<hex>`, sent as `X-ZeroAuth-Signature`.
+    pub signature: String,
 }
 
-/// Verify webhook signature (constant-time)
-///
-/// # Arguments
-/// * `event` - Revocation event
-/// * `signature` - Signature from X-ZeroAuth-Signature header
-/// * `webhook_secret` - HMAC secret
-///
-/// # Returns
-/// * true if signature is valid
-pub fn verify_webhook_signature(
+fn webhook_mac(timestamp: u64, body: &[u8], webhook_secret: &[u8; 32]) -> Result<HmacSha256> {
+    let mut mac = HmacSha256::new_from_slice(webhook_secret)
+        .map_err(|e| Error::Other(format!("HMAC initialization failed: {e}")))?;
+    mac.update(timestamp.to_string().as_bytes());
+    mac.update(b".");
+    mac.update(body);
+    Ok(mac)
+}
+
+/// Sign `body` as delivered at `timestamp`: `sha256=<hex>` of
+/// `HMAC-SHA256(secret, "{timestamp}.{body}")`.
+pub fn sign_webhook(timestamp: u64, body: &[u8], webhook_secret: &[u8; 32]) -> Result<String> {
+    let mac = webhook_mac(timestamp, body, webhook_secret)?;
+    Ok(format!(
+        "{SIGNATURE_PREFIX}{}",
+        hex::encode(mac.finalize().into_bytes())
+    ))
+}
+
+/// Serialize `event` and sign it for an attempt at `timestamp`.
+pub fn sign_delivery(
     event: &RevocationEvent,
+    webhook_secret: &[u8; 32],
+    timestamp: u64,
+) -> Result<SignedDelivery> {
+    let body = serde_json::to_vec(event).map_err(|e| Error::Serialization(e.to_string()))?;
+    let signature = sign_webhook(timestamp, &body, webhook_secret)?;
+    Ok(SignedDelivery {
+        body,
+        timestamp,
+        signature,
+    })
+}
+
+/// Receiver-side check of a delivery: `signature` (the
+/// `X-ZeroAuth-Signature` header) is the HMAC of `timestamp` (the
+/// `X-ZeroAuth-Timestamp` header) and the raw `body`, compared in constant
+/// time, and `timestamp` is within [`WEBHOOK_TIMESTAMP_TOLERANCE_SECS`] of
+/// `now`.
+pub fn verify_webhook_signature(
+    timestamp: u64,
+    body: &[u8],
     signature: &str,
     webhook_secret: &[u8; 32],
+    now: u64,
 ) -> bool {
-    // Compute expected signature
-    let expected = match sign_webhook(event, webhook_secret) {
-        Ok(sig) => sig,
-        Err(_) => return false,
+    if now.abs_diff(timestamp) > WEBHOOK_TIMESTAMP_TOLERANCE_SECS {
+        return false;
+    }
+    let Some(tag) = signature
+        .strip_prefix(SIGNATURE_PREFIX)
+        .and_then(|hex_tag| hex::decode(hex_tag).ok())
+    else {
+        return false;
     };
-
-    // Constant-time comparison
-    signature.as_bytes().ct_eq(expected.as_bytes()).into()
+    webhook_mac(timestamp, body, webhook_secret).is_ok_and(|mac| mac.verify_slice(&tag).is_ok())
 }
 
-/// Deliver `event` once to the configured webhook.
+/// Deliver `event` once to the configured webhook, signed for an attempt at
+/// `attempted_at` (Unix seconds; the caller's clock at this attempt).
 ///
 /// The URL is checked again and its host resolved and checked (see
 /// [`crate::webhook_target`]); the request goes only to those addresses and
@@ -72,8 +108,9 @@ pub async fn deliver_webhook(
     event: &RevocationEvent,
     webhook_config: &WebhookConfig,
     allow_loopback: bool,
+    attempted_at: u64,
 ) -> Result<DeliveryStatus> {
-    let signature = sign_webhook(event, &webhook_config.secret)?;
+    let delivery = sign_delivery(event, &webhook_config.secret, attempted_at)?;
     let target = check_webhook_url(&webhook_config.url, allow_loopback)?;
     let addrs = target.resolve(allow_loopback).await?;
     let client = pinned_client(&target, addrs)?;
@@ -81,11 +118,11 @@ pub async fn deliver_webhook(
         .post(target.url().clone())
         .header("Content-Type", "application/json")
         .header("X-ZeroAuth-Event-Id", event.event_id.to_string())
-        .header("X-ZeroAuth-Signature", signature)
-        .header("X-ZeroAuth-Timestamp", event.timestamp.to_string())
+        .header("X-ZeroAuth-Signature", delivery.signature)
+        .header("X-ZeroAuth-Timestamp", delivery.timestamp.to_string())
         .header("X-ZeroAuth-Sequence", event.sequence.to_string())
         .header("X-ZeroAuth-Event-Type", event.event_type.event_name())
-        .json(event)
+        .body(delivery.body)
         .send()
         .await?;
     Ok(delivery_status(response.status()))
@@ -152,51 +189,74 @@ mod tests {
         }
     }
 
+    const SENT_AT: u64 = 1_705_320_600;
+
     #[test]
     fn test_webhook_signing() {
-        let event = create_test_event();
         let secret = [0u8; 32];
 
-        let signature = sign_webhook(&event, &secret).unwrap();
+        let signature = sign_webhook(SENT_AT, b"{}", &secret).unwrap();
         assert!(signature.starts_with("sha256="));
         assert_eq!(signature.len(), 71); // "sha256=" + 64 hex chars
     }
 
     #[test]
-    fn test_webhook_signature_verification() {
+    fn signature_covers_the_attempt_time_not_the_event_time() {
         let event = create_test_event();
         let secret = [0u8; 32];
 
-        let signature = sign_webhook(&event, &secret).unwrap();
-        assert!(verify_webhook_signature(&event, &signature, &secret));
-    }
-
-    #[test]
-    fn test_webhook_signature_verification_fails_wrong_secret() {
-        let event = create_test_event();
-        let secret1 = [0u8; 32];
-        let secret2 = [1u8; 32];
-
-        let signature = sign_webhook(&event, &secret1).unwrap();
-        assert!(!verify_webhook_signature(&event, &signature, &secret2));
-    }
-
-    #[test]
-    fn test_webhook_signature_verification_fails_tampered_event() {
-        let event = create_test_event();
-        let secret = [0u8; 32];
-
-        let signature = sign_webhook(&event, &secret).unwrap();
-
-        // Tamper with event
-        let mut tampered_event = event.clone();
-        tampered_event.reason = "Tampered reason".to_string();
-
-        assert!(!verify_webhook_signature(
-            &tampered_event,
-            &signature,
-            &secret
+        let delivery = sign_delivery(&event, &secret, SENT_AT).unwrap();
+        assert_eq!(delivery.timestamp, SENT_AT);
+        assert_eq!(delivery.body, serde_json::to_vec(&event).unwrap());
+        assert!(verify_webhook_signature(
+            SENT_AT,
+            &delivery.body,
+            &delivery.signature,
+            &secret,
+            SENT_AT + 10
         ));
+        assert!(!verify_webhook_signature(
+            event.timestamp,
+            &delivery.body,
+            &delivery.signature,
+            &secret,
+            event.timestamp
+        ));
+    }
+
+    #[test]
+    fn verification_refuses_wrong_secret_tampered_body_and_bad_format() {
+        let event = create_test_event();
+        let secret = [0u8; 32];
+        let delivery = sign_delivery(&event, &secret, SENT_AT).unwrap();
+        let mut tampered = delivery.body.clone();
+        tampered.push(b' ');
+        let bare_hex = delivery.signature.trim_start_matches("sha256=");
+
+        let cases: [(&str, &[u8], &str, [u8; 32]); 4] = [
+            ("wrong secret", &delivery.body, &delivery.signature, [1; 32]),
+            ("tampered body", &tampered, &delivery.signature, secret),
+            ("missing prefix", &delivery.body, bare_hex, secret),
+            ("not hex", &delivery.body, "sha256=zz", secret),
+        ];
+        for (case, body, signature, key) in cases {
+            assert!(
+                !verify_webhook_signature(SENT_AT, body, signature, &key, SENT_AT),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn verification_refuses_timestamps_outside_the_tolerance() {
+        let secret = [0u8; 32];
+        let signature = sign_webhook(SENT_AT, b"{}", &secret).unwrap();
+        let verify_at = |now| verify_webhook_signature(SENT_AT, b"{}", &signature, &secret, now);
+
+        assert!(verify_at(SENT_AT + WEBHOOK_TIMESTAMP_TOLERANCE_SECS));
+        assert!(verify_at(SENT_AT - WEBHOOK_TIMESTAMP_TOLERANCE_SECS));
+        assert!(!verify_at(SENT_AT + WEBHOOK_TIMESTAMP_TOLERANCE_SECS + 1));
+        assert!(!verify_at(SENT_AT - WEBHOOK_TIMESTAMP_TOLERANCE_SECS - 1));
     }
 
     #[test]
