@@ -66,18 +66,33 @@ pub async fn open_storage(config: &Config) -> Result<AnyStorage> {
             let db = tokio::task::spawn_blocking(move || RocksDbStorage::open(path)).await??;
             AnyStorage::RocksDb(db)
         }
+        StorageConfig::Memory => {
+            let cipher = StorageCipher::from_master_key(&config.service_master_key)?;
+            tracing::warn!("STORAGE_BACKEND=memory: nothing is persisted (dev only)");
+            AnyStorage::Encrypted(EncryptedStorage::in_memory(cipher))
+        }
     };
     tracing::info!(backend = storage.backend_name(), "Storage opened");
     Ok(storage)
 }
 
-/// Apply the database migrations only (for a deploy step or CLI flag).
-pub async fn migrate_database(config: &Config) -> Result<()> {
-    match &config.storage {
-        StorageConfig::Postgres(postgres) => Ok(zid_storage::migrate(postgres).await?),
+/// Apply the database schema migrations only (`zid-server --migrate`, for a
+/// deploy step or an operator). Postgres migrations take an advisory lock, so
+/// this is safe while instances are starting. Local backends have no schema
+/// to migrate.
+pub async fn migrate_database(storage: &StorageConfig) -> Result<()> {
+    match storage {
+        StorageConfig::Postgres(postgres) => {
+            zid_storage::migrate(postgres).await?;
+            tracing::info!("Postgres migrations applied");
+        }
         #[cfg(feature = "rocksdb")]
-        StorageConfig::RocksDb(_) => Ok(()),
+        StorageConfig::RocksDb(path) => {
+            tracing::info!(path = %path.display(), "RocksDB has no schema migrations");
+        }
+        StorageConfig::Memory => tracing::info!("Memory storage has no schema migrations"),
     }
+    Ok(())
 }
 
 fn oauth_configs(config: &Config) -> zid_methods::OAuthConfigs {

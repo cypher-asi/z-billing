@@ -165,3 +165,12 @@ pre.json { font-family: var(--mono); font-size: 0.8rem; background: var(--surfac
   .facts { grid-template-columns: 1fr; gap: 0 0; }
   .facts dd { margin-bottom: var(--space-2); }
 }
+
+/* Phase 2: OAuth, wallets, namespaces */
+.divided { border-top: 1px solid var(--border); margin-top: var(--space-5); padding-top: var(--space-4); margin-bottom: var(--space-4); }
+.divided h2 { font-weight: 600; margin-bottom: var(--space-3); }
+.oauth-buttons { display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.field select { appearance: auto; }
+.inline-select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; }
+.danger-zone { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
+.spaced-top { margin-top: var(--space-2); }

@@ -1,12 +1,22 @@
 //! Storage settings from the environment.
 //!
-//! Backend choice: with `DATABASE_URL` set the server stores encrypted
-//! records in Postgres (hosted, e.g. Vercel + Neon). Without it, it uses a
-//! RocksDB directory at `DATABASE_PATH` (self-hosted, default `./data/zid.db`).
+//! Backend choice: `STORAGE_BACKEND` selects it explicitly:
+//!
+//! - `postgres`: encrypted records in Postgres (hosted, e.g. Vercel + Neon),
+//!   from the `DATABASE_*` variables; `DATABASE_URL` is required.
+//! - `rocksdb`: a RocksDB directory at `DATABASE_PATH` (desktop and
+//!   self-hosted, default `./data/zid.db`). Needs the `rocksdb` build feature
+//!   and is refused when `VERCEL` is set (no persistent disk there).
+//! - `memory`: nothing persisted; only with `RUN_MODE=dev`.
+//!
+//! With `STORAGE_BACKEND` unset the choice is inferred as before, so
+//! existing deployments keep working: `DATABASE_URL` set means Postgres,
+//! otherwise RocksDB.
 //!
 //! | Variable                        | Default  | Meaning                                    |
 //! |---------------------------------|----------|--------------------------------------------|
-//! | `DATABASE_URL`                  | unset    | Pooled Postgres URL; selects Postgres      |
+//! | `STORAGE_BACKEND`               | inferred | `postgres`, `rocksdb` or `memory`          |
+//! | `DATABASE_URL`                  | unset    | Pooled Postgres URL; infers Postgres       |
 //! | `DATABASE_URL_UNPOOLED`         | unset    | Direct URL used for migrations             |
 //! | `DATABASE_POOL_MAX_CONNECTIONS` | 5        | Pool size per server instance              |
 //! | `DATABASE_MIGRATE_ON_START`     | true     | Apply migrations when the server starts    |
@@ -35,29 +45,71 @@ use crate::config::StorageConfig;
 #[cfg(feature = "rocksdb")]
 const DEFAULT_ROCKSDB_PATH: &str = "./data/zid.db";
 
+/// Environment variable that selects the storage backend.
+pub(crate) const STORAGE_BACKEND_ENV: &str = "STORAGE_BACKEND";
+
 /// Choose and configure the storage backend, reading variables through `var`.
 pub(crate) fn storage_config_from_env(
     var: impl Fn(&str) -> Option<String>,
 ) -> Result<StorageConfig> {
     let non_empty = |name: &str| var(name).filter(|value| !value.trim().is_empty());
-    match non_empty("DATABASE_URL") {
-        Some(url) => Ok(StorageConfig::Postgres(postgres_config(url, non_empty)?)),
-        None => local_storage_config(non_empty),
+    let selected = non_empty(STORAGE_BACKEND_ENV).map(|raw| raw.trim().to_ascii_lowercase());
+    match selected.as_deref() {
+        Some("postgres") => {
+            let url = non_empty("DATABASE_URL").context(
+                "STORAGE_BACKEND=postgres needs DATABASE_URL (a Postgres connection URL)",
+            )?;
+            Ok(StorageConfig::Postgres(postgres_config(url, non_empty)?))
+        }
+        Some("rocksdb") => rocksdb_config(&non_empty),
+        Some("memory") => memory_config(&non_empty),
+        Some(other) => anyhow::bail!(
+            "STORAGE_BACKEND={other} is not a storage backend; use postgres, rocksdb or memory"
+        ),
+        None => match non_empty("DATABASE_URL") {
+            Some(url) => Ok(StorageConfig::Postgres(postgres_config(url, non_empty)?)),
+            None => rocksdb_config(&non_empty),
+        },
     }
 }
 
+/// In-memory storage loses everything on restart, so only dev mode gets it.
+fn memory_config(non_empty: &impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
+    let dev = non_empty("RUN_MODE").is_some_and(|mode| {
+        matches!(
+            mode.trim().to_ascii_lowercase().as_str(),
+            "dev" | "development"
+        )
+    });
+    anyhow::ensure!(
+        dev,
+        "STORAGE_BACKEND=memory keeps nothing across restarts and is only allowed with RUN_MODE=dev"
+    );
+    Ok(StorageConfig::Memory)
+}
+
+/// RocksDB needs a persistent local disk, which Vercel does not have.
+fn rocksdb_config(non_empty: &impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
+    anyhow::ensure!(
+        non_empty("VERCEL").is_none(),
+        "RocksDB storage is refused on Vercel (VERCEL is set): instances have no persistent \
+         disk. Set STORAGE_BACKEND=postgres and DATABASE_URL to a Postgres URL."
+    );
+    local_storage_config(non_empty)
+}
+
 #[cfg(feature = "rocksdb")]
-fn local_storage_config(non_empty: impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
+fn local_storage_config(non_empty: &impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
     let path = non_empty("DATABASE_PATH").unwrap_or_else(|| DEFAULT_ROCKSDB_PATH.into());
     Ok(StorageConfig::RocksDb(PathBuf::from(path)))
 }
 
 #[cfg(not(feature = "rocksdb"))]
-fn local_storage_config(_non_empty: impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
+fn local_storage_config(_non_empty: &impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
     anyhow::bail!(
-        "DATABASE_URL is not set, and this zid-server was built without the `rocksdb` \
-         feature, so it has no local storage. Set DATABASE_URL to a Postgres URL, or use \
-         a build with default features for RocksDB at DATABASE_PATH."
+        "RocksDB storage was selected (STORAGE_BACKEND=rocksdb, or DATABASE_URL is not set), \
+         but this zid-server was built without the `rocksdb` feature. Set DATABASE_URL to a \
+         Postgres URL, or use a build with default features for RocksDB at DATABASE_PATH."
     )
 }
 
@@ -126,7 +178,6 @@ mod tests {
     fn config_from(vars: &[(&str, &str)]) -> Result<PostgresConfig> {
         match storage_from(vars)? {
             StorageConfig::Postgres(config) => Ok(config),
-            #[cfg(feature = "rocksdb")]
             other => anyhow::bail!("expected Postgres, got {other:?}"),
         }
     }
@@ -219,5 +270,72 @@ mod tests {
         assert!(config_from(&[url, ("DATABASE_POOL_MAX_CONNECTIONS", "0")]).is_err());
         assert!(config_from(&[url, ("DATABASE_POOL_MAX_CONNECTIONS", "x")]).is_err());
         assert!(config_from(&[url, ("DATABASE_MIGRATE_ON_START", "maybe")]).is_err());
+    }
+
+    #[test]
+    fn storage_backend_selects_postgres_explicitly() {
+        let url = ("DATABASE_URL", "postgres://h/db");
+        for name in ["postgres", " Postgres "] {
+            let config = config_from(&[(STORAGE_BACKEND_ENV, name), url]).unwrap();
+            assert_eq!(config.url, "postgres://h/db");
+        }
+        let message = storage_from(&[(STORAGE_BACKEND_ENV, "postgres")])
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("DATABASE_URL"), "{message}");
+    }
+
+    #[test]
+    fn memory_backend_needs_dev_mode() {
+        let memory = (STORAGE_BACKEND_ENV, "memory");
+        let config = storage_from(&[memory, ("RUN_MODE", "dev")]).unwrap();
+        assert!(matches!(config, StorageConfig::Memory), "{config:?}");
+        for vars in [&[memory][..], &[memory, ("RUN_MODE", "prod")]] {
+            let message = storage_from(vars).unwrap_err().to_string();
+            assert!(message.contains("RUN_MODE=dev"), "{message}");
+        }
+    }
+
+    #[test]
+    fn unknown_storage_backend_is_refused() {
+        let message = storage_from(&[(STORAGE_BACKEND_ENV, "sqlite")])
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("postgres, rocksdb or memory"), "{message}");
+    }
+
+    #[test]
+    fn rocksdb_is_refused_on_vercel() {
+        let cases: [&[(&str, &str)]; 2] = [
+            &[(STORAGE_BACKEND_ENV, "rocksdb"), ("VERCEL", "1")],
+            &[("VERCEL", "1")],
+        ];
+        for vars in cases {
+            let message = storage_from(vars).unwrap_err().to_string();
+            assert!(message.contains("Vercel"), "{message}");
+        }
+    }
+
+    #[cfg(feature = "rocksdb")]
+    #[test]
+    fn storage_backend_rocksdb_wins_over_database_url() {
+        let vars = [
+            (STORAGE_BACKEND_ENV, "rocksdb"),
+            ("DATABASE_URL", "postgres://h/db"),
+            ("DATABASE_PATH", "/var/lib/zid"),
+        ];
+        match storage_from(&vars).unwrap() {
+            StorageConfig::RocksDb(path) => assert_eq!(path, PathBuf::from("/var/lib/zid")),
+            other => panic!("expected RocksDB, got {other:?}"),
+        }
+    }
+
+    #[cfg(not(feature = "rocksdb"))]
+    #[test]
+    fn storage_backend_rocksdb_fails_without_the_feature() {
+        let message = storage_from(&[(STORAGE_BACKEND_ENV, "rocksdb")])
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("`rocksdb` feature"), "{message}");
     }
 }

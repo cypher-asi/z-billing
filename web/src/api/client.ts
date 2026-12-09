@@ -34,6 +34,9 @@ const FRIENDLY: Record<string, string> = {
   INVALID_SIGNATURE: 'The signature was not accepted.',
   CHALLENGE_EXPIRED: 'That took too long. Please try again.',
   INTERNAL_ERROR: 'Something went wrong on our side. Please try again.',
+  EMAIL_NOT_VERIFIED:
+    'Verify your email address first: open the link we emailed you, then try again. Until then you cannot add sign-in methods or devices, or take over your keys.',
+  INVALID_TOKEN: 'This link is invalid, has expired or was already used.',
 }
 
 async function toApiError(res: Response, hadToken: boolean): Promise<ApiError> {
@@ -88,4 +91,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 export function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message
   return 'Something went wrong. Please try again.'
+}
+
+/** The server's error code of a thrown value, or null. */
+export function errorCode(error: unknown): string | null {
+  return error instanceof ApiError ? error.code : null
 }

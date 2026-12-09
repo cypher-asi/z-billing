@@ -1,0 +1,127 @@
+# CI gates from .cursor/rules.md, run on every pull request and on main.
+# Checks only: Vercel's Git integration deploys, so this workflow deploys
+# nothing and needs no secrets. The zid git dependency is a public repo and
+# fetches anonymously. --locked makes a stale or broken Cargo.lock fail here
+# instead of in the Vercel build (Dockerfile.vercel builds with --locked).
+# Runners are pinned to ubuntu-24.04: rocksdb 0.21 (librocksdb-sys 0.11,
+# RocksDB 8.1.1) does not compile with the GCC of ubuntu-latest (26.04),
+# whose libstdc++ no longer pulls in <cstdint> transitively.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a PR cancels its older run. Every commit on main gets its
+# own group (by sha), so merges landing back to back are all checked instead
+# of the queued ones being dropped.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      # The feature set Dockerfile.vercel ships (Postgres only, no rocksdb),
+      # which --all-features does not cover.
+      - name: Check zid-server as built for Vercel
+        run: cargo check --locked -p zid-server --no-default-features
+
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # zid-storage's test harness creates one fresh database per test on
+      # this server instead of starting its own Docker container.
+      ZID_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Started with docker run rather than a job service: services cannot
+      # pass server flags, and parallel tests need more than the default 100
+      # connections. Same image and flags as crates/zid-storage/src/testing.rs.
+      - name: Start Postgres
+        run: |
+          docker run -d --name zid-ci-postgres \
+            -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 \
+            postgres:17-alpine \
+            -c fsync=off -c synchronous_commit=off -c max_connections=1000
+          for _ in $(seq 60); do
+            if docker exec zid-ci-postgres pg_isready -h 127.0.0.1 -U postgres -q; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs zid-ci-postgres
+          echo "Postgres did not become ready" >&2
+          exit 1
+      - run: cargo test --locked --all --all-features
+
+  msrv:
+    name: MSRV (1.88.0)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      # Keep in step with rust-version in Cargo.toml.
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --locked --workspace --all-targets --all-features
+
+  web:
+    name: web app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # The worker imports the generated wasm glue, so typecheck and build
+      # need it first. Same pinned wasm-bindgen as Dockerfile.vercel.
+      - name: Build zid-web to WebAssembly
+        run: sh scripts/build-wasm.sh
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build

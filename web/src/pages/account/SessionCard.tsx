@@ -5,7 +5,12 @@ import { formatDate } from '@/lib/format'
 import { useAction } from '@/lib/hooks'
 import { useSession } from '@/session/useSession'
 
-const METHOD_LABELS = { device: 'keys on this device', email: 'email and password' } as const
+const METHOD_LABELS = {
+  device: 'keys on this device',
+  email: 'email and password',
+  oauth: 'a connected account',
+  wallet: 'a wallet',
+} as const
 
 export function SessionCard() {
   const { session, signOut, signOutEverywhere } = useSession()
