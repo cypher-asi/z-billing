@@ -110,47 +110,12 @@ impl KvBackend for MemoryBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conformance::Fixture;
+    use std::sync::Arc;
 
-    #[tokio::test]
-    async fn scan_prefix_stays_inside_cf_and_prefix() {
-        let backend = MemoryBackend::new();
-        backend.put("a", &[1, 1], b"x").await.unwrap();
-        backend.put("a", &[1, 2], b"y").await.unwrap();
-        backend.put("a", &[2, 0], b"z").await.unwrap();
-        backend.put("b", &[1, 3], b"w").await.unwrap();
-
-        let found = backend.scan_prefix("a", &[1]).await.unwrap();
-        assert_eq!(
-            found,
-            vec![(vec![1, 1], b"x".to_vec()), (vec![1, 2], b"y".to_vec())]
-        );
-        assert_eq!(backend.scan_prefix("a", &[]).await.unwrap().len(), 3);
+    async fn memory_backend() -> Fixture<dyn KvBackend> {
+        Fixture::new(Arc::new(MemoryBackend::new()))
     }
 
-    #[tokio::test]
-    async fn put_if_absent_keeps_first_value() {
-        let backend = MemoryBackend::new();
-        assert!(backend.put_if_absent("a", b"k", b"1").await.unwrap());
-        assert!(!backend.put_if_absent("a", b"k", b"2").await.unwrap());
-        assert_eq!(backend.get("a", b"k").await.unwrap(), Some(b"1".to_vec()));
-    }
-
-    #[tokio::test]
-    async fn compare_and_swap_only_replaces_the_expected_value() {
-        let backend = MemoryBackend::new();
-        assert!(!backend
-            .compare_and_swap("a", b"k", b"1", b"2")
-            .await
-            .unwrap());
-        backend.put("a", b"k", b"1").await.unwrap();
-        assert!(!backend
-            .compare_and_swap("a", b"k", b"0", b"2")
-            .await
-            .unwrap());
-        assert!(backend
-            .compare_and_swap("a", b"k", b"1", b"2")
-            .await
-            .unwrap());
-        assert_eq!(backend.get("a", b"k").await.unwrap(), Some(b"2".to_vec()));
-    }
+    crate::kv_backend_conformance!(conformance, memory_backend);
 }
