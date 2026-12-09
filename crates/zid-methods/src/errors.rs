@@ -83,6 +83,14 @@ pub enum AuthMethodsError {
     #[error("Rate limit exceeded")]
     RateLimitExceeded,
 
+    /// Too many email login attempts without success for this address; the
+    /// same answer whether or not an account has it
+    #[error("Too many login attempts; retry in {retry_after_secs}s")]
+    TooManyLoginAttempts {
+        /// Seconds until a new attempt is admitted
+        retry_after_secs: u64,
+    },
+
     /// Identity Core error
     #[error("Identity Core error: {0}")]
     IdentityCore(#[from] zid_identity_core::IdentityCoreError),

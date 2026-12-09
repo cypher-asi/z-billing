@@ -146,6 +146,15 @@ pub const CF_EMAIL_TOKENS: &str = "email_tokens";
 /// replaces the older one, which then no longer redeems.
 pub const CF_EMAIL_TOKENS_BY_ADDRESS: &str = "email_tokens_by_address";
 
+/// Email/password login attempts without success, shared by every server
+/// instance: "email:{address}" | "identity:{uuid}" | "unknown:{address}"
+/// → LoginAttempts (removed 24 h after the last attempt)
+pub const CF_LOGIN_ATTEMPTS: &str = "login_attempts";
+
+/// Per-client-IP request windows of anonymous endpoints that write rows:
+/// "{endpoint class}:{ip}" → IpWindow (removed once the window ends)
+pub const CF_IP_RATE_LIMITS: &str = "ip_rate_limits";
+
 /// Completed storage data migrations: migration name → completed_at (unix secs)
 pub const CF_STORAGE_MIGRATIONS: &str = "storage_migrations";
 
@@ -164,6 +173,8 @@ pub const HASHED_KEY_COLUMN_FAMILIES: &[&str] = &[
     CF_WALLET_CREDENTIALS,
     CF_WALLET_CREDENTIALS_BY_IDENTITY,
     CF_RATE_LIMITS,
+    CF_LOGIN_ATTEMPTS,
+    CF_IP_RATE_LIMITS,
 ];
 
 /// Hashed-key column families that once stored plain keys.
@@ -227,6 +238,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_OPAQUE_LOGIN_STATE,
         CF_EMAIL_TOKENS,
         CF_EMAIL_TOKENS_BY_ADDRESS,
+        CF_LOGIN_ATTEMPTS,
+        CF_IP_RATE_LIMITS,
         CF_STORAGE_MIGRATIONS,
     ]
 }
