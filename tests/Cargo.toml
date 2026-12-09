@@ -41,6 +41,9 @@ rand = "0.8"
 # OPAQUE client side of email sign-up and login
 opaque-ke = { version = "4", features = ["argon2", "serde", "ristretto255"] }
 
+# Wallet keys for the wallet sign-in tests
+k256 = { version = "0.13", features = ["ecdsa"] }
+
 [[test]]
 name = "identity_creation"
 path = "integration/identity_creation.rs"
@@ -79,4 +82,14 @@ harness = true
 [[test]]
 name = "email_login"
 path = "integration/email_login.rs"
+harness = true
+
+[[test]]
+name = "machine_revocation"
+path = "integration/machine_revocation.rs"
+harness = true
+
+[[test]]
+name = "wallet_auth"
+path = "integration/wallet_auth.rs"
 harness = true

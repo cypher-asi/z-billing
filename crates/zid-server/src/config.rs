@@ -63,6 +63,9 @@ pub struct Config {
 
     /// Hosting-specific switches (integrations, client IP header)
     pub deployment: crate::deployment::DeploymentConfig,
+
+    /// Domain, chains and nonce lifetime of wallet sign-in messages
+    pub wallet_auth: zid_methods::WalletAuthConfig,
 }
 
 /// Where the server keeps its records: Postgres with application-level
@@ -128,6 +131,7 @@ impl Config {
             cors_allowed_origins,
             trusted_proxies,
             deployment: crate::deployment::DeploymentConfig::from_env()?,
+            wallet_auth: crate::wallet_auth_config::wallet_auth_config_from_env()?,
         })
     }
 
@@ -212,9 +216,18 @@ impl Config {
         client_secret_key: &str,
         redirect_uri_key: &str,
     ) -> Option<OAuthProviderConfig> {
-        let client_id = std::env::var(client_id_key).ok()?;
-        let client_secret = std::env::var(client_secret_key).ok()?;
-        let redirect_uri = std::env::var(redirect_uri_key).ok()?;
+        // A variable set to an empty value counts as unset, so a blank
+        // secret in the deployment leaves the provider "not configured"
+        // instead of sending empty credentials to the provider.
+        let read = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let client_id = read(client_id_key)?;
+        let client_secret = read(client_secret_key)?;
+        let redirect_uri = read(redirect_uri_key)?;
         Some(OAuthProviderConfig {
             client_id,
             client_secret,

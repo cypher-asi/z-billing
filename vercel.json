@@ -10,6 +10,6 @@
     { "source": "/(.*)", "destination": { "service": "zid-server" } }
   ],
   "crons": [
-    { "path": "/cron/cleanup", "schedule": "0 3 * * *" }
+    { "path": "/cron/cleanup", "schedule": "0 * * * *" }
   ]
 }

@@ -126,7 +126,14 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             return Err(SessionError::IdentityFrozen);
         }
 
-        self.build_refreshed_tokens(&session, machine_id, &token_record)
+        // A revoked machine must not mint new tokens: verifiers that only
+        // check JWKS would otherwise keep accepting a lost device.
+        let machine = self.identity_core.get_machine_key(machine_id).await?;
+        if machine.revoked {
+            return Err(SessionError::MachineRevoked);
+        }
+
+        self.build_refreshed_tokens(&session, &machine, &token_record)
             .await
     }
 
@@ -197,11 +204,10 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
     async fn build_refreshed_tokens(
         &self,
         session: &Session,
-        machine_id: Uuid,
+        machine: &zid_identity_core::MachineKey,
         token_record: &RefreshTokenRecord,
     ) -> Result<SessionTokens> {
-        let machine = self.identity_core.get_machine_key(machine_id).await?;
-        let capabilities = vec![format!("{:?}", machine.capabilities)];
+        let capabilities = machine.capabilities.to_string_vec();
         let scope = vec![
             format!("namespace:{}:*", machine.namespace_id),
             "session:refresh".to_string(),
@@ -214,7 +220,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         let new_refresh_token = self
             .generate_refresh_token(
                 session.session_id,
-                machine_id,
+                machine.machine_id,
                 token_record.token_family_id,
                 token_record.generation + 1,
             )

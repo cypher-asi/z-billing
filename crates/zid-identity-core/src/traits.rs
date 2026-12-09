@@ -90,11 +90,13 @@ pub trait IdentityCore: Send + Sync {
     async fn list_machines(&self, identity_id: Uuid, namespace_id: Uuid)
         -> Result<Vec<MachineKey>>;
 
-    /// Revoke a Machine Key
+    /// Revoke a Machine Key on behalf of `requested_by`, the identity ID of
+    /// the authenticated caller. Any machine of that identity may be revoked;
+    /// a machine of another identity fails with `MachineNotFound`.
     async fn revoke_machine_key(
         &self,
         machine_id: Uuid,
-        revoked_by: Uuid,
+        requested_by: Uuid,
         reason: String,
         ip_address: String,
         user_agent: String,

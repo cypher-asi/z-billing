@@ -143,6 +143,14 @@ pub enum AuthMethodsError {
     #[error("OAuth link has been revoked")]
     OAuthLinkRevoked,
 
+    /// The provider account is already linked to a different identity
+    #[error("OAuth account already linked to another identity")]
+    OAuthAccountLinkedElsewhere,
+
+    /// The provider has no client credentials configured on this server
+    #[error("OAuth provider {0} is not configured")]
+    OAuthProviderNotConfigured(String),
+
     // OIDC-specific errors
     /// Missing ID token in response
     #[error("Missing ID token in OAuth response")]
@@ -258,6 +266,19 @@ pub enum AuthMethodsError {
         /// Recovered wallet address from signature
         recovered: String,
     },
+
+    /// Signed wallet message is malformed or does not match what the server
+    /// issued (domain, URI, chain, address, purpose, timing)
+    #[error("Invalid wallet sign-in message: {0}")]
+    WalletMessageInvalid(String),
+
+    /// Wallet nonce is unknown or was already used
+    #[error("Wallet nonce is unknown or already used")]
+    WalletNonceInvalid,
+
+    /// Wallet nonce or signed message has expired
+    #[error("Wallet nonce expired")]
+    WalletNonceExpired,
 
     /// Wallet credential not found
     #[error("Wallet credential not found: {0}")]

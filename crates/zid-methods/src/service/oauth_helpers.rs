@@ -1,10 +1,23 @@
+//! Helpers for OAuth sign-in and linking: policy checks and link records.
+
+use crate::{errors::*, oauth::*, types::*};
+use tracing::info;
+use uuid::Uuid;
+use zid_crypto::current_timestamp;
+use zid_identity_core::{Identity, IdentityCore, IdentityStatus};
+use zid_policy::{Operation, PolicyContext, PolicyEngine};
+use zid_storage::Storage;
+
+use super::oauth::oauth_link_key;
+use super::{AuthMethodsService, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY};
+
 impl<I, P, S> AuthMethodsService<I, P, S>
 where
     I: IdentityCore,
     P: PolicyEngine,
     S: Storage,
 {
-    async fn load_active_identity(&self, identity_id: Uuid) -> Result<Identity> {
+    pub(super) async fn load_active_identity(&self, identity_id: Uuid) -> Result<Identity> {
         let identity = self.identity_core.get_identity(identity_id).await?;
         if identity.status == IdentityStatus::Frozen {
             return Err(AuthMethodsError::IdentityFrozen {
@@ -16,7 +29,7 @@ where
         Ok(identity)
     }
 
-    async fn evaluate_oauth_login(
+    pub(super) async fn evaluate_oauth_login(
         &self,
         identity: &Identity,
         identity_id: Uuid,
@@ -44,10 +57,13 @@ where
             namespace_active: None,
         };
 
-        self.policy.evaluate(context).await.map_err(AuthMethodsError::Policy)
+        self.policy
+            .evaluate(context)
+            .await
+            .map_err(AuthMethodsError::Policy)
     }
 
-    fn build_oauth_auth_result(
+    pub(super) fn build_oauth_auth_result(
         &self,
         identity: &Identity,
         identity_id: Uuid,
@@ -62,71 +78,84 @@ where
         }
     }
 
-    async fn update_existing_oauth_link(
+    /// The link to sign in through, with its last use updated, if any.
+    pub(super) async fn touch_oauth_link_for_sign_in(
         &self,
         link_key: &String,
     ) -> Result<Option<OAuthLink>> {
-        let existing_link: Option<OAuthLink> = self.storage.get(CF_OAUTH_LINKS, link_key).await?;
-        let Some(existing_link) = existing_link else {
+        let Some(mut link) = self
+            .storage
+            .get::<_, OAuthLink>(CF_OAUTH_LINKS, link_key)
+            .await?
+        else {
             return Ok(None);
         };
-
-        if existing_link.revoked {
-            return Err(AuthMethodsError::Other(
-                "OAuth link was revoked".to_string(),
-            ));
+        if link.revoked {
+            return Err(AuthMethodsError::OAuthLinkRevoked);
         }
 
-        let mut updated_link = existing_link.clone();
-        updated_link.last_auth_at = current_timestamp();
-        self.storage
-            .put(CF_OAUTH_LINKS, link_key, &updated_link)
+        link.last_auth_at = current_timestamp();
+        self.storage.put(CF_OAUTH_LINKS, link_key, &link).await?;
+        Ok(Some(link))
+    }
+
+    /// Attach the provider account in `profile` to `identity_id`.
+    ///
+    /// An account already linked to another identity stays where it is.
+    pub(super) async fn link_oauth_account(
+        &self,
+        identity_id: Uuid,
+        provider: OAuthProvider,
+        profile: OAuthProfile,
+    ) -> Result<OAuthLink> {
+        let link_key = oauth_link_key(provider, &profile.provider_user_id);
+        let existing: Option<OAuthLink> = self.storage.get(CF_OAUTH_LINKS, &link_key).await?;
+        if let Some(existing) = existing {
+            return self
+                .refresh_own_oauth_link(identity_id, &link_key, existing)
+                .await;
+        }
+
+        let link = new_oauth_link(provider, identity_id, profile);
+        if !self
+            .storage
+            .put_if_absent(CF_OAUTH_LINKS, &link_key, &link)
+            .await?
+        {
+            // Another request linked this account first.
+            return Err(AuthMethodsError::OAuthAccountLinkedElsewhere);
+        }
+        self.store_oauth_identity_index(identity_id, provider, link.link_id)
             .await?;
 
-        info!(
-            "OAuth link already exists for identity {}",
-            existing_link.identity_id
-        );
-
-        Ok(Some(updated_link))
+        info!(link_id = %link.link_id, identity_id = %identity_id, "OAuth link created");
+        Ok(link)
     }
 
-    fn require_oauth_identity_id(&self, oauth_state: &OAuthState) -> Result<Uuid> {
-        oauth_state.identity_id.ok_or_else(|| {
-            AuthMethodsError::Other("No identity_id in OAuth state".to_string())
-        })
-    }
-
-    fn build_new_oauth_link(
+    async fn refresh_own_oauth_link(
         &self,
-        provider: OAuthProvider,
         identity_id: Uuid,
-        provider_user_id: String,
-        provider_email: Option<String>,
-        email_verified: Option<bool>,
-        display_name: Option<String>,
-    ) -> OAuthLink {
-        OAuthLink {
-            link_id: Uuid::new_v4(),
-            identity_id,
-            provider,
-            provider_user_id,
-            provider_email,
-            email_verified,
-            display_name,
-            linked_at: current_timestamp(),
-            last_auth_at: current_timestamp(),
-            revoked: false,
-            revoked_at: None,
+        link_key: &String,
+        mut link: OAuthLink,
+    ) -> Result<OAuthLink> {
+        if link.identity_id != identity_id {
+            tracing::warn!(
+                identity_id = %identity_id,
+                "Refused to link an OAuth account owned by another identity"
+            );
+            return Err(AuthMethodsError::OAuthAccountLinkedElsewhere);
         }
+        if link.revoked {
+            return Err(AuthMethodsError::OAuthLinkRevoked);
+        }
+
+        link.last_auth_at = current_timestamp();
+        self.storage.put(CF_OAUTH_LINKS, link_key, &link).await?;
+        info!(identity_id = %identity_id, "OAuth link already exists");
+        Ok(link)
     }
 
-    async fn store_oauth_link(&self, link_key: &String, link: &OAuthLink) -> Result<()> {
-        self.storage.put(CF_OAUTH_LINKS, link_key, link).await?;
-        Ok(())
-    }
-
-    async fn store_oauth_identity_index(
+    pub(super) async fn store_oauth_identity_index(
         &self,
         identity_id: Uuid,
         provider: OAuthProvider,
@@ -140,7 +169,24 @@ where
     }
 }
 
-fn state_hash_for_log(state: &str) -> String {
-    let hash = blake3_hash(state.as_bytes());
-    hex::encode(&hash[..8])
+/// A new, active link record for `profile`.
+pub(super) fn new_oauth_link(
+    provider: OAuthProvider,
+    identity_id: Uuid,
+    profile: OAuthProfile,
+) -> OAuthLink {
+    let now = current_timestamp();
+    OAuthLink {
+        link_id: Uuid::new_v4(),
+        identity_id,
+        provider,
+        provider_user_id: profile.provider_user_id,
+        provider_email: profile.email,
+        email_verified: profile.email_verified,
+        display_name: profile.display_name,
+        linked_at: now,
+        last_auth_at: now,
+        revoked: false,
+        revoked_at: None,
+    }
 }

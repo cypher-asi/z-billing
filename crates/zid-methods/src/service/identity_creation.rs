@@ -1,15 +1,14 @@
 //! Identity creation service for managed identities.
 //!
 //! Email identity creation uses OPAQUE (2 round-trips).
-//! OAuth and wallet creation are unchanged.
+//! OAuth creation runs from OAuth sign-in; wallet creation requires a signed
+//! sign-up nonce (see `crate::wallet_auth`).
 
 use crate::{
     errors::*,
-    oauth::types::OAuthUserInfo,
+    oauth::types::OAuthProfile,
     types::*,
-    wallet::{
-        canonicalize_wallet_challenge, normalize_wallet_address, verify_wallet_signature_typed,
-    },
+    wallet_auth::{ExpectedProof, VerifiedWallet, WalletNoncePurpose, WalletProof},
 };
 use tracing::info;
 use uuid::Uuid;
@@ -20,10 +19,9 @@ use zid_identity_core::{
 use zid_policy::PolicyEngine;
 use zid_storage::Storage;
 
-use super::{
-    AuthMethodsService, CF_AUTH_CREDENTIALS, CF_CHALLENGES, CF_OAUTH_LINKS,
-    CF_OAUTH_LINKS_BY_IDENTITY, CF_WALLET_CREDENTIALS, CF_WALLET_CREDENTIALS_BY_IDENTITY,
-};
+use super::oauth::oauth_link_key;
+use super::oauth_helpers::new_oauth_link;
+use super::{AuthMethodsService, CF_AUTH_CREDENTIALS, CF_OAUTH_LINKS};
 
 use zid_storage::column_families::{
     CF_AUTH_LINKS, CF_AUTH_LINKS_BY_METHOD, CF_PRIMARY_AUTH_METHOD,
@@ -147,22 +145,21 @@ where
     }
 
     // ========================================================================
-    // OAuth Identity Creation (unchanged)
+    // OAuth Identity Creation
     // ========================================================================
 
-    /// Create a new identity via OAuth provider
+    /// Create a new identity for a provider account with no link yet.
+    ///
+    /// Called by OAuth sign-in once the state, PKCE and token checks passed.
     pub async fn create_identity_via_oauth(
         &self,
         provider: OAuthProvider,
-        user_info: &OAuthUserInfo,
+        profile: &OAuthProfile,
         namespace_name: Option<String>,
     ) -> Result<IdentityCreationResponse> {
-        info!(
-            "Creating identity via OAuth: {:?} for {}",
-            provider, user_info.id
-        );
+        info!(provider = ?provider, "Creating identity via OAuth");
 
-        let method_id = user_info.id.clone();
+        let method_id = profile.provider_user_id.clone();
         let auth_method_type = match provider {
             OAuthProvider::Google => AuthMethodType::OAuthGoogle,
             OAuthProvider::X => AuthMethodType::OAuthX,
@@ -174,9 +171,7 @@ where
             .exists(CF_AUTH_LINKS_BY_METHOD, &method_key)
             .await?
         {
-            return Err(AuthMethodsError::Other(
-                "OAuth account already linked to an identity".to_string(),
-            ));
+            return Err(AuthMethodsError::OAuthAccountLinkedElsewhere);
         }
 
         let method_type = format!("oauth:{}", provider.as_str());
@@ -190,36 +185,22 @@ where
             .await?;
         let identity_id = response.identity.identity_id;
 
-        let link = crate::oauth::types::OAuthLink {
-            link_id: Uuid::new_v4(),
-            identity_id,
-            provider,
-            provider_user_id: user_info.id.clone(),
-            provider_email: user_info.email.clone(),
-            email_verified: None,
-            display_name: user_info.name.clone(),
-            linked_at: current_timestamp(),
-            last_auth_at: current_timestamp(),
-            revoked: false,
-            revoked_at: None,
-        };
-
-        let link_key = format!("{}:{}", provider.as_str(), user_info.id);
-        self.storage.put(CF_OAUTH_LINKS, &link_key, &link).await?;
-
-        let identity_index_key = format!("{}:{}", identity_id, provider.as_str());
-        self.storage
-            .put(
-                CF_OAUTH_LINKS_BY_IDENTITY,
-                &identity_index_key,
-                &user_info.id,
-            )
+        let link = new_oauth_link(provider, identity_id, profile.clone());
+        let link_key = oauth_link_key(provider, &method_id);
+        if !self
+            .storage
+            .put_if_absent(CF_OAUTH_LINKS, &link_key, &link)
+            .await?
+        {
+            // A concurrent sign-up for the same account won the link.
+            return Err(AuthMethodsError::OAuthAccountLinkedElsewhere);
+        }
+        self.store_oauth_identity_index(identity_id, provider, link.link_id)
             .await?;
-
         self.store_auth_link(identity_id, auth_method_type, &method_id, true, true)
             .await?;
 
-        info!("OAuth identity created: {} via {:?}", identity_id, provider);
+        info!(identity_id = %identity_id, provider = ?provider, "OAuth identity created");
 
         Ok(IdentityCreationResponse {
             identity_id,
@@ -233,128 +214,43 @@ where
     }
 
     // ========================================================================
-    // Wallet Identity Creation (unchanged)
+    // Wallet Identity Creation
     // ========================================================================
 
-    /// Initiate wallet identity creation – returns challenge to sign
-    pub async fn initiate_wallet_identity_creation(
+    /// Create an identity owned by a wallet: `proof` must be a message signed
+    /// over a sign-up nonce. Returns the new identity and the proven wallet.
+    pub async fn sign_up_with_wallet(
         &self,
-        wallet_type: WalletType,
-        address: String,
-    ) -> Result<(Uuid, String)> {
-        let normalized = normalize_wallet_address(wallet_type, &address)?;
-        info!(
-            "Initiating wallet identity creation: {:?} {}",
-            wallet_type, normalized
-        );
-
-        let auth_method_type = wallet_type.to_auth_method_type();
-        let method_key = format!("{}:{}", auth_method_type.as_str(), normalized);
-        if self
-            .storage
-            .exists(CF_AUTH_LINKS_BY_METHOD, &method_key)
-            .await?
-        {
-            return Err(AuthMethodsError::Other(
-                "Wallet already linked to an identity".to_string(),
-            ));
-        }
-
-        let challenge = zid_crypto::Challenge::new_for_wallet(&normalized);
-        let challenge_id = challenge.id();
-        self.storage
-            .put(CF_CHALLENGES, &challenge_id, &challenge)
-            .await?;
-
-        let message = canonicalize_wallet_challenge(&challenge);
-        Ok((challenge_id, message))
-    }
-
-    /// Complete wallet identity creation – verify signature and create identity
-    pub async fn complete_wallet_identity_creation(
-        &self,
-        wallet_type: WalletType,
-        address: String,
-        challenge_id: Uuid,
-        signature: Vec<u8>,
+        proof: WalletProof,
         namespace_name: Option<String>,
-    ) -> Result<IdentityCreationResponse> {
-        let normalized = normalize_wallet_address(wallet_type, &address)?;
-        info!(
-            "Completing wallet identity creation: {:?} {}",
-            wallet_type, normalized
-        );
+    ) -> Result<(IdentityCreationResponse, VerifiedWallet)> {
+        let expected = ExpectedProof {
+            purpose: WalletNoncePurpose::SignUp,
+            identity_id: None,
+        };
+        let wallet = self.verify_wallet_proof(&proof, expected).await?;
+        self.ensure_wallet_unlinked(wallet.wallet_type, &wallet.address)
+            .await?;
+        info!("Creating wallet identity: {:?}", wallet.wallet_type);
 
-        let challenge: zid_crypto::Challenge = self
-            .storage
-            .get(CF_CHALLENGES, &challenge_id)
-            .await?
-            .ok_or(AuthMethodsError::ChallengeNotFound(challenge_id))?;
-
-        self.storage.delete(CF_CHALLENGES, &challenge_id).await?;
-
-        let canonical_message = canonicalize_wallet_challenge(&challenge);
-        verify_wallet_signature_typed(
-            wallet_type,
-            &normalized,
-            canonical_message.as_bytes(),
-            &signature,
-        )?;
-
-        let method_type = format!("wallet:{}", wallet_type.as_str());
+        let method_type = format!("wallet:{}", wallet.wallet_type.as_str());
         let response = self
             .create_managed_identity_internal(
                 *self.service_master_key,
                 method_type,
-                normalized.clone(),
+                wallet.address.clone(),
                 namespace_name,
             )
             .await?;
         let identity_id = response.identity.identity_id;
 
-        let credential = WalletCredential {
-            identity_id,
-            wallet_type,
-            wallet_address: normalized.clone(),
-            public_key: if wallet_type == WalletType::Solana {
-                bs58::decode(&normalized).into_vec().ok().and_then(|v| {
-                    if v.len() == 32 {
-                        let mut arr = [0u8; 32];
-                        arr.copy_from_slice(&v);
-                        Some(arr)
-                    } else {
-                        None
-                    }
-                })
-            } else {
-                None
-            },
-            chain: wallet_type.as_str().to_string(),
-            created_at: current_timestamp(),
-            last_used_at: current_timestamp(),
-            revoked: false,
-            revoked_at: None,
-        };
-
-        self.storage
-            .put(CF_WALLET_CREDENTIALS, &normalized, &credential)
+        self.store_wallet_credential(identity_id, &wallet).await?;
+        let auth_method_type = wallet.wallet_type.to_auth_method_type();
+        self.store_auth_link(identity_id, auth_method_type, &wallet.address, true, true)
             .await?;
+        info!("Wallet identity created: {}", identity_id);
 
-        let identity_index_key = format!("{}:{}", identity_id, normalized);
-        self.storage
-            .put(CF_WALLET_CREDENTIALS_BY_IDENTITY, &identity_index_key, &())
-            .await?;
-
-        let auth_method_type = wallet_type.to_auth_method_type();
-        self.store_auth_link(identity_id, auth_method_type, &normalized, true, true)
-            .await?;
-
-        info!(
-            "Wallet identity created: {} via {:?} {}",
-            identity_id, wallet_type, normalized
-        );
-
-        Ok(IdentityCreationResponse {
+        let created = IdentityCreationResponse {
             identity_id,
             machine_id: response.machine_id,
             namespace_id: response.namespace_id,
@@ -362,7 +258,8 @@ where
             warning: Some(
                 "Consider upgrading to self-sovereign identity for enhanced security".to_string(),
             ),
-        })
+        };
+        Ok((created, wallet))
     }
 
     // ========================================================================

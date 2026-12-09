@@ -33,6 +33,8 @@ pub struct CleanupStats {
     pub oauth_states_removed: usize,
     /// Number of expired OPAQUE login states removed
     pub opaque_login_states_removed: usize,
+    /// Number of expired, unused wallet sign-in nonces removed
+    pub wallet_nonces_removed: usize,
     /// Total duration of cleanup in milliseconds
     pub duration_ms: u64,
 }
@@ -69,6 +71,7 @@ where
         let opaque_login_states_removed = self
             .cleanup_expired_opaque_login_states(current_time)
             .await?;
+        let wallet_nonces_removed = self.cleanup_expired_wallet_nonces(current_time).await?;
 
         let duration_ms = start.elapsed().as_millis() as u64;
 
@@ -77,13 +80,15 @@ where
             challenges_removed,
             oauth_states_removed,
             opaque_login_states_removed,
+            wallet_nonces_removed,
             duration_ms,
         };
 
         let has_removals = stats.nonces_removed > 0
             || stats.challenges_removed > 0
             || stats.oauth_states_removed > 0
-            || stats.opaque_login_states_removed > 0;
+            || stats.opaque_login_states_removed > 0
+            || stats.wallet_nonces_removed > 0;
 
         if has_removals {
             info!(
@@ -91,6 +96,7 @@ where
                 challenges = stats.challenges_removed,
                 oauth_states = stats.oauth_states_removed,
                 opaque_login_states = stats.opaque_login_states_removed,
+                wallet_nonces = stats.wallet_nonces_removed,
                 duration_ms = stats.duration_ms,
                 "Cleanup completed"
             );
@@ -177,12 +183,12 @@ where
     /// Clean up expired OAuth states.
     ///
     /// OAuth states have a `created_at` field and expire after 10 minutes.
+    /// Rows are read through [`OAuthStateExpiry`], so rows from before and
+    /// after the PKCE fields were added are both removed.
     async fn cleanup_expired_oauth_states(&self, current_time: u64) -> Result<usize> {
-        use crate::types::OAuthState;
+        use super::oauth_state::OAUTH_STATE_TTL_SECS;
 
-        const OAUTH_STATE_TTL_SECS: u64 = 600; // 10 minutes
-
-        let entries: Vec<(Vec<u8>, OAuthState)> = self
+        let entries: Vec<(Vec<u8>, OAuthStateExpiry)> = self
             .storage
             .scan_all(CF_OAUTH_STATES)
             .await
@@ -243,6 +249,19 @@ where
 
         Ok(removed)
     }
+}
+
+/// The leading fields of a stored `OAuthState`, shared by every version.
+///
+/// bincode reads fields in order and ignores trailing bytes, so this decodes
+/// any stored state regardless of the fields that follow.
+#[derive(serde::Deserialize)]
+struct OAuthStateExpiry {
+    _state: String,
+    _nonce: String,
+    _identity_id: Option<uuid::Uuid>,
+    _provider: crate::types::OAuthProvider,
+    created_at: u64,
 }
 
 /// Start a background cleanup task that runs periodically.
