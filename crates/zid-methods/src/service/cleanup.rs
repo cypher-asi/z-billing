@@ -36,6 +36,8 @@ pub struct CleanupStats {
     pub wallet_nonces_removed: usize,
     /// Number of expired email verification and password-reset tokens removed
     pub email_tokens_removed: usize,
+    /// Number of idle login-attempt rows and ended per-IP windows removed
+    pub rate_limit_rows_removed: usize,
     /// Total duration of cleanup in milliseconds
     pub duration_ms: u64,
     /// `false` when the deadline stopped the run before every family was done
@@ -68,15 +70,16 @@ where
         let challenges = self.sweep_challenges(now, deadline).await?;
         let oauth_states = self.sweep_oauth_states(now, deadline).await?;
         let opaque_states = self.sweep_opaque_login_states(now, deadline).await?;
-        // Both families are small and short-lived; they are read whole.
+        // These families are small and short-lived; they are read whole.
         let small_done = Instant::now() < deadline;
-        let (wallet_nonces_removed, email_tokens_removed) = if small_done {
+        let (wallet_nonces_removed, email_tokens_removed, rate_limit_rows_removed) = if small_done {
             (
                 self.cleanup_expired_wallet_nonces(now).await?,
                 self.cleanup_expired_email_tokens(now).await?,
+                self.cleanup_rate_limit_rows(now).await?,
             )
         } else {
-            (0, 0)
+            (0, 0, 0)
         };
 
         let stats = CleanupStats {
@@ -86,6 +89,7 @@ where
             opaque_login_states_removed: opaque_states.removed,
             wallet_nonces_removed,
             email_tokens_removed,
+            rate_limit_rows_removed,
             duration_ms: start.elapsed().as_millis() as u64,
             complete: nonces.complete
                 && challenges.complete
@@ -155,7 +159,8 @@ fn log_stats(stats: &CleanupStats) {
         + stats.oauth_states_removed
         + stats.opaque_login_states_removed
         + stats.wallet_nonces_removed
-        + stats.email_tokens_removed;
+        + stats.email_tokens_removed
+        + stats.rate_limit_rows_removed;
     if removed > 0 || !stats.complete {
         info!(
             nonces = stats.nonces_removed,
@@ -164,6 +169,7 @@ fn log_stats(stats: &CleanupStats) {
             opaque_login_states = stats.opaque_login_states_removed,
             wallet_nonces = stats.wallet_nonces_removed,
             email_tokens = stats.email_tokens_removed,
+            rate_limit_rows = stats.rate_limit_rows_removed,
             duration_ms = stats.duration_ms,
             complete = stats.complete,
             "Cleanup completed"

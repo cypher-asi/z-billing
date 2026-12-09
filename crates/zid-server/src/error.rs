@@ -52,9 +52,11 @@ pub enum ApiError {
     #[error("Conflict: {0}")]
     Conflict(String),
 
-    /// Rate limit exceeded
+    /// Too many requests or login attempts; answered with `Retry-After`.
+    /// The body never says which limit applied, so a limited login does not
+    /// reveal whether an account exists.
     #[error("Rate limited")]
-    RateLimited,
+    RateLimited { retry_after_secs: u64 },
 
     #[error("Identity frozen")]
     IdentityFrozen,
@@ -98,7 +100,7 @@ impl ApiError {
             ApiError::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             ApiError::NotFound(_) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "CONFLICT"),
-            ApiError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"),
+            ApiError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED"),
             ApiError::IdentityFrozen => (StatusCode::FORBIDDEN, "IDENTITY_FROZEN"),
             ApiError::MachineRevoked => (StatusCode::FORBIDDEN, "MACHINE_REVOKED"),
             ApiError::ChallengeExpired => (StatusCode::BAD_REQUEST, "CHALLENGE_EXPIRED"),
@@ -129,7 +131,7 @@ impl ApiError {
             | ApiError::NotFound(message)
             | ApiError::Conflict(message) => return message,
             ApiError::Unauthorized => "Missing or invalid credentials",
-            ApiError::RateLimited => "Too many requests",
+            ApiError::RateLimited { .. } => "Too many requests",
             ApiError::IdentityFrozen => "Identity is frozen. Contact support to unfreeze.",
             ApiError::MachineRevoked => "Machine key has been revoked",
             ApiError::ChallengeExpired => "Challenge has expired",
@@ -155,6 +157,10 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = self.status_and_code();
         let details = self.details();
+        let retry_after = match &self {
+            ApiError::RateLimited { retry_after_secs } => Some(*retry_after_secs),
+            _ => None,
+        };
         let body = Json(ErrorResponse {
             error: ErrorDetails {
                 code: code.to_string(),
@@ -162,7 +168,13 @@ impl IntoResponse for ApiError {
                 details,
             },
         });
-        (status, body).into_response()
+        let mut response = (status, body).into_response();
+        if let Some(secs) = retry_after {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, secs.max(1).into());
+        }
+        response
     }
 }
 
