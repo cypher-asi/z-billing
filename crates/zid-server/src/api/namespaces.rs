@@ -12,6 +12,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 use zid_identity_core::{IdentityCore, NamespaceRole};
 
+use crate::validation::{ensure_max_len, MAX_NAME_LENGTH};
 use crate::{
     error::{ApiError, MapServiceErr},
     extractors::AuthenticatedUser,
@@ -108,6 +109,7 @@ pub async fn create_namespace(
     Json(req): Json<CreateNamespaceRequest>,
 ) -> Result<(StatusCode, Json<NamespaceResponse>), ApiError> {
     let owner_identity_id = auth.claims.identity_id()?;
+    ensure_max_len("name", &req.name, MAX_NAME_LENGTH)?;
     let namespace_id = req.namespace_id.unwrap_or_else(Uuid::new_v4);
 
     let namespace = state
@@ -207,6 +209,7 @@ pub async fn update_namespace(
     Json(req): Json<UpdateNamespaceRequest>,
 ) -> Result<Json<NamespaceResponse>, ApiError> {
     let requester_id = auth.claims.identity_id()?;
+    ensure_max_len("name", &req.name, MAX_NAME_LENGTH)?;
 
     let namespace = state
         .identity_service

@@ -100,6 +100,11 @@ path = "integration/email_account.rs"
 harness = true
 
 [[test]]
+name = "http_hardening"
+path = "integration/http_hardening.rs"
+harness = true
+
+[[test]]
 name = "credentials"
 path = "integration/credentials.rs"
 harness = true

@@ -13,6 +13,7 @@ use zid_methods::{
 };
 
 use super::helpers::{create_login_session, format_timestamp_rfc3339, parse_oauth_provider};
+use crate::validation::{validate_login_email, validate_oauth_callback};
 use crate::{
     error::{map_service_error, ApiError, MapServiceErr},
     state::AppState,
@@ -180,6 +181,7 @@ pub async fn login_email_init(
         "OPAQUE email login init"
     );
 
+    validate_login_email(&req.email)?;
     let credential_request = BASE64_STANDARD
         .decode(&req.credential_request)
         .map_err(|_| ApiError::InvalidRequest("Invalid base64 for credential_request".into()))?;
@@ -279,6 +281,7 @@ pub async fn oauth_complete(
     Json(req): Json<OAuthCompleteRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
     let provider = parse_oauth_provider(&provider_str)?;
+    validate_oauth_callback(&req.code, &req.state, &req.code_verifier)?;
 
     let oauth_request = AuthOAuthCompleteRequest {
         provider,
