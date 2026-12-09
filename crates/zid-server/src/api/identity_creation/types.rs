@@ -58,34 +58,12 @@ pub struct IdentityCreationResponse {
     pub warning: Option<String>,
 }
 
-/// Request to initiate wallet identity creation
-#[derive(Debug, Deserialize)]
-pub struct InitiateWalletIdentityRequest {
-    /// Wallet type (ethereum, polygon, arbitrum, base, solana)
-    pub wallet_type: String,
-    /// Wallet address
-    pub address: String,
-}
-
-/// Response from wallet initiation
-#[derive(Debug, Serialize)]
-pub struct InitiateWalletResponse {
-    /// Challenge ID
-    pub challenge_id: Uuid,
-    /// Message to sign
-    pub message_to_sign: String,
-}
-
-/// Request to complete wallet identity creation
+/// Request to complete wallet identity creation: a signed sign-up message
 #[derive(Debug, Deserialize)]
 pub struct CompleteWalletIdentityRequest {
-    /// Challenge ID from initiation
-    pub challenge_id: Uuid,
-    /// Wallet type
-    pub wallet_type: String,
-    /// Wallet address
-    pub address: String,
-    /// Signature (hex encoded)
+    /// EIP-4361 message from `POST /v1/identity/wallet/challenge`, as signed
+    pub message: String,
+    /// Signature (hex, `0x` prefix optional)
     pub signature: String,
     /// Optional namespace name
     pub namespace_name: Option<String>,

@@ -60,6 +60,9 @@ reqwest = { version = "0.11", default-features = false, features = ["json", "rus
 serde_json = { workspace = true }
 url = "2.5"
 
+# RFC 3339 timestamps in Sign-In with Ethereum (EIP-4361) messages
+chrono = { workspace = true }
+
 # Solana wallet support (Base58 encoding)
 bs58 = "0.5"
 

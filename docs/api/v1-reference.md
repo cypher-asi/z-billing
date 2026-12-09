@@ -1101,50 +1101,73 @@ Same as [POST /v1/auth/login/machine](#post-v1authloginmachine).
 
 ---
 
-### POST /v1/auth/login/wallet
+### POST /v1/auth/wallet/nonce
 
-Authenticate using a wallet signature. Supports EVM (SECP256k1) and Solana (Ed25519) wallets.
+Issue a single-use nonce and the Sign-In with Ethereum (EIP-4361) message to sign for wallet sign-in. The same body and response are used by `POST /v1/identity/wallet/challenge` (sign-up) and `POST /v1/credentials/wallet/nonce` (linking, bearer token required). A nonce only works for the endpoint family that issued it, for the address it was issued for, and (for linking) for the identity that requested it.
 
 **Authentication:** None
 
-**Request Body (EVM):**
+**Request Body:**
 
 ```json
 {
-  "wallet_type": "evm",
-  "wallet_address": "0x1234567890abcdef1234567890abcdef12345678",
-  "signature": "a1b2c3d4...",
-  "message": "Sign in to zid\nTimestamp: 1705838400\nWallet: 0x1234..."
-}
-```
-
-**Request Body (Solana):**
-
-```json
-{
-  "wallet_type": "solana",
-  "wallet_address": "DRpbCBMxVnDK7maPMqKqetK8dBBqMM5SFvAJVMKBzzuz",
-  "signature": "a1b2c3d4...",
-  "message": "Sign in to zid\nTimestamp: 1705838400\nWallet: DRpb..."
+  "address": "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed",
+  "wallet_type": "ethereum",
+  "chain_id": 1
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `wallet_type` | string | No | Wallet type: `evm` (default) or `solana` |
-| `wallet_address` | string | Yes | Wallet address (EVM: 0x-prefixed 42 chars, Solana: base58) |
-| `signature` | string | Yes | Signature (hex-encoded) |
-| `message` | string | Yes | Signed message (must match expected format) |
+| `address` | string | Yes | Address that will sign (EVM: 0x + 40 hex, any case; Solana: base58) |
+| `wallet_type` | string | No | `ethereum` (default), `polygon`, `arbitrum`, `base` or `solana` |
+| `chain_id` | number or string | No | Chain ID; must be one the server allows (`WALLET_AUTH_CHAIN_IDS`, default `1`). Solana: `mainnet` |
 
-**Message Format:**
+**Response (200 OK):**
 
+```json
+{
+  "nonce": "9f2c4e1a7b3d5f6081a2b3c4d5e6f708",
+  "message": "zauth.zero.tech wants you to sign in with your Ethereum account:\n0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed\n\nSign in to zauth with this wallet.\n\nURI: https://zauth.zero.tech\nVersion: 1\nChain ID: 1\nNonce: 9f2c4e1a7b3d5f6081a2b3c4d5e6f708\nIssued At: 2025-06-15T12:00:00Z\nExpiration Time: 2025-06-15T12:05:00Z",
+  "domain": "zauth.zero.tech",
+  "uri": "https://zauth.zero.tech",
+  "address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+  "chain_id": "1",
+  "issued_at": "2025-06-15T12:00:00Z",
+  "expiration_time": "2025-06-15T12:05:00Z"
+}
 ```
-Sign in to zid
-Timestamp: <unix_timestamp>
-Wallet: <wallet_address>
+
+Pass `message` unchanged to the wallet (`personal_sign` for EVM, `signMessage` for Solana). A client may build its own EIP-4361 message instead, but every field is checked: domain (`WALLET_AUTH_DOMAIN`, default `zauth.zero.tech`), URI host, version `1`, address, chain ID, nonce, statement (fixed per purpose, see the message above; sign-up: `Create a zauth account with this wallet.`, link: `Link this wallet to your zauth account.`), `Issued At`/`Not Before` not in the future and `Expiration Time` not passed. The nonce expires after `WALLET_AUTH_NONCE_TTL_SECS` (default 300) and is consumed by the first successful verification.
+
+**Errors:**
+
+| Code | Description |
+|------|-------------|
+| `INVALID_REQUEST` | Invalid address, wallet type or chain ID |
+| `CONFLICT` | Sign-up or link only: wallet already linked to an identity |
+
+---
+
+### POST /v1/auth/login/wallet
+
+Sign in with a wallet by sending the message from [POST /v1/auth/wallet/nonce](#post-v1authwalletnonce) and the wallet's signature over it. Supports EVM (SECP256k1, EIP-191) and Solana (Ed25519) wallets. Smart-contract wallets (EIP-1271) are not supported.
+
+**Authentication:** None
+
+**Request Body:**
+
+```json
+{
+  "message": "zauth.zero.tech wants you to sign in with your Ethereum account:\n...",
+  "signature": "0x8b1c...1b"
+}
 ```
 
-The timestamp must be within 5 minutes of the current time.
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `message` | string | Yes | The exact EIP-4361 message that was signed |
+| `signature` | string | Yes | Hex signature, `0x` optional (EVM: 65 bytes r,s,v; Solana: 64 bytes) |
 
 **Response (200 OK):**
 
@@ -1154,8 +1177,10 @@ Same as [POST /v1/auth/login/machine](#post-v1authloginmachine).
 
 | Code | Description |
 |------|-------------|
-| `INVALID_REQUEST` | Invalid signature format, message format, or expired timestamp |
-| `UNAUTHORIZED` | Signature verification failed or wallet not registered |
+| `INVALID_REQUEST` | Malformed message, wrong domain/URI/chain/address/statement, or nonce unknown or already used |
+| `CHALLENGE_EXPIRED` | Nonce or message expired |
+| `INVALID_SIGNATURE` | Signature is not from the address |
+| `NOT_FOUND` | Wallet is not linked to an identity |
 | `IDENTITY_FROZEN` | Identity is frozen |
 
 ---
@@ -1641,9 +1666,17 @@ Add an email/password credential to an existing identity.
 
 ---
 
+### POST /v1/credentials/wallet/nonce
+
+Issue a nonce and message for linking a wallet to the signed-in identity. Same body and response as [POST /v1/auth/wallet/nonce](#post-v1authwalletnonce); the nonce is bound to the caller's identity.
+
+**Authentication:** Bearer token required
+
+---
+
 ### POST /v1/credentials/wallet
 
-Add a wallet credential to an existing identity.
+Link a wallet to the signed-in identity. The wallet proves ownership by signing the message from [POST /v1/credentials/wallet/nonce](#post-v1credentialswalletnonce).
 
 **Authentication:** Bearer token required
 
@@ -1651,25 +1684,21 @@ Add a wallet credential to an existing identity.
 
 ```json
 {
-  "wallet_type": "evm",
-  "wallet_address": "0x1234567890abcdef1234567890abcdef12345678",
-  "signature": "a1b2c3d4...",
-  "message": "Link wallet to zid\nTimestamp: 1705838400\nWallet: 0x1234..."
+  "message": "zauth.zero.tech wants you to sign in with your Ethereum account:\n...",
+  "signature": "0x8b1c...1b"
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `wallet_type` | string | No | Wallet type: `evm` (default) or `solana` |
-| `wallet_address` | string | Yes | Wallet address |
-| `signature` | string | Yes | Signature proving ownership (hex-encoded) |
-| `message` | string | Yes | Signed message (must match expected format) |
+| `message` | string | Yes | The exact EIP-4361 message that was signed |
+| `signature` | string | Yes | Hex signature, `0x` optional |
 
 **Response (200 OK):**
 
 ```json
 {
-  "message": "Wallet credential added successfully"
+  "message": "Wallet credential '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed' added successfully"
 }
 ```
 
@@ -1678,8 +1707,10 @@ Add a wallet credential to an existing identity.
 | Code | Description |
 |------|-------------|
 | `UNAUTHORIZED` | Missing or invalid token |
-| `INVALID_REQUEST` | Invalid signature or message format |
-| `CONFLICT` | Wallet already registered |
+| `INVALID_REQUEST` | Malformed or mismatching message, nonce of another identity or purpose, nonce unknown or already used |
+| `CHALLENGE_EXPIRED` | Nonce or message expired |
+| `INVALID_SIGNATURE` | Signature is not from the address |
+| `CONFLICT` | Wallet already linked |
 
 ---
 

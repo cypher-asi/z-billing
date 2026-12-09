@@ -339,27 +339,47 @@ fn render_oauth_tab(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Hand
 fn render_wallet_tab(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Handle) {
     inputs::text_input(ui, &mut state.add_wallet_address, "Wallet address");
     ui.add_space(spacing::SM);
+    if buttons::std_button(ui, "Get message to sign") && !state.add_wallet_address.is_empty() {
+        let address = state.add_wallet_address.clone();
+        let tx = state.tx.clone();
+        let client = state.http_client.clone();
+        rt.spawn(async move {
+            let message =
+                match crate::service::credentials::wallet_link_message(&client, &address).await {
+                    Ok(message) => AppMessage::WalletLinkMessage(message),
+                    Err(e) => AppMessage::Error(e),
+                };
+            let _ = tx.send(message);
+        });
+    }
+    if state.add_wallet_message.is_empty() {
+        return;
+    }
+    ui.add_space(spacing::SM);
+    // Read-only but selectable, so the user can copy it into the wallet.
+    let mut shown = state.add_wallet_message.as_str();
+    ui.add(egui::TextEdit::multiline(&mut shown).desired_width(f32::INFINITY));
+    ui.add_space(spacing::SM);
     inputs::hex_input(ui, &mut state.add_wallet_signature, "Paste signature (hex)");
     ui.add_space(spacing::LG);
+    render_link_wallet_button(ui, state, rt);
+}
 
-    let can = !state.add_wallet_address.is_empty() && !state.add_wallet_signature.is_empty();
+fn render_link_wallet_button(ui: &mut Ui, state: &mut AppState, rt: &tokio::runtime::Handle) {
+    let can = !state.add_wallet_signature.is_empty();
     if buttons::action_button(ui, "Link Wallet", can) {
         let address = state.add_wallet_address.clone();
+        let message = state.add_wallet_message.clone();
         let sig = state.add_wallet_signature.clone();
         let tx = state.tx.clone();
         let client = state.http_client.clone();
         rt.spawn(async move {
-            let challenge_id = uuid::Uuid::new_v4();
-            match crate::service::credentials::link_wallet(&client, &address, &sig, &challenge_id)
-                .await
-            {
-                Ok(cred) => {
-                    let _ = tx.send(AppMessage::CredentialLinked(cred));
-                }
-                Err(e) => {
-                    let _ = tx.send(AppMessage::Error(e));
-                }
-            }
+            let result =
+                crate::service::credentials::link_wallet(&client, &address, &message, &sig).await;
+            let _ = tx.send(match result {
+                Ok(cred) => AppMessage::CredentialLinked(cred),
+                Err(e) => AppMessage::Error(e),
+            });
         });
     }
 }
