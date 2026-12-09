@@ -9,6 +9,7 @@ use crate::api::{field, short};
 use crate::ctx::{Ctx, Session};
 use crate::keys::SelfCustody;
 use crate::opaque;
+use crate::suites::credentials;
 use crate::suites::self_custody::expect_tier;
 
 /// Test password: meets the client-side policy (12+ chars, mixed classes).
@@ -32,6 +33,15 @@ pub async fn run(ctx: &mut Ctx) -> Option<ManagedRun> {
     let duplicate = duplicate(ctx, &email).await;
     ctx.report
         .check("Signing up the same email again is refused", duplicate);
+    let session = &managed.session;
+    let listed = credentials::lists_only(ctx, session, "email", &email).await;
+    ctx.report
+        .check("GET /v1/credentials lists the sign-up email", listed);
+    let kept = credentials::last_method_kept(ctx, session, "email", &email).await;
+    ctx.report.check(
+        "DELETE /v1/credentials/email/:email refuses the only sign-in method (409)",
+        kept,
+    );
     let tier = expect_tier(ctx, &managed.session, "managed").await;
     ctx.report.check("GET /v1/identity/tier is managed", tier);
     let unknown = unknown_email_init(ctx).await;
