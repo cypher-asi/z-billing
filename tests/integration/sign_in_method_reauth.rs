@@ -33,7 +33,8 @@ struct Env {
 async fn start() -> TestResult<Env> {
     let url = zid_storage::testing::fresh_database_url().await?;
     let captured = CapturedEmails::default();
-    let email = EmailConfig::with_provider(EmailProvider::Capture(captured.clone()));
+    let mut email = EmailConfig::with_provider(EmailProvider::Capture(captured.clone()));
+    email.min_reply = FAST_REPLY;
     let api = Api::start_on_database(&url, email).await?;
     let cipher = StorageCipher::from_master_key(&MASTER_KEY)?;
     let config = zid_storage::testing::test_config(&url);
@@ -55,12 +56,10 @@ async fn emailed_token(env: &Env, to: &str, nth: usize) -> TestResult<String> {
     link_token(&sent.get(nth).ok_or("email not sent")?.text)
 }
 
-/// Email sign-up with its link opened; returns the creation response.
+/// Email sign-up with its link opened (first email to `email`); returns
+/// the sign-in response.
 async fn verified_sign_up(env: &Env, email: &str, password: &str) -> TestResult<Value> {
-    let created = sign_up(&env.api, email, password).await?;
-    let body = json!({ "token": emailed_token(env, email, 0).await? });
-    env.api.ok("/v1/auth/email/verify", &body, None).await?;
-    Ok(created)
+    sign_up(&env.api, email, password).await
 }
 
 /// Pretend the session behind `created` signed in an hour ago.

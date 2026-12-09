@@ -2,10 +2,12 @@
 
 use axum::{
     extract::{Path, State},
+    http::StatusCode,
     response::Json,
 };
 use base64::prelude::*;
 use std::sync::Arc;
+use tokio::time::Instant;
 use zid_identity_core::IdentityCore;
 use zid_methods::{
     AuthMethods, EmailRegisterFinishRequest, EmailRegisterInitRequest, WalletNoncePurpose,
@@ -20,6 +22,7 @@ use super::types::{
     CreateEmailIdentityInitRequest, CreateEmailIdentityInitResponse, IdentityCreationResponse,
     OAuthIdentityCallbackRequest, OAuthIdentityInitiateResponse,
 };
+use crate::api::email_account::{accepted, StatusResponse};
 use crate::api::wallet_proof::{
     issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse,
 };
@@ -64,12 +67,18 @@ pub async fn create_email_identity_init(
     }))
 }
 
-/// POST /v1/identity/email/register/finish — OPAQUE registration step 2 (auto-login)
+/// POST /v1/identity/email/register/finish — OPAQUE registration step 2.
+///
+/// Creates nothing and signs nobody in: a new address is emailed a link
+/// that finishes the sign-up, a taken one an "account exists" notice. The
+/// answer is `202 {"status": "accepted"}` after the same minimum time
+/// either way, so it says nothing about the address.
 pub async fn create_email_identity_finish(
     State(state): State<Arc<AppState>>,
     ctx: RequestContext,
     JsonWithErrors(req): JsonWithErrors<CreateEmailIdentityFinishRequest>,
-) -> Result<Json<IdentityCreationResponse>, ApiError> {
+) -> Result<(StatusCode, Json<StatusResponse>), ApiError> {
+    let started = Instant::now();
     tracing::info!(
         ip_pseudonym = %ctx.ip_pseudonym,
         user_agent = %ctx.user_agent,
@@ -87,71 +96,17 @@ pub async fn create_email_identity_finish(
         .decode(&req.registration_upload)
         .map_err(|_| ApiError::InvalidRequest("Invalid base64 for registration_upload".into()))?;
 
-    let response = state
+    let issued = state
         .auth_service
-        .create_identity_via_email_finish(EmailRegisterFinishRequest {
-            email: email.clone(),
+        .start_email_sign_up(EmailRegisterFinishRequest {
+            email,
             registration_upload,
             namespace_name: req.namespace_name,
         })
         .await
         .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-
-    let machine = state
-        .identity_service
-        .get_machine_key(response.machine_id)
-        .await
-        .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-
-    let session = state
-        .session_service
-        .create_session(
-            response.identity_id,
-            response.machine_id,
-            response.namespace_id,
-            machine.capabilities.to_string_vec(),
-            vec!["default".to_string()],
-        )
-        .await
-        .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-
-    tracing::info!(
-        identity_id = %response.identity_id,
-        tier = %response.tier.as_str(),
-        "Email identity created successfully"
-    );
-    send_verification_email(&state, response.identity_id, &email).await;
-
-    Ok(Json(IdentityCreationResponse {
-        identity_id: response.identity_id,
-        machine_id: response.machine_id,
-        namespace_id: response.namespace_id,
-        tier: response.tier.as_str().to_string(),
-        auth_method: "email".to_string(),
-        primary_identifier: email,
-        access_token: session.access_token,
-        refresh_token: session.refresh_token,
-        session_id: session.session_id,
-        expires_at: format_expires_at(session.expires_in)?,
-        warning: response.warning,
-        email_verified: Some(false),
-    }))
-}
-
-/// Email the sign-up verification link. Sign-up already succeeded, so a
-/// failure here is logged, not returned; the user can ask for a resend.
-async fn send_verification_email(state: &AppState, identity_id: uuid::Uuid, email: &str) {
-    match state
-        .auth_service
-        .start_email_verification(identity_id, email)
-        .await
-    {
-        Ok(Some(issued)) => state.mailer.send_token(issued).await,
-        Ok(None) => {}
-        Err(e) => {
-            tracing::error!(identity_id = %identity_id, error = %e, "Verification token not issued")
-        }
-    }
+    state.mailer.send_enumeration_safe(started, issued).await;
+    Ok(accepted())
 }
 
 /// POST /v1/identity/oauth/:provider - Initiate OAuth identity creation

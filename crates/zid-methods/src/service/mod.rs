@@ -21,6 +21,10 @@ mod email_account;
 #[cfg(test)]
 mod email_account_tests;
 mod email_index;
+#[cfg(test)]
+mod email_sign_up_tests;
+#[cfg(test)]
+mod email_test_support;
 mod email_tokens;
 #[cfg(test)]
 mod hidden_credential_tests;

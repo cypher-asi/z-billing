@@ -37,6 +37,9 @@ const OAUTH_INITIATE: LimitedEndpoint = endpoint("oauth_initiate", 20, FIVE_MINU
 const MACHINE_CHALLENGE: LimitedEndpoint = endpoint("machine_challenge", 60, FIVE_MINUTES);
 const WALLET_NONCE: LimitedEndpoint = endpoint("wallet_nonce", 20, FIVE_MINUTES);
 const EMAIL_SEND: LimitedEndpoint = endpoint("email_send", 5, ONE_HOUR);
+/// Email sign-up (init and finish, so about ten sign-ups) and self-custody
+/// identity creation: each writes rows, and email sign-up sends an email.
+const SIGN_UP: LimitedEndpoint = endpoint("sign_up", 20, ONE_HOUR);
 
 const fn endpoint(class: &'static str, max_requests: u32, window_secs: u64) -> LimitedEndpoint {
     LimitedEndpoint {
@@ -56,6 +59,9 @@ pub(crate) fn limited_endpoint(method: &Method, route: &str) -> Option<LimitedEn
         "/v1/auth/challenge" => MACHINE_CHALLENGE,
         "/v1/auth/wallet/nonce" | "/v1/identity/wallet/challenge" => WALLET_NONCE,
         "/v1/auth/email/verify/resend" | "/v1/auth/password/reset/request" => EMAIL_SEND,
+        "/v1/identity/email/register/init"
+        | "/v1/identity/email/register/finish"
+        | "/v1/identity" => SIGN_UP,
         _ => return None,
     };
     let expected = if endpoint == MACHINE_CHALLENGE || route == "/v1/auth/oauth/:provider" {
@@ -155,6 +161,18 @@ mod tests {
                 "/v1/auth/password/reset/request",
                 Some(EMAIL_SEND),
             ),
+            (
+                Method::POST,
+                "/v1/identity/email/register/init",
+                Some(SIGN_UP),
+            ),
+            (
+                Method::POST,
+                "/v1/identity/email/register/finish",
+                Some(SIGN_UP),
+            ),
+            (Method::POST, "/v1/identity", Some(SIGN_UP)),
+            (Method::GET, "/v1/identity", None),
             (Method::GET, "/v1/auth/login/email/init", None),
             (Method::POST, "/v1/auth/login/email/finish", None),
             (Method::POST, "/v1/auth/oauth/:provider/callback", None),

@@ -234,7 +234,7 @@ async fn revoke(ctx: &Ctx, admin: &Session, service_id: Uuid, key: &str) -> Resu
 
 async fn toggle_identity(ctx: &Ctx, admin: &Session, target: Option<&str>) -> Result<String> {
     let Some(target) = target else {
-        bail!("no managed identity from the email suite to use as the target");
+        bail!("no managed identity from the wallet sign-up to use as the target");
     };
     admin_post(
         ctx,

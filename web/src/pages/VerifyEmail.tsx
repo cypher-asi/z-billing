@@ -115,7 +115,8 @@ function Invalid({ message }: { message: string }) {
         busyLabel="Sending…"
         send={resendVerification}
         sentMessage={(email) =>
-          `If ${email} is waiting to be verified, a new link is on its way. It can take a minute to arrive.`
+          `If ${email} is waiting to be verified, a new link is on its way. It can take a minute to arrive. ` +
+          'If you were creating an account, sign up again to get a new link.'
         }
       />
     </div>

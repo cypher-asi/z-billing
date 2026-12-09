@@ -726,7 +726,7 @@ cargo llvm-cov --workspace --html
 | `/v1/identity/:identity_id` | GET | Get identity by ID |
 | `/v1/identity/did/*did` | GET | Get identity by DID |
 | `/v1/identity/email/register/init` | POST | Create email identity step 1 (OPAQUE) |
-| `/v1/identity/email/register/finish` | POST | Create email identity step 2 (OPAQUE) |
+| `/v1/identity/email/register/finish` | POST | Email sign-up step 2 (OPAQUE): 202 for every address; the emailed link creates the identity |
 | `/v1/identity/oauth/:provider` | POST | Initiate OAuth identity creation |
 | `/v1/identity/oauth/:provider/callback` | POST | Complete OAuth identity creation |
 | `/v1/identity/wallet/challenge` | POST | Initiate wallet identity creation |

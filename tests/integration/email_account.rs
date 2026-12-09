@@ -1,6 +1,6 @@
-//! Email verification, unverified-account limits, settings-added emails,
-//! password reset, change-password and the sign-up race, over HTTP on
-//! Postgres with emails captured in memory.
+//! Settings-added emails, password reset and change-password, over HTTP on
+//! Postgres with emails captured in memory. Sign-up itself is in
+//! `email_sign_up.rs`.
 
 #[path = "../common/email_api.rs"]
 mod email_api;
@@ -16,7 +16,7 @@ use zid_server::email::{CapturedEmails, EmailConfig, EmailProvider};
 const WAIT: Duration = Duration::from_secs(10);
 
 /// Token of the `nth` (0-based) email sent to `to`.
-async fn emailed_token(captured: &CapturedEmails, to: &str, nth: usize) -> TestResult<String> {
+async fn nth_token(captured: &CapturedEmails, to: &str, nth: usize) -> TestResult<String> {
     let sent = captured.wait_for(to, nth + 1, WAIT).await;
     let message = sent.get(nth).ok_or("email not sent")?;
     link_token(&message.text)
@@ -27,78 +27,11 @@ fn error_code(body: &Value) -> &str {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn sign_up_link_verifies_the_address_once() -> TestResult {
-    let (api, captured) = Api::start_capturing().await?;
-    let created = sign_up(&api, "verify.me@example.com", "first password 1").await?;
-    assert_eq!(created["email_verified"], json!(false));
-    let session = field(&created, "access_token")?;
-    let (_, status) = api.get("/v1/auth/email/status", Some(session)).await;
-    assert_eq!(status["email_verified"], json!(false));
-
-    let token = emailed_token(&captured, "verify.me@example.com", 0).await?;
-    assert_eq!(token.len(), 64, "256-bit token");
-    let body = json!({ "token": token });
-    let verified = api.ok("/v1/auth/email/verify", &body, None).await?;
-    assert_eq!(verified["email"], "verify.me@example.com");
-    let (_, status) = api.get("/v1/auth/email/status", Some(session)).await;
-    assert_eq!(status["email_verified"], json!(true));
-
-    let (code, again) = api.post("/v1/auth/email/verify", &body, None).await;
-    assert_eq!(
-        (code, error_code(&again)),
-        (StatusCode::BAD_REQUEST, "INVALID_TOKEN")
-    );
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn unverified_account_cannot_add_ways_in() -> TestResult {
-    let (api, captured) = Api::start_capturing().await?;
-    let created = sign_up(&api, "squat@example.com", "squat password 1").await?;
-    let session = field(&created, "access_token")?;
-
-    let attach = json!({ "email": "more@example.com", "registration_request": b64(b"x") });
-    let (code, body) = api
-        .post(
-            "/v1/credentials/email/register/init",
-            &attach,
-            Some(session),
-        )
-        .await;
-    assert_eq!(
-        (code, error_code(&body)),
-        (StatusCode::FORBIDDEN, "EMAIL_NOT_VERIFIED")
-    );
-    let nonce = json!({ "address": "0x0000000000000000000000000000000000000001", "chain_id": 1 });
-    let (code, _) = api
-        .post("/v1/credentials/wallet/nonce", &nonce, Some(session))
-        .await;
-    assert_eq!(code, StatusCode::FORBIDDEN);
-
-    let token = emailed_token(&captured, "squat@example.com", 0).await?;
-    api.ok("/v1/auth/email/verify", &json!({ "token": token }), None)
-        .await?;
-    let prefix = "/v1/credentials/email/register";
-    register(
-        &api,
-        prefix,
-        "more@example.com",
-        "more password 2",
-        Some(session),
-    )
-    .await?;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn added_email_needs_its_link_and_then_blocks_sign_up() -> TestResult {
     let (api, captured) = Api::start_capturing().await?;
-    sign_up(&api, "owner@example.com", "owner password 1").await?;
-    let token = emailed_token(&captured, "owner@example.com", 0).await?;
-    api.ok("/v1/auth/email/verify", &json!({ "token": token }), None)
-        .await?;
-    let session = login(&api, "owner@example.com", "owner password 1").await?;
-    let owner = api.current_identity(&session).await?;
+    let created = sign_up(&api, "owner@example.com", "owner password 1").await?;
+    let session = field(&created, "access_token")?.to_string();
+    let owner = field(&created, "identity_id")?.to_string();
 
     let prefix = "/v1/credentials/email/register";
     register(
@@ -112,65 +45,28 @@ async fn added_email_needs_its_link_and_then_blocks_sign_up() -> TestResult {
     assert!(login(&api, "second@example.com", "second password 2")
         .await
         .is_err());
-    let token = emailed_token(&captured, "second@example.com", 0).await?;
+    let token = nth_token(&captured, "second@example.com", 0).await?;
     api.ok("/v1/auth/email/verify", &json!({ "token": token }), None)
         .await?;
     let second = login(&api, "second@example.com", "second password 2").await?;
     assert_eq!(api.current_identity(&second).await?, owner);
 
-    let start = start_registration("takeover password 3");
-    let body = json!({ "email": "second@example.com", "registration_request": b64(&start.message.serialize()) });
-    let init = api
-        .ok("/v1/identity/email/register/init", &body, None)
-        .await?;
-    let upload = finish_registration(start, "takeover password 3", &init)?;
-    let finish = json!({ "email": "second@example.com", "registration_upload": b64(&upload) });
-    let (code, _) = api
-        .post("/v1/identity/email/register/finish", &finish, None)
-        .await;
-    assert_eq!(code, StatusCode::CONFLICT);
+    // A sign-up for the added address is answered like any other and only
+    // emails the owner a notice.
+    let (code, answer) = start_sign_up(&api, "second@example.com", "takeover password 3").await?;
+    assert_eq!(
+        (code, answer),
+        (StatusCode::ACCEPTED, json!({ "status": "accepted" }))
+    );
+    let sent = captured.wait_for("second@example.com", 2, WAIT).await;
+    let notice = sent.get(1).ok_or("no account-exists notice")?;
+    assert_eq!(notice.subject, "You already have a zID account");
+    assert!(!notice.text.contains("token="), "{}", notice.text);
+    assert!(login(&api, "second@example.com", "takeover password 3")
+        .await
+        .is_err());
     let still = login(&api, "second@example.com", "second password 2").await?;
     assert_eq!(api.current_identity(&still).await?, owner);
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn concurrent_sign_ups_for_one_address_have_one_winner() -> TestResult {
-    let api = std::sync::Arc::new(Api::start().await?);
-    let mut finishes = Vec::new();
-    for i in 0..5 {
-        let password = format!("racer password {i}");
-        let start = start_registration(&password);
-        let body = json!({ "email": "race@example.com", "registration_request": b64(&start.message.serialize()) });
-        let init = api
-            .ok("/v1/identity/email/register/init", &body, None)
-            .await?;
-        let upload = finish_registration(start, &password, &init)?;
-        finishes.push((
-            password,
-            json!({ "email": "race@example.com", "registration_upload": b64(&upload) }),
-        ));
-    }
-    let mut tasks = tokio::task::JoinSet::new();
-    for (password, body) in finishes {
-        let api = std::sync::Arc::clone(&api);
-        tasks.spawn(async move {
-            let (code, _) = api
-                .post("/v1/identity/email/register/finish", &body, None)
-                .await;
-            (code, password)
-        });
-    }
-    let (mut winners, mut conflicts) = (Vec::new(), 0);
-    while let Some(joined) = tasks.join_next().await {
-        match joined? {
-            (StatusCode::OK, password) => winners.push(password),
-            (StatusCode::CONFLICT, _) => conflicts += 1,
-            (code, _) => return Err(format!("unexpected sign-up status {code}").into()),
-        }
-    }
-    assert_eq!((winners.len(), conflicts), (1, 4));
-    login(&api, "race@example.com", &winners[0]).await?;
     Ok(())
 }
 
@@ -334,14 +230,17 @@ async fn reset_email_is_sent_before_the_equal_reply() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn server_without_email_key_starts_and_reports_it() -> TestResult {
-    let api =
-        Api::start_with_email(EmailConfig::with_provider(EmailProvider::NotConfigured)).await?;
+    let mut email = EmailConfig::with_provider(EmailProvider::NotConfigured);
+    email.min_reply = FAST_REPLY;
+    let api = Api::start_with_email(email).await?;
     let (code, ready) = api.get("/ready", None).await;
     assert_eq!(
         (code, ready["email"].clone()),
         (StatusCode::OK, json!("not_configured"))
     );
-    sign_up(&api, "no.key@example.com", "still works 1").await?;
+    // Sign-up still answers; without email its link cannot arrive.
+    let (code, _) = start_sign_up(&api, "no.key@example.com", "still works 1").await?;
+    assert_eq!(code, StatusCode::ACCEPTED);
     let body = json!({ "email": "no.key@example.com" });
     let (code, _) = api
         .post("/v1/auth/password/reset/request", &body, None)
