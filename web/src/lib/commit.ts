@@ -53,6 +53,27 @@ export function resolveBuildCommit(env: BuildEnv, git: GitRunner): BuildCommit {
   return { sha, repoUrl }
 }
 
+/** Name of the file CI writes next to vite.config.ts before a Vercel deploy. */
+export const BUILD_COMMIT_FILE = '.build-commit'
+
+const BUILD_COMMIT_KEYS = new Set(['GITHUB_SHA', 'GITHUB_REPOSITORY'])
+
+/**
+ * Reads the KEY=VALUE lines of BUILD_COMMIT_FILE. Vercel does not pass the
+ * CLI's --build-env values into the Dockerfile.vercel build, so CI writes the
+ * commit into the uploaded files instead. Only GITHUB_SHA and
+ * GITHUB_REPOSITORY are read; anything else is ignored.
+ */
+export function parseBuildCommitFile(text: string | null): BuildEnv {
+  const env: Record<string, string> = {}
+  for (const line of text?.split('\n') ?? []) {
+    const eq = line.indexOf('=')
+    const key = line.slice(0, eq).trim()
+    if (eq > 0 && BUILD_COMMIT_KEYS.has(key)) env[key] = line.slice(eq + 1).trim()
+  }
+  return env
+}
+
 /** The link to the commit on GitHub, or null when the repo is unknown. */
 export function commitUrl({ sha, repoUrl }: BuildCommit): string | null {
   return sha && repoUrl ? `${repoUrl}/commit/${sha}` : null

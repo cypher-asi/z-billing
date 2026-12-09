@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { CommitLink } from '@/components/CommitLink'
-import { githubRepoUrl, normalizeSha, resolveBuildCommit, type BuildCommit, type GitRunner } from './commit'
+import { githubRepoUrl, normalizeSha, parseBuildCommitFile, resolveBuildCommit, type BuildCommit, type GitRunner } from './commit'
 
 const SHA = '0123456789abcdef0123456789abcdef01234567'
 const OTHER = 'fedcba9876543210fedcba9876543210fedcba98'
@@ -51,6 +51,13 @@ describe('build commit', () => {
 
   it('is a dev build when no sha is available', () => {
     expect(resolveBuildCommit({ VERCEL_GIT_COMMIT_SHA: '' }, noGit)).toEqual({ sha: null, repoUrl: null })
+  })
+
+  it('reads GITHUB_SHA and GITHUB_REPOSITORY from the build commit file', () => {
+    const env = parseBuildCommitFile(`GITHUB_SHA=${SHA}\nGITHUB_REPOSITORY= cypher-asi/zauth\r\nPATH=/evil\n=x\nnoise\n`)
+    expect(env).toEqual({ GITHUB_SHA: SHA, GITHUB_REPOSITORY: 'cypher-asi/zauth' })
+    expect(resolveBuildCommit({ ...{ GITHUB_SHA: OTHER }, ...env }, noGit)).toEqual({ sha: SHA, repoUrl: REPO })
+    expect(parseBuildCommitFile(null)).toEqual({})
   })
 })
 
