@@ -10,6 +10,10 @@
 //! - Attach-email tokens are also indexed per identity
 //!   ([`PendingEmailAttachment`]); a password reset or change deletes every
 //!   one of them, so a link requested before it no longer redeems.
+//! - Issuing claims the latest-token slot with a compare-and-swap, so of
+//!   racing requests within the cooldown exactly one sends an email; each
+//!   address also receives at most [`EMAIL_TOKEN_DAILY_CAP`] emails of one
+//!   purpose per day.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -22,6 +26,10 @@ pub const RESET_TOKEN_TTL_SECS: u64 = 30 * 60;
 
 /// Minimum time between two emails of one purpose to one address.
 pub const EMAIL_TOKEN_COOLDOWN_SECS: u64 = 60;
+
+/// Most emails of one purpose one address receives per day, whatever the
+/// identity or the client asking.
+pub const EMAIL_TOKEN_DAILY_CAP: u32 = 10;
 
 /// What a token authorizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

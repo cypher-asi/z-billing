@@ -1,10 +1,16 @@
-//! Login attempt limits per email address and per account, with backoff.
+//! Login attempt limits per email address and per account, with backoff,
+//! counted separately for each client IP bucket.
 //!
 //! # Invariants
 //!
 //! - Every OPAQUE login start counts as one attempt: the start response alone
 //!   lets a client test one password guess offline, so counting only failed
 //!   finishes would not limit guessing. A successful login clears the count.
+//! - Attempts are keyed by subject *and* client bucket ([`LoginKey`], see
+//!   [`crate::client_bucket`]). A stranger's attempts therefore lock only
+//!   their own bucket and can never lock the owner out from another network.
+//!   Guessing from many buckets is bounded by the per-IP endpoint limit and
+//!   this backoff in each bucket.
 //! - After `free_attempts` attempts without success the key is locked for
 //!   `base_lock_secs`, doubling with each further attempt up to
 //!   `max_lock_secs`. A locked key admits nothing until the lock ends.
@@ -149,7 +155,15 @@ pub enum LoginSubject<'a> {
     NoAccount(&'a str),
 }
 
-impl LoginSubject<'_> {
+impl<'a> LoginSubject<'a> {
+    /// This subject as seen from the client IP bucket `client`.
+    pub const fn from_client(self, client: &'a str) -> LoginKey<'a> {
+        LoginKey {
+            subject: self,
+            client,
+        }
+    }
+
     fn key(&self) -> String {
         match self {
             LoginSubject::Email(email) => format!("email:{email}"),
@@ -166,6 +180,21 @@ impl LoginSubject<'_> {
     }
 }
 
+/// What attempts are counted against: a subject from one client IP bucket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoginKey<'a> {
+    /// The address or account.
+    pub subject: LoginSubject<'a>,
+    /// The client's IP bucket ([`crate::client_bucket`]).
+    pub client: &'a str,
+}
+
+impl LoginKey<'_> {
+    fn storage_key(&self) -> String {
+        format!("{}@{}", self.subject.key(), self.client)
+    }
+}
+
 /// Per-email and per-account login attempt limits in shared storage.
 pub struct LoginLimiter<'a, S> {
     storage: &'a S,
@@ -178,15 +207,15 @@ impl<'a, S: Storage> LoginLimiter<'a, S> {
         Self { storage, config }
     }
 
-    /// Count one attempt against `subject` unless it is locked.
-    pub async fn admit(&self, subject: LoginSubject<'_>, now: u64) -> Result<Admission> {
+    /// Count one attempt against `key` unless it is locked.
+    pub async fn admit(&self, key: LoginKey<'_>, now: u64) -> Result<Admission> {
         let config = self.config;
-        let backoff = subject.backoff(config);
+        let backoff = key.subject.backoff(config);
         let mut locked_for = None;
         update(
             self.storage,
             CF_LOGIN_ATTEMPTS,
-            &subject.key(),
+            &key.storage_key(),
             |current: Option<&LoginAttempts>| {
                 locked_for = None;
                 if let Some(retry) = current.and_then(|c| c.retry_after(now)) {
@@ -203,18 +232,18 @@ impl<'a, S: Storage> LoginLimiter<'a, S> {
         })
     }
 
-    /// Forget the attempts of `subject` (after a successful login).
-    pub async fn clear(&self, subject: LoginSubject<'_>) -> Result<()> {
+    /// Forget the attempts of `key` (after a successful login).
+    pub async fn clear(&self, key: LoginKey<'_>) -> Result<()> {
         self.storage
-            .delete(CF_LOGIN_ATTEMPTS, &subject.key())
+            .delete(CF_LOGIN_ATTEMPTS, &key.storage_key())
             .await
             .map_err(crate::stored_counter::storage_error)
     }
 
-    /// Attempts currently stored for `subject` (for tests and diagnostics).
-    pub async fn attempts(&self, subject: LoginSubject<'_>) -> Result<Option<LoginAttempts>> {
+    /// Attempts currently stored for `key` (for tests and diagnostics).
+    pub async fn attempts(&self, key: LoginKey<'_>) -> Result<Option<LoginAttempts>> {
         self.storage
-            .get(CF_LOGIN_ATTEMPTS, &subject.key())
+            .get(CF_LOGIN_ATTEMPTS, &key.storage_key())
             .await
             .map_err(crate::stored_counter::storage_error)
     }

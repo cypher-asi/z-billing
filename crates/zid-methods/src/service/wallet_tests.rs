@@ -313,20 +313,39 @@ async fn link_nonce_is_bound_to_purpose_and_identity() {
     assert_eq!(signed_in.unwrap(), owner_identity);
 }
 
+/// Nonces are issued alike for linked and unlinked wallets, so the
+/// unauthenticated nonce endpoint does not reveal which wallets have
+/// accounts; the signed proof is refused instead.
 #[tokio::test]
-async fn linked_wallet_cannot_get_sign_up_or_link_nonces() {
+async fn linked_wallet_gets_nonces_but_cannot_sign_up_or_link_again() {
     let service = service();
     let wallet = TestWallet::new(14);
     let identity_id = sign_up(&service, &wallet).await;
+    let unlinked = TestWallet::new(17);
+    let (linked_nonce, unlinked_nonce) = (
+        service
+            .issue_wallet_nonce(request(&wallet, WalletNoncePurpose::SignUp))
+            .await,
+        service
+            .issue_wallet_nonce(request(&unlinked, WalletNoncePurpose::SignUp))
+            .await,
+    );
+    let challenge = linked_nonce.unwrap();
+    assert!(unlinked_nonce.is_ok());
     let sign_up_again = service
-        .issue_wallet_nonce(request(&wallet, WalletNoncePurpose::SignUp))
+        .sign_up_with_wallet(wallet.prove(&challenge.message), None)
         .await;
     assert!(sign_up_again.is_err());
+
     let link_request = WalletNonceRequest {
         identity_id: Some(identity_id),
         ..request(&wallet, WalletNoncePurpose::Link)
     };
-    assert!(service.issue_wallet_nonce(link_request).await.is_err());
+    let challenge = nonce(&service, link_request).await;
+    let link_again = service
+        .link_wallet(identity_id, wallet.prove(&challenge.message))
+        .await;
+    assert!(link_again.is_err());
 }
 
 #[tokio::test]

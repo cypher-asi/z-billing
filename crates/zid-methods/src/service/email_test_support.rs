@@ -117,29 +117,55 @@ pub(super) async fn verified_sign_up(service: &Service, email: &str, password: &
 
 /// Whether `password` logs in as `email`; returns the identity if so.
 pub(super) async fn login(service: &Service, email: &str, password: &str) -> Option<Uuid> {
-    let mut rng = rand::rngs::OsRng;
-    let start = ClientLogin::<ZeroAuthOpaque>::start(&mut rng, password.as_bytes()).unwrap();
-    let init = service
-        .email_login_init(EmailLoginInitRequest {
-            email: email.to_string(),
-            credential_request: start.message.serialize().to_vec(),
-        })
+    let (login_state_id, finalization) = start_login(service, email, password, TEST_CLIENT_IP)
         .await
         .unwrap();
-    let response = serde_json::from_slice(&init.credential_response).unwrap();
-    let finish = start
-        .state
-        .finish(
-            &mut rng,
-            password.as_bytes(),
-            response,
-            ClientLoginFinishParameters::default(),
-        )
-        .ok()?;
-    let finalization = finish.message.serialize();
     let credential = service
-        .finish_opaque_login(init.login_state_id, &finalization)
+        .finish_opaque_login(login_state_id, &finalization?)
         .await
         .ok()?;
     Some(credential.identity_id)
+}
+
+/// Login step 1 for `email` from `ip`, and the client's finalization with
+/// `password`: `None` when the client cannot finish (wrong password, or
+/// the server answered without the password file).
+pub(super) async fn start_login(
+    service: &Service,
+    email: &str,
+    password: &str,
+    ip: &str,
+) -> crate::Result<(Uuid, Option<Vec<u8>>)> {
+    let mut rng = rand::rngs::OsRng;
+    let start = ClientLogin::<ZeroAuthOpaque>::start(&mut rng, password.as_bytes()).unwrap();
+    let request = EmailLoginInitRequest {
+        email: email.to_string(),
+        credential_request: start.message.serialize().to_vec(),
+    };
+    let init = service.email_login_init(request, ip).await?;
+    let response = serde_json::from_slice(&init.credential_response).unwrap();
+    let params = ClientLoginFinishParameters::default();
+    let finish = start
+        .state
+        .finish(&mut rng, password.as_bytes(), response, params);
+    let finalization = finish.ok().map(|f| f.message.serialize().to_vec());
+    Ok((init.login_state_id, finalization))
+}
+
+/// Client IP the tests act from.
+pub(super) const TEST_CLIENT_IP: &str = "203.0.113.7";
+
+/// Finish a password reset as the server does (prepare, then apply);
+/// returns the identity.
+pub(super) async fn finish_reset(
+    service: &Service,
+    token: &str,
+    upload: &[u8],
+) -> crate::Result<Uuid> {
+    let update = service.password_reset_prepare(token, upload).await?;
+    let identity_id = update.identity_id();
+    service
+        .apply_password_update(update, TEST_CLIENT_IP)
+        .await?;
+    Ok(identity_id)
 }
