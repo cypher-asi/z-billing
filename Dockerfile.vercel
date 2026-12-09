@@ -23,10 +23,45 @@
 # TLS is rustls throughout, so no OpenSSL headers either. It refuses to start
 # without DATABASE_URL.
 #
+# The image also carries the web app (web/), which zid-server serves at / on
+# the same origin as the API (WEB_APP_DIR, see crates/zid-server/src/web_app.rs):
+# one service, no CORS, no vercel.json or dashboard change. Its crypto module
+# (crates/zid-web) is built to WebAssembly here because Vercel's own build
+# image has no Rust toolchain.
+
 # Base images are pinned by the digest of their multi-arch index; the tag is
 # kept for readability only (Docker resolves the digest). To update one:
 #   docker buildx imagetools inspect rust:1-bookworm   ("Digest:" line)
 
+# --- Web app crypto module: crates/zid-web -> WebAssembly + JS glue ---------
+FROM rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS wasm
+# Must equal the exact wasm-bindgen version pinned in crates/zid-web/Cargo.toml.
+# The release binary is x86_64 (Vercel builds on x86_64); checksum-verified.
+ARG WASM_BINDGEN_VERSION=0.2.108
+ARG WASM_BINDGEN_SHA256=d15d7e476feec78d0ec9edc27b8f77279ec7a3e6227756e7036e5cd2066800f4
+RUN rustup target add wasm32-unknown-unknown \
+    && name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl" \
+    && curl -sSfL -o /tmp/wasm-bindgen.tar.gz \
+        "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/${name}.tar.gz" \
+    && echo "${WASM_BINDGEN_SHA256}  /tmp/wasm-bindgen.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/wasm-bindgen.tar.gz -C /tmp \
+    && mv "/tmp/${name}/wasm-bindgen" /usr/local/bin/wasm-bindgen
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked -p zid-web --target wasm32-unknown-unknown \
+    && wasm-bindgen --target web --out-dir /pkg \
+        target/wasm32-unknown-unknown/release/zid_web.wasm
+
+# --- Web app: web/ -> static files ------------------------------------------
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+COPY --from=wasm /pkg ./src/wasm/pkg
+RUN npm run build
+
+# --- zid-server --------------------------------------------------------------
 FROM rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS builder
 WORKDIR /src
 COPY . .
@@ -41,6 +76,7 @@ RUN apt-get update \
     && useradd --system --uid 10001 --gid zid --no-create-home \
         --home-dir /nonexistent --shell /usr/sbin/nologin zid
 COPY --from=builder /usr/local/bin/zid-server /usr/local/bin/zid-server
+COPY --from=web /web/dist /app/web
 WORKDIR /app
 # The server runs as the unprivileged zid user (numeric, so runtimes that
 # enforce non-root can check it) and binds 0.0.0.0:$PORT. PORT is 8080: an
@@ -56,6 +92,7 @@ ENV PORT=8080 \
     INTEGRATIONS_ENABLED=false \
     CLIENT_IP_HEADER=x-vercel-forwarded-for \
     RUN_MODE=prod \
+    WEB_APP_DIR=/app/web \
     RUST_LOG=zid_server=info,tower_http=info
 EXPOSE 8080
 USER 10001:10001
