@@ -122,6 +122,60 @@ pub struct Namespace {
     pub active: bool,
 }
 
+impl Namespace {
+    /// The record a deleted namespace leaves in `CF_NAMESPACES`, so its ID
+    /// is never handed out again (tokens issued for it may still be live).
+    ///
+    /// Records are bincode, which cannot grow a field without a migration,
+    /// so a tombstone is a regular record with a nil owner (no identity has
+    /// the nil ID), an empty name and `active: false`. Readers that only
+    /// look at `active` therefore treat it as an inactive namespace.
+    pub fn tombstone(namespace_id: Uuid, created_at: u64) -> Self {
+        Self {
+            namespace_id,
+            name: String::new(),
+            created_at,
+            owner_identity_id: Uuid::nil(),
+            active: false,
+        }
+    }
+
+    /// Whether this record is the tombstone of a deleted namespace.
+    pub fn is_deleted(&self) -> bool {
+        self.owner_identity_id.is_nil()
+    }
+
+    /// Whether this is an identity's personal namespace (its ID is the
+    /// owner's identity ID). Personal namespaces cannot be deleted or
+    /// deactivated.
+    pub fn is_personal(&self) -> bool {
+        self.namespace_id == self.owner_identity_id
+    }
+}
+
+/// A pending invitation to join a namespace, stored under
+/// `(identity_id, namespace_id)`. The membership is only created when the
+/// invitee accepts, so nobody is made a member without consent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamespaceInvite {
+    pub namespace_id: Uuid,
+    pub identity_id: Uuid,
+    pub role: NamespaceRole,
+    /// Identity that sent the invite; it must still be allowed to grant
+    /// `role` when the invite is accepted.
+    pub invited_by: Uuid,
+    pub created_at: u64,
+    /// Unix seconds after which the invite can no longer be accepted.
+    pub expires_at: u64,
+}
+
+impl NamespaceInvite {
+    /// Whether the invite can no longer be accepted at `now`.
+    pub fn is_expired(&self, now: u64) -> bool {
+        now >= self.expires_at
+    }
+}
+
 /// Namespace role
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,10 +330,10 @@ pub struct RevocationEvent {
 // Namespace Management Request/Response Types
 // ============================================================================
 
-/// Request to create a namespace
+/// Request to create a namespace. The namespace ID is always chosen by the
+/// server, so a client can neither probe nor squat on an ID.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateNamespaceRequest {
-    pub namespace_id: Uuid,
     pub name: String,
     pub owner_identity_id: Uuid,
 }

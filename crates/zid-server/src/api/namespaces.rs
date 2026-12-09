@@ -27,7 +27,10 @@ use super::helpers::format_timestamp_rfc3339;
 
 #[derive(Debug, Deserialize)]
 pub struct CreateNamespaceRequest {
-    pub namespace_id: Option<Uuid>,
+    /// No longer accepted: namespace IDs are chosen by the server. Read
+    /// only to answer 400 instead of silently ignoring it.
+    #[serde(default)]
+    pub namespace_id: Option<serde::de::IgnoredAny>,
     pub name: String,
 }
 
@@ -48,12 +51,6 @@ pub struct ListNamespacesResponse {
 #[derive(Debug, Deserialize)]
 pub struct UpdateNamespaceRequest {
     pub name: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct AddMemberRequest {
-    pub identity_id: Uuid,
-    pub role: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,7 +75,7 @@ pub struct ListMembersResponse {
 // Helper Functions
 // ============================================================================
 
-fn parse_role(role_str: &str) -> Result<NamespaceRole, ApiError> {
+pub(super) fn parse_role(role_str: &str) -> Result<NamespaceRole, ApiError> {
     match role_str.to_lowercase().as_str() {
         "owner" => Ok(NamespaceRole::Owner),
         "admin" => Ok(NamespaceRole::Admin),
@@ -90,7 +87,7 @@ fn parse_role(role_str: &str) -> Result<NamespaceRole, ApiError> {
     }
 }
 
-fn role_to_string(role: NamespaceRole) -> String {
+pub(super) fn role_to_string(role: NamespaceRole) -> String {
     match role {
         NamespaceRole::Owner => "owner".to_string(),
         NamespaceRole::Admin => "admin".to_string(),
@@ -109,12 +106,16 @@ pub async fn create_namespace(
     Json(req): Json<CreateNamespaceRequest>,
 ) -> Result<(StatusCode, Json<NamespaceResponse>), ApiError> {
     let owner_identity_id = auth.claims.identity_id()?;
+    if req.namespace_id.is_some() {
+        return Err(ApiError::InvalidRequest(
+            "namespace_id is chosen by the server; omit it".to_string(),
+        ));
+    }
     ensure_max_len("name", &req.name, MAX_NAME_LENGTH)?;
-    let namespace_id = req.namespace_id.unwrap_or_else(Uuid::new_v4);
 
     let namespace = state
         .identity_service
-        .create_namespace(namespace_id, req.name, owner_identity_id)
+        .create_namespace(req.name, owner_identity_id)
         .await
         .map_svc_err()?;
 
@@ -171,22 +172,11 @@ pub async fn get_namespace(
 ) -> Result<Json<NamespaceResponse>, ApiError> {
     let requester_id = auth.claims.identity_id()?;
 
-    // Verify requester is a member
-    let membership = state
-        .identity_service
-        .get_namespace_membership(requester_id, namespace_id)
-        .await
-        .map_svc_err()?;
-
-    if membership.is_none() {
-        return Err(ApiError::Forbidden(
-            "Not a member of this namespace".to_string(),
-        ));
-    }
-
+    // Not found unless the requester is a member: the same answer for a
+    // namespace that does not exist.
     let namespace = state
         .identity_service
-        .get_namespace(namespace_id)
+        .get_namespace_as_member(namespace_id, requester_id)
         .await
         .map_svc_err()?;
 
@@ -314,35 +304,6 @@ pub async fn list_members(
     }))
 }
 
-/// POST /v1/namespaces/:namespace_id/members - Add member to namespace
-pub async fn add_member(
-    State(state): State<Arc<AppState>>,
-    Path(namespace_id): Path<Uuid>,
-    auth: AuthenticatedUser,
-    Json(req): Json<AddMemberRequest>,
-) -> Result<(StatusCode, Json<MemberResponse>), ApiError> {
-    let requester_id = auth.claims.identity_id()?;
-    let role = parse_role(&req.role)?;
-
-    let membership = state
-        .identity_service
-        .add_namespace_member(namespace_id, req.identity_id, role, requester_id)
-        .await
-        .map_svc_err()?;
-
-    let joined_at = format_timestamp_rfc3339(membership.joined_at)?;
-
-    Ok((
-        StatusCode::CREATED,
-        Json(MemberResponse {
-            identity_id: membership.identity_id,
-            namespace_id: membership.namespace_id,
-            role: role_to_string(membership.role),
-            joined_at,
-        }),
-    ))
-}
-
 /// Path parameters for member operations
 #[derive(Debug, Deserialize)]
 pub struct MemberPathParams {
@@ -391,4 +352,23 @@ pub async fn remove_member(
         .map_svc_err()?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 9b: a client-sent namespace ID is noticed (and answered 400 by the
+    /// handler) rather than silently replaced.
+    #[test]
+    fn create_request_notices_a_client_namespace_id() {
+        let with_id: CreateNamespaceRequest = serde_json::from_str(
+            r#"{"name":"team","namespace_id":"6f9619ff-8b86-d011-b42d-00cf4fc964ff"}"#,
+        )
+        .unwrap();
+        let without: CreateNamespaceRequest = serde_json::from_str(r#"{"name":"team"}"#).unwrap();
+
+        assert!(with_id.namespace_id.is_some());
+        assert!(without.namespace_id.is_none());
+    }
 }

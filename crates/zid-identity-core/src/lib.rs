@@ -21,7 +21,7 @@ pub use managed_keys::{ManagedIdentityKey, ManagedKeyring};
 pub use service::{
     CreateManagedIdentityRequest, CreateManagedIdentityResponse, IdentityCoreService,
     ManagedKeyMigrationReport, TierStatusResponse, UpgradeIdentityRequest, UpgradeIdentityResponse,
-    REAUTH_MAX_AGE_SECS,
+    NAMESPACE_INVITE_TTL_SECS, REAUTH_MAX_AGE_SECS,
 };
 pub use traits::{
     CreateManagedIdentityParams, CreateManagedIdentityResult, EventPublisher, IdentityCore,

@@ -8,7 +8,8 @@ use zid_crypto::{
 };
 use zid_policy::PolicyEngineImpl;
 use zid_storage::{
-    EncryptedStorage, Storage, CF_IDENTITY_UPGRADES, CF_MACHINE_KEYS, CF_MANAGED_IDENTITY_KEYS,
+    EncryptedStorage, Storage, CF_IDENTITIES, CF_IDENTITY_UPGRADES, CF_MACHINE_KEYS,
+    CF_MANAGED_IDENTITY_KEYS,
 };
 
 use super::*;
@@ -262,4 +263,60 @@ async fn tier_status_offers_the_upgrade_only_to_managed_identities() {
     let status = service.get_tier_status(id, 1).await.unwrap();
     assert_eq!(status.tier, IdentityTier::SelfSovereign);
     assert!(!status.can_upgrade);
+}
+
+/// L13: a freeze landing between the upgrade's read and its commit
+/// survives; the upgrade fails and writes nothing.
+#[tokio::test]
+async fn freeze_between_read_and_commit_survives_the_upgrade() {
+    let (service, storage) = service();
+    let stale = managed_identity(&service, &storage).await;
+    let id = stale.identity_id;
+    let (request, _) = upgrade_request(id);
+    let record = upgrade_record(&stale, &request, vec![0; 64]);
+    let frozen = Identity {
+        status: IdentityStatus::Frozen,
+        frozen_reason: Some("concurrent".to_string()),
+        ..stale.clone()
+    };
+    storage.put(CF_IDENTITIES, &id, &frozen).await.unwrap();
+
+    let result = service.commit_upgrade(stale, &request, &record).await;
+
+    assert!(matches!(
+        result,
+        Err(IdentityCoreError::ConcurrentUpdate { id: i, .. }) if i == id
+    ));
+    let identity = service.get_identity_internal(id).await.unwrap();
+    assert_eq!(identity.status, IdentityStatus::Frozen);
+    assert_eq!(identity.tier, IdentityTier::Managed);
+    assert!(managed_key_record(&storage, id).await.is_some());
+    let stored: Option<IdentityUpgradeRecord> =
+        storage.get(CF_IDENTITY_UPGRADES, &id).await.unwrap();
+    assert!(stored.is_none());
+}
+
+/// When the batch after the identity swap fails, the identity is put back.
+#[tokio::test]
+async fn failed_upgrade_batch_restores_the_identity() {
+    let (service, storage) = service();
+    let before = managed_identity(&service, &storage).await;
+    let id = before.identity_id;
+    let (request, _) = upgrade_request(id);
+    let record = upgrade_record(&before, &request, vec![0; 64]);
+    let machine = &request.machine_key;
+    storage
+        .put(CF_MACHINE_KEYS, &machine.machine_id, machine)
+        .await
+        .unwrap();
+
+    let result = service
+        .commit_upgrade(before.clone(), &request, &record)
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(IdentityCoreError::MachineAlreadyExists(m)) if m == machine.machine_id
+    ));
+    assert_untouched(&service, &storage, &before).await;
 }
