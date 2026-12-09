@@ -97,4 +97,4 @@ fn unix_now() -> u64 {
 
 #[cfg(test)]
 #[path = "key_migration_tests.rs"]
-pub(crate) mod tests;
+mod tests;

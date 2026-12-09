@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
@@ -36,6 +37,11 @@ export function EmailSignInForm({ onSignedIn }: { onSignedIn: () => void }) {
       <Button type="submit" block busy={busy} disabled={!email || !password}>
         {busy ? 'Signing in…' : 'Sign in'}
       </Button>
+      <p className="muted small spaced-top">
+        <Link to="/forgot-password" state={{ email: email.trim() }}>
+          Forgot your password?
+        </Link>
+      </p>
     </form>
   )
 }
