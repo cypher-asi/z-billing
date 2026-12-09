@@ -51,7 +51,8 @@ where
 
     /// Password reset step 2: use up the token and install the new password
     /// file. Proves control of the mailbox, so it also verifies the address.
-    /// Returns the identity, whose sessions the caller must revoke.
+    /// Unredeemed attach-email links of the identity stop working. Returns
+    /// the identity, whose sessions the caller must revoke.
     pub async fn password_reset_finish(
         &self,
         token: &str,
@@ -69,6 +70,7 @@ where
         })
         .await?;
         self.mark_email_link_verified(identity_id, email).await?;
+        self.revoke_pending_email_attachments(identity_id).await?;
         // A new password makes earlier guesses moot; unlock the owner.
         self.clear_login_attempts(email, identity_id).await?;
         info!(identity_id = %identity_id, "Password reset");
@@ -103,7 +105,8 @@ where
     }
 
     /// Change password step 2: the login finalisation proves the current
-    /// password, then the new password file replaces the old one. The caller
+    /// password, then the new password file replaces the old one and the
+    /// identity's unredeemed attach-email links stop working. The caller
     /// must revoke the identity's sessions.
     pub async fn change_password_finish(
         &self,
@@ -125,6 +128,7 @@ where
             AuthMethodsError::InvalidEmailToken => AuthMethodsError::InvalidCredentials,
             e => e,
         })?;
+        self.revoke_pending_email_attachments(identity_id).await?;
         info!(identity_id = %identity_id, "Password changed");
         Ok(())
     }

@@ -65,15 +65,12 @@ async fn link_email(ctx: &mut Ctx, identity: &SelfCustodyRun) {
                tests/integration/credentials.rs and email_account.rs";
     ctx.report
         .skip("GET /v1/credentials lists the linked email", why);
-    ctx.report.skip(
-        "Email login into the self-custody identity (with machine_id)",
-        why,
-    );
+    ctx.report
+        .skip("Email login into the self-custody identity", why);
 }
 
 async fn email_login(ctx: &Ctx, identity: &SelfCustodyRun, email: &str) -> Result<String> {
-    let machine_id = Some(identity.keys.machine.machine_id);
-    let body = opaque::login(&ctx.api, email, TEST_PASSWORD, machine_id).await?;
+    let body = opaque::login(&ctx.api, email, TEST_PASSWORD).await?;
     let session = Session::from_response(&body)?;
     let me = crate::ctx::identity_of(&ctx.api, &session.access_token).await?;
     if field(&me, "identity_id")? != identity.keys.identity_id.to_string() {

@@ -20,7 +20,11 @@ async fn sign_up(service: &Service, email: &str, password: &str) -> crate::Resul
 }
 
 /// Add `email` from settings; returns the verification token.
-async fn attach(service: &Service, identity_id: Uuid, email: &str) -> Option<IssuedEmailToken> {
+pub(super) async fn attach(
+    service: &Service,
+    identity_id: Uuid,
+    email: &str,
+) -> Option<IssuedEmailToken> {
     let password = "attached password 1";
     let start = start_registration(password);
     let response = service
@@ -47,7 +51,7 @@ async fn attach(service: &Service, identity_id: Uuid, email: &str) -> Option<Iss
 }
 
 /// Let the next token for (purpose, identity, email) be issued now.
-async fn end_cooldown(
+pub(super) async fn end_cooldown(
     storage: &EncryptedStorage,
     purpose: EmailTokenPurpose,
     id: Uuid,
@@ -238,7 +242,7 @@ async fn password_reset_replaces_the_password_and_verifies_the_address() {
 }
 
 /// Change-password round trips with `current` as the old password.
-async fn change_password(
+pub(super) async fn change_password(
     service: &Service,
     id: Uuid,
     current: &str,

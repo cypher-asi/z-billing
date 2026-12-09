@@ -116,13 +116,22 @@ pub(crate) fn accepted() -> (StatusCode, Json<StatusResponse>) {
 }
 
 /// After a password reset or change every session of the identity ends,
-/// so a session an attacker held does not survive the new password.
+/// so a session an attacker held does not survive the new password. The
+/// service already dropped the identity's unredeemed attach-email links;
+/// sweeping again after the sessions end also catches a link issued by a
+/// request that was in flight during the reset.
 async fn revoke_sessions(state: &AppState, identity_id: Uuid) -> Result<(), ApiError> {
     state
         .session_service
         .revoke_all_sessions(identity_id)
         .await
-        .map_svc_err()
+        .map_svc_err()?;
+    state
+        .auth_service
+        .revoke_pending_email_attachments(identity_id)
+        .await
+        .map_svc_err()?;
+    Ok(())
 }
 
 /// POST /v1/auth/email/verify — open a verification link.

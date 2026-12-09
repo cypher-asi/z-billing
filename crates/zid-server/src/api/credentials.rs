@@ -12,7 +12,7 @@ use zid_methods::{
 };
 
 use crate::{
-    api::helpers::{format_timestamp_rfc3339, parse_oauth_provider, require_verified_email},
+    api::helpers::{authorize_new_sign_in_method, format_timestamp_rfc3339, parse_oauth_provider},
     api::wallet_proof::{issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse},
     error::{map_service_error, ApiError},
     extractors::AuthenticatedUser,
@@ -79,7 +79,7 @@ pub async fn add_email_credential_init(
     auth: AuthenticatedUser,
     Json(req): Json<AddEmailCredentialInitRequest>,
 ) -> Result<Json<AddEmailCredentialInitResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
+    let identity_id = authorize_new_sign_in_method(&state, &auth).await?;
 
     tracing::info!(
         identity_id = %identity_id,
@@ -124,7 +124,7 @@ pub async fn add_email_credential_finish(
     Json(req): Json<AddEmailCredentialFinishRequest>,
 ) -> Result<Json<AddCredentialResponse>, ApiError> {
     let started = tokio::time::Instant::now();
-    let identity_id = auth.claims.identity_id()?;
+    let identity_id = authorize_new_sign_in_method(&state, &auth).await?;
 
     tracing::info!(
         identity_id = %identity_id,
@@ -172,8 +172,7 @@ pub async fn initiate_oauth_link(
     auth: AuthenticatedUser,
     Path(provider_str): Path<String>,
 ) -> Result<Json<OAuthInitiateResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
-    require_verified_email(&state, identity_id).await?;
+    let identity_id = authorize_new_sign_in_method(&state, &auth).await?;
     let provider = parse_oauth_provider(&provider_str)?;
 
     let response = state
@@ -196,8 +195,7 @@ pub async fn complete_oauth_link(
     Path(provider_str): Path<String>,
     Json(req): Json<OAuthCompleteRequest>,
 ) -> Result<Json<AddCredentialResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
-    require_verified_email(&state, identity_id).await?;
+    let identity_id = authorize_new_sign_in_method(&state, &auth).await?;
     let provider = parse_oauth_provider(&provider_str)?;
     validate_oauth_callback(&req.code, &req.state, &req.code_verifier)?;
 
@@ -281,8 +279,7 @@ pub async fn wallet_link_nonce(
     auth: AuthenticatedUser,
     Json(body): Json<WalletNonceBody>,
 ) -> Result<Json<WalletNonceResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
-    require_verified_email(&state, identity_id).await?;
+    let identity_id = authorize_new_sign_in_method(&state, &auth).await?;
     issue_nonce(&state, body, WalletNoncePurpose::Link, Some(identity_id)).await
 }
 
@@ -292,8 +289,7 @@ pub async fn add_wallet_credential(
     auth: AuthenticatedUser,
     Json(req): Json<SignedWalletMessage>,
 ) -> Result<Json<AddCredentialResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
-    require_verified_email(&state, identity_id).await?;
+    let identity_id = authorize_new_sign_in_method(&state, &auth).await?;
     let proof = req.into_proof()?;
     let wallet = state
         .auth_service

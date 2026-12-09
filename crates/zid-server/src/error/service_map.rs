@@ -120,6 +120,9 @@ fn oauth(error: &AuthMethodsError) -> Option<ApiError> {
         E::OAuthAccountLinkedElsewhere => {
             conflict("OAuth account already linked to another identity")
         }
+        E::OAuthProviderAlreadyLinked => conflict(
+            "An account is already linked for this provider; remove it before linking another",
+        ),
         E::OAuthLinkRevoked => forbidden("OAuth link has been revoked"),
         E::OAuthNotLinked => not_found("OAuth account not linked to any identity"),
         _ => None,
@@ -208,6 +211,7 @@ fn identity_state(error: &IdentityCoreError) -> Option<ApiError> {
     use IdentityCoreError as E;
     match error {
         E::NotFound(_) => not_found("Identity not found"),
+        E::IdentityAlreadyExists(_) => conflict("Identity already exists"),
         E::IdentityNotActive { .. } => forbidden("Identity is not active"),
         E::IdentityFrozen(_) | E::AlreadyFrozen(_) => Some(ApiError::IdentityFrozen),
         E::NotFrozen(_) => conflict("Identity is not frozen"),
@@ -273,6 +277,7 @@ fn session(error: &SessionError) -> Option<ApiError> {
         E::SessionNotFound(_) => not_found("Session not found"),
         E::IdentityFrozen => Some(ApiError::IdentityFrozen),
         E::MachineRevoked => Some(ApiError::MachineRevoked),
+        E::MachineNotOwned { .. } => not_found("Machine not found"),
         E::IdentityNotActive => forbidden("Identity is not active"),
         E::RefreshTokenReuse { .. } => forbidden(REFRESH_REUSE),
         E::SessionExpired { .. }

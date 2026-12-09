@@ -72,7 +72,7 @@ async fn repeated(ctx: &Ctx, email: &str, first: &Value) -> Result<String> {
 }
 
 async fn no_account_yet(ctx: &Ctx, email: &str) -> Result<String> {
-    match opaque::login(&ctx.api, email, TEST_PASSWORD, None).await {
+    match opaque::login(&ctx.api, email, TEST_PASSWORD).await {
         Ok(body) => bail!("signed in before the link was opened: {}", short(&body)),
         // Only a real rejection counts: the client's OPAQUE finish fails or
         // the server answers 401.

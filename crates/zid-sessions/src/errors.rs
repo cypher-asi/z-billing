@@ -18,6 +18,9 @@ pub enum SessionError {
     #[error("Machine revoked")]
     MachineRevoked,
 
+    #[error("Machine {machine_id} does not belong to identity {identity_id}")]
+    MachineNotOwned { machine_id: Uuid, identity_id: Uuid },
+
     #[error("Token expired")]
     TokenExpired,
 
