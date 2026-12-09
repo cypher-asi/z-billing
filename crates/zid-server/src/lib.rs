@@ -13,6 +13,7 @@ mod extractors;
 mod middleware;
 mod opaque_setup;
 mod request_context;
+mod service_keys;
 mod validation;
 mod wallet_auth_config;
 

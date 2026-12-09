@@ -4,6 +4,7 @@ mod ceremonies;
 mod identity;
 mod machine;
 mod managed;
+mod managed_key_store;
 mod namespace;
 mod recovery;
 mod revocation;
@@ -18,6 +19,7 @@ mod test_support;
 
 // Re-export managed identity types
 pub use managed::{CreateManagedIdentityRequest, CreateManagedIdentityResponse};
+pub use managed_key_store::ManagedKeyMigrationReport;
 
 // Re-export upgrade ceremony types
 pub use upgrade::{TierStatusResponse, UpgradeIdentityRequest, UpgradeIdentityResponse};
@@ -39,6 +41,8 @@ where
     pub(super) policy: Arc<P>,
     pub(super) event_publisher: Arc<E>,
     pub(super) storage: Arc<S>,
+    /// Wrap keys of managed identity signing keys; see [`Self::with_managed_keys`].
+    pub(super) managed_keys: Option<Arc<crate::ManagedKeyring>>,
 }
 
 impl<P, E, S> IdentityCoreService<P, E, S>
@@ -53,7 +57,24 @@ where
             policy,
             event_publisher,
             storage,
+            managed_keys: None,
         }
+    }
+
+    /// Seal managed identity signing keys with `keyring`.
+    ///
+    /// Required before managed identities are created, migrated or asked
+    /// for their signing key; without it those calls fail.
+    pub fn with_managed_keys(mut self, keyring: crate::ManagedKeyring) -> Self {
+        self.managed_keys = Some(Arc::new(keyring));
+        self
+    }
+
+    /// The managed identity keyring, or an error naming the missing setup.
+    pub(super) fn managed_keyring(&self) -> Result<&crate::ManagedKeyring> {
+        self.managed_keys.as_deref().ok_or_else(|| {
+            IdentityCoreError::Other("managed identity keyring is not configured".to_string())
+        })
     }
 
     /// List active machines for an identity
@@ -151,7 +172,6 @@ where
         batch: &mut dyn zid_storage::Batch,
     ) -> Result<crate::traits::CreateManagedIdentityResult> {
         let request = CreateManagedIdentityRequest {
-            service_master_key: params.service_master_key,
             method_type: params.method_type,
             namespace_name: params.namespace_name,
         };

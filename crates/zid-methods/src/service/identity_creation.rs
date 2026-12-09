@@ -207,7 +207,6 @@ where
     ) -> Result<(Box<dyn Batch>, CreateManagedIdentityResult)> {
         let mut batch = self.storage.batch();
         let params = CreateManagedIdentityParams {
-            service_master_key: *self.service_master_key,
             method_type: method_type.to_string(),
             namespace_name,
         };

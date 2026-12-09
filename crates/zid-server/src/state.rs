@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use std::sync::Arc;
 use zid_identity_core::IdentityCoreService;
@@ -8,10 +8,11 @@ use zid_policy::PolicyEngineImpl;
 use zid_sessions::{NoOpEventPublisher, SessionService};
 #[cfg(feature = "rocksdb")]
 use zid_storage::RocksDbStorage;
-use zid_storage::{AnyStorage, EncryptedStorage, StorageCipher};
+use zid_storage::{AnyStorage, EncryptedStorage};
 
 use crate::config::{Config, StorageConfig};
 use crate::opaque_setup::load_or_generate_opaque_setup;
+use crate::service_keys::ServiceKeys;
 
 /// No-op event publisher for identity core (we'll use integrations for real events)
 #[derive(Clone)]
@@ -56,7 +57,7 @@ pub struct AppState {
 pub async fn open_storage(config: &Config) -> Result<AnyStorage> {
     let storage = match &config.storage {
         StorageConfig::Postgres(postgres) => {
-            let cipher = StorageCipher::from_master_key(&config.service_master_key)?;
+            let cipher = ServiceKeys::new(&config.service_master_key).storage_cipher()?;
             AnyStorage::Encrypted(EncryptedStorage::postgres(postgres, cipher).await?)
         }
         #[cfg(feature = "rocksdb")]
@@ -94,25 +95,34 @@ fn oauth_configs(config: &Config) -> zid_methods::OAuthConfigs {
 
 impl AppState {
     pub async fn new(config: Config) -> Result<Self> {
+        let keys = ServiceKeys::new(&config.service_master_key);
         let storage = Arc::new(open_storage(&config).await?);
 
         let policy_engine = init_policy_engine(&storage).await;
 
-        let identity_service = Arc::new(IdentityCoreService::new(
-            policy_engine.clone(),
-            Arc::new(IdentityNoOpPublisher),
-            storage.clone(),
-        ));
+        let identity_service = Arc::new(
+            IdentityCoreService::new(
+                policy_engine.clone(),
+                Arc::new(IdentityNoOpPublisher),
+                storage.clone(),
+            )
+            .with_managed_keys(keys.managed_identity_keyring()?),
+        );
 
+        let opaque_kek = keys.opaque_setup_kek()?;
         let opaque_server_setup =
-            load_or_generate_opaque_setup(storage.as_ref(), &config.service_master_key).await?;
+            load_or_generate_opaque_setup(storage.as_ref(), &opaque_kek).await?;
+        // After the setup: it is the first read, and names a wrong master key.
+        identity_service
+            .migrate_managed_identity_keys()
+            .await
+            .context("migrating managed identity keys")?;
 
         let auth_service = Arc::new(
             AuthMethodsService::with_oauth_configs(
                 identity_service.clone(),
                 policy_engine.clone(),
                 storage.clone(),
-                config.service_master_key,
                 oauth_configs(&config),
                 Arc::new(opaque_server_setup),
             )
@@ -123,7 +133,7 @@ impl AppState {
             storage.clone(),
             identity_service.clone(),
             Arc::new(NoOpEventPublisher),
-            config.service_master_key,
+            *keys.token_signing_key()?,
             config.jwt_issuer.clone(),
             vec![config.jwt_audience.clone()],
             config.access_token_expiry,
