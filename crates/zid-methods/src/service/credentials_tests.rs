@@ -36,14 +36,16 @@ const EVM: &str = "0x00000000000000000000000000000000000000aa";
 fn memory_service() -> (Service, Arc<EncryptedStorage>) {
     let storage = Arc::new(EncryptedStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
-    let identities = Arc::new(IdentityCoreService::new(
-        Arc::clone(&policy),
-        Arc::new(NoEvents),
-        Arc::clone(&storage),
-    ));
+    let identities = Arc::new(
+        IdentityCoreService::new(
+            Arc::clone(&policy),
+            Arc::new(NoEvents),
+            Arc::clone(&storage),
+        )
+        .with_managed_keys(zid_identity_core::ManagedKeyring::new(1, [0x4d; 32])),
+    );
     let setup = Arc::new(generate_server_setup());
-    let service =
-        AuthMethodsService::new(identities, policy, Arc::clone(&storage), [7u8; 32], setup);
+    let service = AuthMethodsService::new(identities, policy, Arc::clone(&storage), setup);
     (service, storage)
 }
 
