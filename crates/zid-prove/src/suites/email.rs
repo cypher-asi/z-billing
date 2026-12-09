@@ -49,7 +49,7 @@ pub async fn run(ctx: &mut Ctx) -> Option<ManagedRun> {
         .check("Email login with a wrong password fails", wrong);
     let upgrade = upgrade_gate(ctx, &managed).await;
     ctx.report.check(
-        "POST /v1/identity/upgrade refuses a signature not made by the current identity key",
+        "POST /v1/identity/upgrade is refused for an unverified sign-up (403 EMAIL_NOT_VERIFIED)",
         upgrade,
     );
     Some(managed)
@@ -131,8 +131,8 @@ async fn unknown_email_init(ctx: &Ctx) -> Result<String> {
 }
 
 /// A managed identity's key is derived by the server from SERVICE_MASTER_KEY,
-/// so a client cannot produce the upgrade signature; prove the server
-/// rejects a signature from any other key.
+/// so a client cannot produce the upgrade signature. A fresh sign-up has not
+/// opened its verification link, so the server refuses before checking it.
 async fn upgrade_gate(ctx: &Ctx, managed: &ManagedRun) -> Result<String> {
     let new_keys = SelfCustody::generate("zauth-proof upgrade")?;
     let identity_id: uuid::Uuid = managed.identity_id.parse()?;
@@ -152,5 +152,5 @@ async fn upgrade_gate(ctx: &Ctx, managed: &ManagedRun) -> Result<String> {
     ctx.api
         .post("/v1/identity/upgrade", managed.session.token(), &body)
         .await?
-        .expect_error(400)
+        .expect_error(403)
 }

@@ -80,6 +80,8 @@ const COVERED: &[&str] = &[
     CF_RATE_LIMITS,
     CF_OPAQUE_SERVER_SETUP,
     CF_OPAQUE_LOGIN_STATE,
+    CF_EMAIL_TOKENS,
+    CF_EMAIL_TOKENS_BY_ADDRESS,
     CF_STORAGE_MIGRATIONS,
 ];
 
@@ -270,6 +272,35 @@ async fn login_state_records() {
     let login = opaque_login_state();
     let cf = CF_OPAQUE_LOGIN_STATE;
     db.round_trip(cf, &login_id, &login, Write::Put, EMAIL.as_bytes())
+        .await;
+}
+
+/// Email verification / password-reset tokens: hashed token keys, and the
+/// latest-token index keyed by address (a hashed-key family).
+#[tokio::test]
+async fn email_token_records() {
+    use zid_methods::email_token::{ActiveEmailToken, EmailToken, EmailTokenPurpose};
+    let db = Db::new().await;
+    let identity_id = Uuid::new_v4();
+    let hash = [0x5Cu8; 32];
+    let token = EmailToken {
+        purpose: EmailTokenPurpose::AttachEmail,
+        email: EMAIL.to_string(),
+        identity_id,
+        created_at: 1_700_000_000,
+        expires_at: 1_700_086_400,
+        consumed: false,
+        pending_opaque_record: Some(b"pending-opaque-record".to_vec()),
+    };
+    db.round_trip(CF_EMAIL_TOKENS, &hash, &token, Write::Put, EMAIL.as_bytes())
+        .await;
+    let key = format!("attach_email:{identity_id}:{EMAIL}");
+    let active = ActiveEmailToken {
+        token_hash: hash,
+        issued_at: 1_700_000_000,
+    };
+    let cf = CF_EMAIL_TOKENS_BY_ADDRESS;
+    db.round_trip(cf, &key, &active, Write::Put, EMAIL.as_bytes())
         .await;
 }
 

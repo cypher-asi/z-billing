@@ -35,6 +35,8 @@ pub struct CleanupStats {
     pub opaque_login_states_removed: usize,
     /// Number of expired, unused wallet sign-in nonces removed
     pub wallet_nonces_removed: usize,
+    /// Number of expired email verification and password-reset tokens removed
+    pub email_tokens_removed: usize,
     /// Total duration of cleanup in milliseconds
     pub duration_ms: u64,
 }
@@ -72,6 +74,7 @@ where
             .cleanup_expired_opaque_login_states(current_time)
             .await?;
         let wallet_nonces_removed = self.cleanup_expired_wallet_nonces(current_time).await?;
+        let email_tokens_removed = self.cleanup_expired_email_tokens(current_time).await?;
 
         let duration_ms = start.elapsed().as_millis() as u64;
 
@@ -81,6 +84,7 @@ where
             oauth_states_removed,
             opaque_login_states_removed,
             wallet_nonces_removed,
+            email_tokens_removed,
             duration_ms,
         };
 
@@ -88,7 +92,8 @@ where
             || stats.challenges_removed > 0
             || stats.oauth_states_removed > 0
             || stats.opaque_login_states_removed > 0
-            || stats.wallet_nonces_removed > 0;
+            || stats.wallet_nonces_removed > 0
+            || stats.email_tokens_removed > 0;
 
         if has_removals {
             info!(
@@ -97,6 +102,7 @@ where
                 oauth_states = stats.oauth_states_removed,
                 opaque_login_states = stats.opaque_login_states_removed,
                 wallet_nonces = stats.wallet_nonces_removed,
+                email_tokens = stats.email_tokens_removed,
                 duration_ms = stats.duration_ms,
                 "Cleanup completed"
             );

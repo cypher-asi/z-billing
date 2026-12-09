@@ -264,7 +264,10 @@ where
 }
 
 /// A fresh, unrevoked credential for a proven wallet.
-fn new_wallet_credential(identity_id: Uuid, wallet: &VerifiedWallet) -> WalletCredential {
+pub(super) fn new_wallet_credential(
+    identity_id: Uuid,
+    wallet: &VerifiedWallet,
+) -> WalletCredential {
     let now = current_timestamp();
     WalletCredential {
         identity_id,

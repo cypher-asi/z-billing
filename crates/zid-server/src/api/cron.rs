@@ -28,6 +28,7 @@ pub struct CleanupResponse {
     oauth_states_removed: usize,
     opaque_login_states_removed: usize,
     wallet_nonces_removed: usize,
+    email_tokens_removed: usize,
     duration_ms: u64,
 }
 
@@ -39,6 +40,7 @@ impl From<zid_methods::CleanupStats> for CleanupResponse {
             oauth_states_removed: stats.oauth_states_removed,
             opaque_login_states_removed: stats.opaque_login_states_removed,
             wallet_nonces_removed: stats.wallet_nonces_removed,
+            email_tokens_removed: stats.email_tokens_removed,
             duration_ms: stats.duration_ms,
         }
     }
