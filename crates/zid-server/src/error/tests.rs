@@ -241,6 +241,7 @@ fn oauth_errors_are_client_errors() {
         ),
         (E::OAuthStateInvalid, StatusCode::BAD_REQUEST),
         (E::OAuthAccountLinkedElsewhere, StatusCode::CONFLICT),
+        (E::OAuthProviderAlreadyLinked, StatusCode::CONFLICT),
         (E::OAuthLinkRevoked, StatusCode::FORBIDDEN),
         (E::MissingNonce, StatusCode::BAD_REQUEST),
     ];

@@ -33,6 +33,7 @@ mod oauth;
 mod oauth_epic_tests;
 mod oauth_helpers;
 mod oauth_index;
+mod oauth_link;
 #[cfg(test)]
 mod oauth_mock_provider;
 mod oauth_state;
