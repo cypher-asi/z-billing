@@ -96,28 +96,27 @@ impl PostgresBackend {
         }
     }
 
-    async fn apply_batch(&self, ops: Vec<BatchOp>) -> std::result::Result<(), sqlx::Error> {
+    /// Run `ops` in one transaction. `Ok(false)` means an insert found its
+    /// key taken; the transaction is then dropped, which rolls it back.
+    async fn apply_batch(&self, ops: Vec<BatchOp>) -> std::result::Result<bool, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         for op in &ops {
-            match op {
-                BatchOp::Put { cf, key, value } => {
-                    sqlx::query(SQL_PUT)
-                        .bind(cf)
-                        .bind(key)
-                        .bind(value)
-                        .execute(&mut *tx)
-                        .await?;
-                }
-                BatchOp::Delete { cf, key } => {
-                    sqlx::query(SQL_DELETE)
-                        .bind(cf)
-                        .bind(key)
-                        .execute(&mut *tx)
-                        .await?;
-                }
+            let (sql, cf, key, value) = match op {
+                BatchOp::Put { cf, key, value } => (SQL_PUT, cf, key, Some(value)),
+                BatchOp::Insert { cf, key, value } => (SQL_PUT_IF_ABSENT, cf, key, Some(value)),
+                BatchOp::Delete { cf, key } => (SQL_DELETE, cf, key, None),
+            };
+            let mut query = sqlx::query(sql).bind(cf).bind(key);
+            if let Some(value) = value {
+                query = query.bind(value);
+            }
+            let result = query.execute(&mut *tx).await?;
+            if matches!(op, BatchOp::Insert { .. }) && result.rows_affected() == 0 {
+                return Ok(false);
             }
         }
-        tx.commit().await
+        tx.commit().await?;
+        Ok(true)
     }
 }
 
@@ -195,7 +194,11 @@ impl KvBackend for PostgresBackend {
     }
 
     async fn write_batch(&self, ops: Vec<BatchOp>) -> Result<()> {
-        self.timed("batch", "batch", self.apply_batch(ops)).await
+        if self.timed("batch", "batch", self.apply_batch(ops)).await? {
+            Ok(())
+        } else {
+            Err(StorageError::AlreadyExists)
+        }
     }
 }
 

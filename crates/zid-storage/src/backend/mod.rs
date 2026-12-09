@@ -21,6 +21,13 @@ pub enum BatchOp {
     },
     /// Remove `key` from `cf` (no error if absent).
     Delete { cf: String, key: Vec<u8> },
+    /// Insert `key` only if it is absent. If it exists, the whole batch
+    /// fails with [`crate::StorageError::AlreadyExists`] and applies nothing.
+    Insert {
+        cf: String,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    },
 }
 
 /// Object-safe byte store underneath [`crate::EncryptedStorage`].
@@ -57,7 +64,9 @@ pub trait KvBackend: Send + Sync {
     /// An empty prefix returns the whole column family.
     async fn scan_prefix(&self, cf: &str, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>>;
 
-    /// Apply every op or none of them.
+    /// Apply every op or none of them. Fails with
+    /// [`crate::StorageError::AlreadyExists`], applying nothing, when the key
+    /// of a [`BatchOp::Insert`] already exists.
     async fn write_batch(&self, ops: Vec<BatchOp>) -> Result<()>;
 }
 
