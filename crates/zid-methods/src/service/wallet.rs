@@ -114,10 +114,7 @@ where
         identity_id: Uuid,
         wallet_address: String,
     ) -> Result<()> {
-        info!(
-            "Revoking wallet credential {} for identity {}",
-            wallet_address, identity_id
-        );
+        info!(%identity_id, "Revoking wallet credential");
 
         let wallet_address_lower = wallet_address.to_lowercase();
         let mut credential: WalletCredential = self

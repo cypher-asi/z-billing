@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::config::Config;
 use crate::error::ApiError;
+use crate::log_privacy::LogPseudonyms;
 use crate::state::AppState;
 
 /// Extract client IP address with proxy validation
@@ -118,8 +119,12 @@ fn direct_ip_from_parts(parts: &Parts) -> Option<IpAddr> {
 /// This is used for audit logging, rate limiting, and security monitoring.
 #[derive(Debug, Clone)]
 pub struct RequestContext {
-    /// Client IP address (extracted from connection or X-Forwarded-For)
+    /// Client IP address (extracted from connection or X-Forwarded-For).
+    /// Personal data: log [`Self::ip_pseudonym`] instead.
     pub ip_address: String,
+
+    /// Keyed pseudonym of `ip_address`, the form logs carry
+    pub ip_pseudonym: String,
 
     /// User-Agent string from the request headers
     pub user_agent: String,
@@ -127,9 +132,14 @@ pub struct RequestContext {
 
 impl RequestContext {
     /// Create a new request context from request parts
-    pub fn from_parts(parts: &Parts, ip_source: ClientIpSource<'_>) -> Self {
+    pub(crate) fn from_parts(
+        parts: &Parts,
+        ip_source: ClientIpSource<'_>,
+        pseudonyms: &LogPseudonyms,
+    ) -> Self {
         let direct_ip = direct_ip_from_parts(parts);
         let ip_address = ip_source.resolve(&parts.headers, direct_ip);
+        let ip_pseudonym = pseudonyms.ip(&ip_address);
 
         // Extract User-Agent
         let user_agent = parts
@@ -141,6 +151,7 @@ impl RequestContext {
 
         Self {
             ip_address,
+            ip_pseudonym,
             user_agent,
         }
     }
@@ -160,6 +171,7 @@ impl FromRequestParts<Arc<AppState>> for RequestContext {
         Ok(RequestContext::from_parts(
             parts,
             ClientIpSource::from_config(&state.config),
+            &state.log_pseudonyms,
         ))
     }
 }
@@ -168,6 +180,10 @@ impl FromRequestParts<Arc<AppState>> for RequestContext {
 mod tests {
     use super::*;
     use axum::http::{HeaderMap, Request};
+
+    fn pseudonyms() -> LogPseudonyms {
+        LogPseudonyms::from_master_key(&[3; 32]).expect("32-byte HKDF output")
+    }
 
     /// (configured header, header value, X-Forwarded-For, trusted proxies, expected)
     type IpCase<'a> = (
@@ -210,7 +226,8 @@ mod tests {
             .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 1], 443))));
 
         let trusted_proxies = vec!["10.0.0.1".parse().unwrap()];
-        let context = RequestContext::from_parts(&parts, proxies_only(&trusted_proxies));
+        let context =
+            RequestContext::from_parts(&parts, proxies_only(&trusted_proxies), &pseudonyms());
 
         // Should extract rightmost IP (closest to server)
         assert_eq!(context.ip_address, "10.0.0.1");
@@ -225,7 +242,7 @@ mod tests {
             .unwrap();
 
         let (parts, _) = req.into_parts();
-        let context = RequestContext::from_parts(&parts, proxies_only(&[]));
+        let context = RequestContext::from_parts(&parts, proxies_only(&[]), &pseudonyms());
 
         assert_eq!(context.ip_address, "unknown");
         assert_eq!(context.user_agent, "unknown");
@@ -248,9 +265,12 @@ mod tests {
             .insert(ConnectInfo(SocketAddr::from(([10, 0, 0, 10], 443))));
 
         let trusted_proxies = vec!["10.0.0.10".parse().unwrap()];
-        let context = RequestContext::from_parts(&parts, proxies_only(&trusted_proxies));
+        let context =
+            RequestContext::from_parts(&parts, proxies_only(&trusted_proxies), &pseudonyms());
 
         assert_eq!(context.ip_address, "203.0.113.9");
+        assert_eq!(context.ip_pseudonym, pseudonyms().ip("203.0.113.9"));
+        assert!(!context.ip_pseudonym.contains("203.0.113"));
     }
 
     #[test]
