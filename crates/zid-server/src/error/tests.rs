@@ -261,6 +261,17 @@ fn unconfigured_provider_message_names_the_provider() {
     }
 }
 
+#[test]
+fn locked_logins_answer_429_with_retry_after() {
+    let error = AuthMethodsError::TooManyLoginAttempts {
+        retry_after_secs: 42,
+    };
+    let response = map(error).into_response();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry_after = response.headers().get(axum::http::header::RETRY_AFTER);
+    assert_eq!(retry_after.and_then(|v| v.to_str().ok()), Some("42"));
+}
+
 #[tokio::test]
 async fn upgrade_refusals_have_their_own_codes() {
     let stale = map(IdentityCoreError::ReauthenticationRequired { max_age_secs: 300 });
