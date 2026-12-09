@@ -1,6 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "container",
+  "services": {
+    "zid-server": {
+      "root": ".",
+      "entrypoint": "Dockerfile.vercel"
+    }
+  },
+  "rewrites": [
+    { "source": "/(.*)", "destination": { "service": "zid-server" } }
+  ],
   "crons": [
     { "path": "/cron/cleanup", "schedule": "0 3 * * *" }
   ]
