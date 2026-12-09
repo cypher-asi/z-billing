@@ -3,6 +3,7 @@
 use crate::errors::*;
 use crate::oauth::config::{OAuthConfig, TokenEndpointAuth};
 use crate::oauth::pkce::PKCE_METHOD_S256;
+use crate::oauth::providers::epic::parse_epic_accounts;
 use crate::oauth::types::{OAuthTokenResponse, OAuthUserInfo};
 use reqwest::Client;
 use std::collections::HashMap;
@@ -104,31 +105,59 @@ impl OAuthClient {
         config: &OAuthConfig,
         access_token: &str,
     ) -> Result<OAuthUserInfo> {
-        let response = self
+        let request = self
             .http_client
             .get(&config.user_info_url)
-            .bearer_auth(access_token)
-            .send()
-            .await
-            .map_err(|e| {
-                AuthMethodsError::OAuthProviderError(format!("User info request failed: {}", e))
-            })?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(AuthMethodsError::OAuthProviderError(format!(
-                "User info request failed with status {}: {}",
-                status, body
-            )));
-        }
-
-        let json: serde_json::Value = response.json().await.map_err(|e| {
-            AuthMethodsError::OAuthProviderError(format!("Failed to parse user info: {}", e))
-        })?;
-
-        parse_user_info(&json)
+            .bearer_auth(access_token);
+        parse_user_info(&fetch_json(request, "User info").await?)
     }
+
+    /// Read the Epic Games account the token was issued for.
+    ///
+    /// Epic's account endpoint needs the account ID as an `accountId` query
+    /// parameter and answers with an array of accounts; the ID comes from
+    /// the token response, which Epic returns over the client-authenticated
+    /// token request, so it is the account the user signed in with.
+    pub async fn get_epic_account(
+        &self,
+        config: &OAuthConfig,
+        tokens: &OAuthTokenResponse,
+    ) -> Result<OAuthUserInfo> {
+        let account_id = tokens.account_id.as_deref().ok_or_else(|| {
+            AuthMethodsError::OAuthProviderError(
+                "Epic Games token response has no account_id".to_string(),
+            )
+        })?;
+        let request = self
+            .http_client
+            .get(&config.user_info_url)
+            .query(&[("accountId", account_id)])
+            .bearer_auth(&tokens.access_token);
+        parse_epic_accounts(
+            &fetch_json(request, "Epic Games account").await?,
+            account_id,
+        )
+    }
+}
+
+/// Send `request` and read a JSON body from a successful response.
+async fn fetch_json(request: reqwest::RequestBuilder, what: &str) -> Result<serde_json::Value> {
+    let response = request
+        .send()
+        .await
+        .map_err(|e| AuthMethodsError::OAuthProviderError(format!("{what} request failed: {e}")))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(AuthMethodsError::OAuthProviderError(format!(
+            "{what} request failed with status {status}: {body}"
+        )));
+    }
+
+    response.json().await.map_err(|e| {
+        AuthMethodsError::OAuthProviderError(format!("Failed to parse {what} response: {e}"))
+    })
 }
 
 /// Read user info from a provider response.
@@ -199,5 +228,99 @@ mod tests {
             ("x1", Some("X User"))
         );
         assert!(parse_user_info(&serde_json::json!({"data": {}})).is_err());
+    }
+
+    /// Serves one HTTP request on loopback with `body` as a JSON 200 reply,
+    /// and returns the base URL plus a handle yielding the raw request.
+    async fn serve_once(body: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request_complete(&request) {
+                let n = stream.read(&mut buf).await.unwrap();
+                assert!(n > 0, "client closed before sending the full request");
+                request.extend_from_slice(&buf[..n]);
+            }
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        (base, handle)
+    }
+
+    fn request_complete(request: &[u8]) -> bool {
+        let text = String::from_utf8_lossy(request);
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            return false;
+        };
+        let length = head
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                if name.eq_ignore_ascii_case("content-length") {
+                    value.trim().parse::<usize>().ok()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
+        body.len() >= length
+    }
+
+    fn local_config(base: &str) -> OAuthConfig {
+        let mut config = OAuthConfig::google(
+            "test_client".to_string(),
+            "test_secret".to_string(),
+            "http://localhost/callback".to_string(),
+        );
+        config.token_url = format!("{base}/token");
+        config.user_info_url = format!("{base}/userinfo");
+        config
+    }
+
+    #[tokio::test]
+    async fn exchange_code_posts_form_and_parses_token() {
+        let (base, server) =
+            serve_once(r#"{"access_token":"at-1","token_type":"Bearer","expires_in":3600}"#).await;
+        let config = local_config(&base);
+
+        let token = OAuthClient::new()
+            .exchange_code(&config, "code-1", "verifier-1")
+            .await
+            .unwrap();
+
+        assert_eq!(token.access_token, "at-1");
+        assert_eq!(token.expires_in, Some(3600));
+        let request = server.await.unwrap();
+        assert!(request.starts_with("POST /token "));
+        assert!(request.contains("grant_type=authorization_code"));
+        assert!(request.contains("code=code-1"));
+        assert!(request.contains("code_verifier=verifier-1"));
+        assert!(request.contains("client_secret=test_secret"));
+    }
+
+    #[tokio::test]
+    async fn get_user_info_sends_bearer_and_maps_sub() {
+        let (base, server) = serve_once(r#"{"sub":"user-1","email":"a@example.com"}"#).await;
+        let config = local_config(&base);
+
+        let info = OAuthClient::new()
+            .get_user_info(&config, "at-1")
+            .await
+            .unwrap();
+
+        assert_eq!(info.id, "user-1");
+        assert_eq!(info.email.as_deref(), Some("a@example.com"));
+        let request = server.await.unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("get /userinfo "));
+        assert!(request.contains("authorization: bearer at-1"));
     }
 }

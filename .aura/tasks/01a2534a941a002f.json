@@ -1,0 +1,12 @@
+{
+  "id": "01a2534a941a002f",
+  "title": "COO11: Correct repository and base branch",
+  "state": "closed",
+  "agent_id": "033eb315dfc16e328003fd2176197a5c6de4bf19b79f053bfee4d8b22ac736af",
+  "agent_name": "engineer #113",
+  "plan": ".aura/plans/verify-channel-repository-and-base_808fb19e.plan.md",
+  "items": [],
+  "summary": "Corrected the project’s origin from `cypher-asi/zero-id` to `cypher-asi/zauth` and verified that Aura uses `main` as the effective base. With no override, Aura started a task from `origin/main` at `74fc51d`; GitHub also reports `main` as the default and no live `master` branch.",
+  "updated_ms": 1796693764690,
+  "created_ms": 1796693726234
+}

@@ -30,8 +30,8 @@ uuid = { workspace = true }
 zeroize = { workspace = true }
 
 # Password hashing
-argon2 = "0.5"
-password-hash = "0.5"
+argon2 = { workspace = true }
+password-hash = { workspace = true }
 
 # OPAQUE PAKE
 opaque-ke = { workspace = true }
@@ -56,7 +56,7 @@ sha3 = "0.10"  # For keccak256
 
 # HTTP client for OAuth/OIDC. rustls with webpki roots: no OpenSSL headers
 # or pkg-config at build time, so the server builds on any Linux image.
-reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde_json = { workspace = true }
 url = "2.5"
 
@@ -67,7 +67,7 @@ chrono = { workspace = true }
 bs58 = "0.5"
 
 # JWT validation for OIDC
-jsonwebtoken = "9.2"
+jsonwebtoken = { workspace = true }
 
 [dev-dependencies]
 # Fresh Postgres databases for the cross-instance machine sign-in test.

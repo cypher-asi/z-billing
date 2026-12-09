@@ -1,5 +1,5 @@
-//! Revoking a lost device over HTTP: any device of an identity can revoke any
-//! machine of that identity, and no machine of another identity.
+//! Revoking a lost CLI or web device over HTTP: any device of an identity can
+//! revoke any machine of that identity, and no machine of another identity.
 //!
 //! Each test runs the real HTTP server in-process on an ephemeral port with
 //! its own fresh Postgres database (see `zid_storage::testing`).
@@ -18,7 +18,12 @@ use zid_server::config::StorageConfig;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const CAPABILITIES: MachineKeyCapabilities = MachineKeyCapabilities::FULL_DEVICE;
+/// What zid-client and the web app enroll: no MLS_MESSAGING (0x10), the bit
+/// the revocation policy once mistook for REVOKE, so these devices could not
+/// be removed (500) while FULL_DEVICE ones could.
+const CAPABILITIES: MachineKeyCapabilities = MachineKeyCapabilities::AUTHENTICATE
+    .union(MachineKeyCapabilities::SIGN)
+    .union(MachineKeyCapabilities::ENCRYPT);
 
 struct Server {
     base: String,

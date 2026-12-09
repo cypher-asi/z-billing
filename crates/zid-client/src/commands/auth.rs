@@ -84,8 +84,8 @@ async fn attempt_opaque_email_login(
     let client_start = ClientLogin::<ZeroAuthOpaque>::start(&mut rng, password.as_bytes())
         .context("OPAQUE client login start failed")?;
 
-    let credential_request = serde_json::to_vec(&client_start.message)
-        .context("Failed to serialize CredentialRequest")?;
+    // Requests carry opaque-ke's binary encoding; responses are JSON.
+    let credential_request = client_start.message.serialize().to_vec();
 
     let client = create_http_client()?;
     let init_request = serde_json::json!({
@@ -136,8 +136,7 @@ async fn attempt_opaque_email_login(
         )
         .map_err(|_| anyhow::anyhow!("Invalid credentials"))?;
 
-    let finalization_bytes = serde_json::to_vec(&client_finish.message)
-        .context("Failed to serialize CredentialFinalization")?;
+    let finalization_bytes = client_finish.message.serialize().to_vec();
 
     let finish_request = serde_json::json!({
         "login_state_id": login_state_id,

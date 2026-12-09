@@ -110,12 +110,7 @@ where
                 IdentityCoreError::Other(format!("Policy evaluation failed: {}", e))
             })?;
 
-        if decision.verdict != zid_policy::Verdict::Allow {
-            return Err(IdentityCoreError::Other(format!(
-                "Policy denied operation: {}",
-                decision.reason
-            )));
-        }
+        super::ensure_policy_allows(&decision, request.identity_id)?;
 
         Ok(())
     }

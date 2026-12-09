@@ -1,0 +1,11 @@
+{
+  "id": "01a2534846a1002a",
+  "title": "why can't w echange github branch here to zauth",
+  "state": "closed",
+  "agent_id": "8653210bcf9758900dd05098ed6031177131a2871135594b0f1ab988683a60ed",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "`cypher-asi/zauth` is the repository you want; `main` is the branch. Local `main` is now in sync with `origin/main`.",
+  "updated_ms": 1796693582055,
+  "created_ms": 1796693575329
+}
