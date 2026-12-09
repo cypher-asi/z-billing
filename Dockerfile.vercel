@@ -5,9 +5,14 @@
 # Build context is the workspace root: zid-server depends on sibling crates.
 #   docker build -f Dockerfile.vercel .
 # The Vercel project's Root Directory must therefore be the repo root (empty):
-# with a subfolder such as crates/zid-server, Vercel finds neither this file
-# nor vercel.json and fails with "Container service must specify an
-# entrypoint". ./scripts/vercel-check.sh runs `vercel build` locally to check.
+# `vercel build` looks for Dockerfile.vercel only in <clone>/<Root Directory>
+# (@vercel/container findDockerfile), so with a subfolder such as
+# crates/zid-server it finds neither this file nor vercel.json and fails with
+# "Container service must specify an entrypoint". A build log line
+# "Found .vercelignore (repository root)" does not rule that out: the
+# platform reads .vercelignore from the repository root too.
+# `vercel project inspect` shows the setting; ./scripts/vercel-check.sh runs
+# `vercel build` on a git clone (ROOT_DIRECTORY=... reproduces the error).
 #
 # The hosted server runs on Postgres only, so it is built without the
 # `rocksdb` feature: no librocksdb-sys, hence no clang, cmake or C++ step.
