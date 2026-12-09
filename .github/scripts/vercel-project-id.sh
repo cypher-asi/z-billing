@@ -38,6 +38,8 @@ if [ -z "$id" ]; then
 fi
 if [ "$id" != "${VERCEL_PROJECT_ID:-}" ]; then
     echo "::warning title=VERCEL_PROJECT_ID is not the $PRODUCTION_DOMAIN project::Deploying to $id; set the VERCEL_PROJECT_ID secret to $id"
+else
+    echo "VERCEL_PROJECT_ID matches the project of $PRODUCTION_DOMAIN"
 fi
 echo "Vercel project of $PRODUCTION_DOMAIN: $id"
 echo "id=$id" >> "$GITHUB_OUTPUT"
