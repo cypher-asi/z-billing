@@ -40,10 +40,14 @@ impl EncryptedStorage {
         Self::new(Arc::new(MemoryBackend::new()), cipher)
     }
 
-    /// Storage on Postgres; runs migrations first when the config asks for it.
+    /// Storage on Postgres; runs schema migrations first when the config asks
+    /// for it, then always re-keys legacy plain-key rows
+    /// ([`Self::migrate_legacy_keys`]) so no lookup misses them.
     pub async fn postgres(config: &PostgresConfig, cipher: StorageCipher) -> Result<Self> {
         let backend = PostgresBackend::connect(config).await?;
-        Ok(Self::new(Arc::new(backend), cipher))
+        let storage = Self::new(Arc::new(backend), cipher);
+        storage.migrate_legacy_keys().await?;
+        Ok(storage)
     }
 
     /// In-memory storage with a random key, for other crates' unit tests.
@@ -54,6 +58,14 @@ impl EncryptedStorage {
             &mut master,
         );
         Ok(Self::in_memory(StorageCipher::from_master_key(&master)?))
+    }
+
+    pub(crate) fn backend(&self) -> &dyn KvBackend {
+        self.backend.as_ref()
+    }
+
+    pub(crate) fn codec(&self) -> &RecordCodec {
+        &self.codec
     }
 
     async fn get_raw(&self, cf: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
