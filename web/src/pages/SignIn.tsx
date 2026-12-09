@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { ButtonLink } from '@/components/ButtonLink'
-import { Layout } from '@/components/Layout'
+import { AuthLayout } from '@/components/AuthLayout'
 import { OAuthSection } from '@/components/OAuthSection'
 import { PageTitle } from '@/components/PageTitle'
 import { Tabs, type TabItem } from '@/components/Tabs'
@@ -40,7 +40,7 @@ export function SignIn() {
   const done = () => navigate(from, { replace: true })
 
   return (
-    <Layout narrow>
+    <AuthLayout>
       <PageTitle>{reauth ? 'Sign in again' : 'Sign in'}</PageTitle>
       {reauth && (
         <Alert kind="info">
@@ -58,7 +58,7 @@ export function SignIn() {
           ))}
       </Tabs>
       <OtherWays from={from} showRecover={summary !== null} />
-    </Layout>
+    </AuthLayout>
   )
 }
 

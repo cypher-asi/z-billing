@@ -13,6 +13,7 @@ import '@cypher-asi/zui/styles'
 import { App } from './App'
 import { warmUpCrypto } from './crypto/zid'
 import './styles.css'
+import './auth.css'
 
 const root = document.getElementById('root')
 if (root) {

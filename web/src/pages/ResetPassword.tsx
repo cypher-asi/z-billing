@@ -4,7 +4,7 @@ import { errorCode } from '@/api/client'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { ButtonLink } from '@/components/ButtonLink'
-import { Layout } from '@/components/Layout'
+import { AuthLayout } from '@/components/AuthLayout'
 import { NewSecretFields, type NewSecretValue } from '@/components/NewSecretFields'
 import { PageTitle } from '@/components/PageTitle'
 import { resetPassword } from '@/flows/password'
@@ -27,7 +27,7 @@ export function ResetPassword() {
   }, [])
 
   return (
-    <Layout narrow>
+    <AuthLayout>
       <PageTitle>Choose a new password</PageTitle>
       {view.status === 'form' && (
         <ResetForm
@@ -38,7 +38,7 @@ export function ResetPassword() {
       )}
       {view.status === 'invalid' && <InvalidLink missing={view.missing} />}
       {view.status === 'done' && <Done />}
-    </Layout>
+    </AuthLayout>
   )
 }
 

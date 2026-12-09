@@ -1,25 +1,22 @@
 import type { ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
-import { Button as ZuiButton, Topbar } from '@cypher-asi/zui'
+import { Topbar } from '@cypher-asi/zui'
 import { useSession } from '@/session/useSession'
 import { Button } from './Button'
-import { CommitLink } from './CommitLink'
+import { SiteLinks } from './SiteLinks'
 import { VerifyEmailBanner } from './VerifyEmailBanner'
+import { Wordmark } from './Wordmark'
 
 interface LayoutProps {
   narrow?: boolean
   children: ReactNode
 }
 
-/** A main-menu link, drawn as a ZUI ghost Button that is selected on its page. */
+/** A main-menu link: muted text, raised while on its page (NavLink adds `active`). */
 function NavItem({ to, end, children }: { to: string; end?: boolean; children: ReactNode }) {
   return (
-    <NavLink to={to} end={end} className="button-link">
-      {({ isActive }) => (
-        <ZuiButton as="span" variant="ghost" size="sm" className="button-compact" selected={isActive} dimUnselected={false}>
-          {children}
-        </ZuiButton>
-      )}
+    <NavLink to={to} end={end} className="nav-link">
+      {children}
     </NavLink>
   )
 }
@@ -39,7 +36,7 @@ export function Layout({ narrow, children }: LayoutProps) {
         className="app-header"
         title={
           <Link to="/" className="brand" aria-label="zid home">
-            z<span>id</span>
+            <Wordmark />
           </Link>
         }
         actions={
@@ -71,10 +68,7 @@ export function Layout({ narrow, children }: LayoutProps) {
       <footer className="footer">
         <div className="footer-inner">
           <span>zid by zero.tech</span>
-          <span className="footer-links">
-            <Link to="/status">Service status</Link>
-            <CommitLink />
-          </span>
+          <SiteLinks />
         </div>
       </footer>
     </div>

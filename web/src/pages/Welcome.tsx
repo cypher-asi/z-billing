@@ -1,7 +1,7 @@
 import { Navigate } from 'react-router-dom'
 import { Text } from '@cypher-asi/zui'
 import { ButtonLink } from '@/components/ButtonLink'
-import { Layout } from '@/components/Layout'
+import { AuthLayout } from '@/components/AuthLayout'
 import { PageTitle } from '@/components/PageTitle'
 import { useSession } from '@/session/useSession'
 
@@ -9,7 +9,7 @@ export function Welcome() {
   const { session } = useSession()
   if (session) return <Navigate to="/account" replace />
   return (
-    <Layout narrow>
+    <AuthLayout>
       <PageTitle>Your zid account</PageTitle>
       <Text variant="muted">
         One identity for zero.tech apps. Keep your keys on your own devices, or let zid manage them behind an email and
@@ -23,6 +23,6 @@ export function Welcome() {
           Sign in
         </ButtonLink>
       </div>
-    </Layout>
+    </AuthLayout>
   )
 }

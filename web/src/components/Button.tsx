@@ -4,17 +4,18 @@ import { Button as ZuiButton, Spinner } from '@cypher-asi/zui'
 export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'link'
 export type ButtonSize = 'md' | 'sm'
 
-/** The ZUI Button variant each app variant is drawn as. */
+/** The ZUI Button variant each app variant is drawn as (primary is neutral, as in machina-2). */
 export const ZUI_VARIANT = {
-  primary: 'filled',
+  primary: 'primary',
   secondary: 'secondary',
   danger: 'danger',
   link: 'transparent',
 } as const
 
-/** Class names that size a ZUI button in the layout (styles.css). */
+/** Class names that style and size a ZUI button in the layout (styles.css). */
 export function buttonLayoutClass(variant: ButtonVariant, size: ButtonSize, block?: boolean): string {
-  return [block ? 'button-block' : '', size === 'sm' || variant === 'link' ? 'button-compact' : '']
+  const small = size === 'sm' || variant === 'link'
+  return ['btn', `btn-${variant}`, small ? 'btn-sm button-compact' : '', block ? 'button-block' : '']
     .filter(Boolean)
     .join(' ')
 }
@@ -51,7 +52,7 @@ export function Button({
       variant={ZUI_VARIANT[variant]}
       size={size === 'sm' || variant === 'link' ? 'sm' : 'md'}
       dimUnselected={false}
-      className={classes || undefined}
+      className={classes}
       disabled={disabled || busy}
       aria-busy={busy || undefined}
       icon={busy ? <Spinner size="sm" aria-hidden="true" /> : undefined}

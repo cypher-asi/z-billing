@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Alert } from '@/components/Alert'
-import { Layout } from '@/components/Layout'
+import { AuthLayout } from '@/components/AuthLayout'
 import type { CreatedIdentity } from '@/crypto/types'
 import { useDeviceSetup } from '@/lib/useDeviceSetup'
 import { NewPhrasesStep } from './NewPhrasesStep'
@@ -11,7 +11,7 @@ export function Recover() {
   const [recovered, setRecovered] = useState<CreatedIdentity | null>(null)
 
   return (
-    <Layout narrow>
+    <AuthLayout>
       {recovered ? (
         <>
           <Alert kind="success">
@@ -26,6 +26,6 @@ export function Recover() {
       ) : (
         <RecoverForm setup={setup} onRecovered={setRecovered} />
       )}
-    </Layout>
+    </AuthLayout>
   )
 }
