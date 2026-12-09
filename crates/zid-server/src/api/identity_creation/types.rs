@@ -98,6 +98,8 @@ pub struct OAuthIdentityInitiateResponse {
     pub auth_url: String,
     /// State parameter
     pub state: String,
+    /// PKCE verifier: the browser keeps it with `state` and sends it back
+    pub code_verifier: String,
 }
 
 /// OAuth callback request
@@ -107,6 +109,8 @@ pub struct OAuthIdentityCallbackRequest {
     pub code: String,
     /// State parameter
     pub state: String,
+    /// PKCE verifier returned by the initiate call that issued `state`
+    pub code_verifier: String,
 }
 
 /// Request to get tier status
