@@ -16,7 +16,8 @@ async fn start() -> Result<(String, tempfile::TempDir), Box<dyn std::error::Erro
     let storage = zid_server::config::StorageConfig::RocksDb(data_dir.path().join("zid.db"));
     let mut config = zid_server::embedded_config(address, [9u8; 32], storage);
     config.cors_allowed_origins = ORIGINS.iter().map(|o| format!("{o}/")).collect();
-    tokio::spawn(zid_server::serve(listener, config));
+    let server = zid_server::start(listener, config).await?;
+    tokio::spawn(server.run());
     Ok((format!("http://{address}"), data_dir))
 }
 
