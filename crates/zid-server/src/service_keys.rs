@@ -12,6 +12,9 @@
 //! | JWT signing keys (seeds and their sealing) | `HKDF(master, "zid:service-keys:token-signing:v1")` | By epoch; keys sealed under another key are retired at start |
 //! | Managed identity key wrapping | `HKDF(master, "zid:service-keys:managed-identity-wrap:v1")` | Version in every record; the keyring keeps retired versions |
 //!
+//! Log pseudonyms (`crate::log_privacy::LogPseudonyms`) derive their own
+//! key from the master under a label of their own as well.
+//!
 //! The storage and OPAQUE derivations are the ones the server already used,
 //! so existing records and registrations stay readable. Token signing and
 //! managed identity wrapping replaced constructions that mixed the master
