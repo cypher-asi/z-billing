@@ -17,6 +17,11 @@ use zid_storage::{column_families::CF_OPAQUE_SERVER_SETUP, Storage};
 const OPAQUE_SETUP_KEY: &str = "setup";
 const KEK_INFO: &[u8] = b"cypher:opaque:server-setup-kek:v1";
 const NONCE_LEN: usize = 24;
+/// This is the first stored record read at startup, so a database sealed
+/// with another master key fails here; say so instead of only "value
+/// authentication failed".
+const KEY_MISMATCH_HINT: &str = "reading the OPAQUE ServerSetup failed; \"value authentication \
+     failed\" means the database was initialized with a different SERVICE_MASTER_KEY";
 
 /// Load the stored `ServerSetup`, or store a new one if there is none yet.
 pub(crate) async fn load_or_generate_opaque_setup<S: Storage>(
@@ -28,7 +33,8 @@ pub(crate) async fn load_or_generate_opaque_setup<S: Storage>(
 
     if let Some(blob) = storage
         .get::<_, Vec<u8>>(CF_OPAQUE_SERVER_SETUP, &key)
-        .await?
+        .await
+        .context(KEY_MISMATCH_HINT)?
     {
         tracing::info!("Loaded existing OPAQUE ServerSetup");
         return open_setup(&kek, &blob);
@@ -72,7 +78,7 @@ fn open_setup(kek: &[u8; 32], blob: &[u8]) -> Result<OpaqueServerSetup> {
     let (nonce_bytes, ciphertext) = blob.split_at(NONCE_LEN);
     let mut nonce = [0u8; NONCE_LEN];
     nonce.copy_from_slice(nonce_bytes);
-    let plaintext = decrypt(kek, ciphertext, &nonce, b"")?;
+    let plaintext = decrypt(kek, ciphertext, &nonce, b"").context(KEY_MISMATCH_HINT)?;
     Ok(deserialize_server_setup(&plaintext)?)
 }
 
@@ -90,6 +96,21 @@ mod tests {
         assert_eq!(
             serialize_server_setup(&first).unwrap(),
             serialize_server_setup(&second).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn boot_with_another_master_key_names_the_key() {
+        let storage = EncryptedStorage::open_test().unwrap();
+        load_or_generate_opaque_setup(&storage, &[3u8; 32])
+            .await
+            .unwrap();
+        let error = load_or_generate_opaque_setup(&storage, &[4u8; 32])
+            .await
+            .expect_err("a different master key must not open the stored setup");
+        assert!(
+            format!("{error:#}").contains("SERVICE_MASTER_KEY"),
+            "{error:#}"
         );
     }
 

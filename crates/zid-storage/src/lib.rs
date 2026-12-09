@@ -40,7 +40,10 @@
 //!   ([`column_families::HASHED_KEY_COLUMN_FAMILIES`]: email addresses,
 //!   OAuth subject ids, wallet addresses, client IPs) are stored under
 //!   `HMAC-SHA256(lookup key, len(cf) || cf || key)`; the original key is
-//!   sealed inside the value so scans can still return it.
+//!   sealed inside the value so scans can still return it. Families that
+//!   joined the list after holding plain keys
+//!   ([`column_families::LEGACY_PLAIN_KEY_COLUMN_FAMILIES`]) are re-keyed
+//!   once at startup by [`EncryptedStorage::migrate_legacy_keys`].
 //! - **Rotation.** [`StorageCipher`] holds a keyring: writes use the current
 //!   key id, reads use the key id written in each envelope, and retired keys
 //!   can be kept decrypt-only ([`StorageCipher::with_retired_key`]) while
@@ -60,6 +63,7 @@ mod codec;
 pub mod column_families;
 mod encrypted;
 pub mod errors;
+mod key_migration;
 #[cfg(feature = "rocksdb")]
 pub mod rocksdb_impl;
 #[cfg(any(test, feature = "testing"))]
@@ -74,6 +78,7 @@ pub use cipher::{KeyId, StorageCipher};
 pub use column_families::*;
 pub use encrypted::{EncryptedBatch, EncryptedStorage};
 pub use errors::{Result, StorageError};
+pub use key_migration::KeyMigrationReport;
 #[cfg(feature = "rocksdb")]
 pub use rocksdb_impl::RocksDbStorage;
 pub use traits::{Batch, Storage};

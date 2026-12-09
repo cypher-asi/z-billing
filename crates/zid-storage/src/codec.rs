@@ -78,11 +78,46 @@ impl RecordCodec {
                 value: plaintext,
             });
         }
-        split_hashed_plaintext(cf, plaintext)
+        split_hashed_plaintext(cf, &plaintext)
+    }
+
+    /// Open a row of hashed family `cf` that may predate key hashing.
+    ///
+    /// Returns the record and whether the row is legacy, i.e. stored under
+    /// its plain key with a bare value. Both formats share the same associated
+    /// data, so a row counts as current only when its embedded key hashes to
+    /// `stored_key`; a legacy row cannot pass that check.
+    pub fn open_maybe_legacy(
+        &self,
+        cf: &str,
+        stored_key: &[u8],
+        sealed: &[u8],
+    ) -> Result<(OpenedRecord, bool)> {
+        let aad = row_aad(cf, stored_key)?;
+        let plaintext = self
+            .cipher
+            .open(sealed, &aad)
+            .map_err(|e| StorageError::Crypto(format!("{cf}: {e}")))?;
+        if let Ok(record) = split_hashed_plaintext(cf, &plaintext) {
+            if self.stored_key(cf, &record.key)? == stored_key {
+                return Ok((record, false));
+            }
+        }
+        let legacy = OpenedRecord {
+            key: stored_key.to_vec(),
+            value: plaintext,
+        };
+        Ok((legacy, true))
+    }
+
+    /// Seal `value` the way rows were written before `cf` was hashed.
+    #[cfg(test)]
+    pub(crate) fn seal_legacy(&self, cf: &str, plain_key: &[u8], value: &[u8]) -> Result<Vec<u8>> {
+        self.cipher.seal(value, &row_aad(cf, plain_key)?)
     }
 }
 
-fn split_hashed_plaintext(cf: &str, plaintext: Vec<u8>) -> Result<OpenedRecord> {
+fn split_hashed_plaintext(cf: &str, plaintext: &[u8]) -> Result<OpenedRecord> {
     let malformed = || StorageError::Deserialization(format!("{cf}: malformed hashed-key record"));
     let len_bytes: [u8; 4] = plaintext
         .get(..4)
@@ -170,7 +205,36 @@ mod tests {
 
     #[test]
     fn malformed_hashed_plaintext_is_an_error() {
-        assert!(split_hashed_plaintext("cf", vec![0, 0]).is_err());
-        assert!(split_hashed_plaintext("cf", vec![0, 0, 0, 9, 1]).is_err());
+        assert!(split_hashed_plaintext("cf", &[0, 0]).is_err());
+        assert!(split_hashed_plaintext("cf", &[0, 0, 0, 9, 1]).is_err());
+    }
+
+    #[test]
+    fn legacy_plain_key_row_is_told_apart_from_hashed_row() {
+        let codec = codec();
+        let cf = CF_AUTH_LINKS_BY_METHOD;
+        let key = b"email:alice@example.com";
+        let legacy = codec.seal_legacy(cf, key, b"v").unwrap();
+        let (record, is_legacy) = codec.open_maybe_legacy(cf, key, &legacy).unwrap();
+        assert!(is_legacy);
+        assert_eq!((record.key, record.value), (key.to_vec(), b"v".to_vec()));
+
+        let stored = codec.stored_key(cf, key).unwrap();
+        let current = codec.seal(cf, key, &stored, b"v").unwrap();
+        let (record, is_legacy) = codec.open_maybe_legacy(cf, &stored, &current).unwrap();
+        assert!(!is_legacy);
+        assert_eq!((record.key, record.value), (key.to_vec(), b"v".to_vec()));
+    }
+
+    #[test]
+    fn legacy_value_that_looks_length_prefixed_stays_legacy() {
+        let codec = codec();
+        let cf = CF_AUTH_LINKS_BY_METHOD;
+        let key = b"email:bob@example.com";
+        let value = [0, 0, 0, 1, b'x', b'y'];
+        let legacy = codec.seal_legacy(cf, key, &value).unwrap();
+        let (record, is_legacy) = codec.open_maybe_legacy(cf, key, &legacy).unwrap();
+        assert!(is_legacy);
+        assert_eq!(record.value, value.to_vec());
     }
 }

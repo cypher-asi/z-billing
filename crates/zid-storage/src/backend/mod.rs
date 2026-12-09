@@ -36,6 +36,17 @@ pub trait KvBackend: Send + Sync {
     /// Atomic with respect to every other writer of the same backend.
     async fn put_if_absent(&self, cf: &str, key: &[u8], value: &[u8]) -> Result<bool>;
 
+    /// Replace the value of `key` with `new` only if it is currently exactly
+    /// `expected`; `true` if this call replaced it. Atomic with respect to
+    /// every other writer of the same backend.
+    async fn compare_and_swap(
+        &self,
+        cf: &str,
+        key: &[u8],
+        expected: &[u8],
+        new: &[u8],
+    ) -> Result<bool>;
+
     /// Remove `key` (no error if absent).
     async fn delete(&self, cf: &str, key: &[u8]) -> Result<()>;
 

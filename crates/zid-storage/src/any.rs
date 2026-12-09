@@ -73,6 +73,18 @@ impl Storage for AnyStorage {
         }
     }
 
+    async fn compare_and_swap<K, V>(&self, cf: &str, key: &K, expected: &V, new: &V) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + DeserializeOwned + Send + Sync,
+    {
+        match self {
+            #[cfg(feature = "rocksdb")]
+            Self::RocksDb(s) => s.compare_and_swap(cf, key, expected, new).await,
+            Self::Encrypted(s) => s.compare_and_swap(cf, key, expected, new).await,
+        }
+    }
+
     async fn delete<K>(&self, cf: &str, key: &K) -> Result<()>
     where
         K: Serialize + Send + Sync,
@@ -152,6 +164,7 @@ mod tests {
             conformance::check_batch_commit_and_rollback(storage).await;
             conformance::check_prefix_scans(storage).await;
             conformance::check_put_if_absent(storage).await;
+            conformance::check_compare_and_swap(storage).await;
         }
         assert_eq!(storages[0].backend_name(), "rocksdb");
         assert_eq!(storages[1].backend_name(), "encrypted");
