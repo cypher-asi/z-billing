@@ -40,6 +40,8 @@ env:
   CARGO_INCREMENTAL: 0
   VERCEL_CLI: vercel@68.9.0
   PRODUCTION_URL: https://zauth.zero.tech
+  # Deploys refuse a VERCEL_PROJECT_ID that names any other project.
+  VERCEL_PROJECT_NAME: zauth
 
 jobs:
   fmt:
@@ -154,6 +156,7 @@ jobs:
       # links to a commit that exists on GitHub.
       COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
+      - uses: actions/checkout@v7
       - name: Check for the Vercel secrets
         id: secrets
         run: |
@@ -167,14 +170,23 @@ jobs:
           else
             echo "available=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v7
+      - name: Check that the secrets name the ${{ env.VERCEL_PROJECT_NAME }} project
+        id: project
         if: steps.secrets.outputs.available == 'true'
+        run: |
+          if name="$(sh .github/scripts/vercel-project-name.sh)" &&
+              [ "$name" = "$VERCEL_PROJECT_NAME" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Vercel preview skipped::VERCEL_PROJECT_ID names project '${name:-?}', not '$VERCEL_PROJECT_NAME'"
+          fi
       - uses: actions/setup-node@v7
-        if: steps.secrets.outputs.available == 'true'
+        if: steps.project.outputs.ok == 'true'
         with:
           node-version: 22
       - name: Deploy preview
-        if: steps.secrets.outputs.available == 'true'
+        if: steps.project.outputs.ok == 'true'
         run: |
           url="$(npx --yes "$VERCEL_CLI" deploy --yes --archive=tgz \
             --build-env "GITHUB_SHA=$COMMIT_SHA" \
@@ -200,6 +212,7 @@ jobs:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
     steps:
+      - uses: actions/checkout@v7
       - name: Check for the Vercel secrets
         id: secrets
         run: |
@@ -213,8 +226,14 @@ jobs:
           else
             echo "available=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v7
+      - name: Check that the secrets name the ${{ env.VERCEL_PROJECT_NAME }} project
         if: steps.secrets.outputs.available == 'true'
+        run: |
+          name="$(sh .github/scripts/vercel-project-name.sh)"
+          if [ "$name" != "$VERCEL_PROJECT_NAME" ]; then
+            echo "::error title=Wrong Vercel project::VERCEL_PROJECT_ID names project '$name', not '$VERCEL_PROJECT_NAME'; not deploying"
+            exit 1
+          fi
       # Merges land faster than CI runs; a run whose commit is no longer
       # the head of main leaves the deploy to the newer run, so an older
       # commit never replaces a newer one in production.
