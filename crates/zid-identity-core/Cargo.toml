@@ -32,6 +32,8 @@ uuid = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# Fresh Postgres databases for the cross-instance recovery test.
+zid-storage = { path = "../zid-storage", default-features = false, features = ["testing"] }
 tempfile = { workspace = true }
 
 [lib]
