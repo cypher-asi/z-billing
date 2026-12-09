@@ -6,6 +6,7 @@ import { Badge } from '@/components/Badge'
 import { ButtonLink } from '@/components/ButtonLink'
 import { ItemList, ItemRow } from '@/components/ItemList'
 import { Layout } from '@/components/Layout'
+import { PageColumn, PageGrid } from '@/components/PageGrid'
 import { PageTitle } from '@/components/PageTitle'
 import { Section } from '@/components/Section'
 import { formatDate } from '@/lib/format'
@@ -27,41 +28,47 @@ export function Namespaces() {
         Namespaces group accounts, for example a team or an app. You can create your own and add other zid accounts
         to them.
       </Text>
-      <CreateNamespaceForm onCreated={reload} />
-      <Section title="Your namespaces">
-        <AsyncView state={state} onRetry={reload}>
-          {(namespaces) =>
-            namespaces.length === 0 ? (
-              <Text variant="muted">You are not in any namespace yet.</Text>
-            ) : (
-              <ItemList>
-                {namespaces.map((ns) => (
-                  <ItemRow
-                    key={ns.namespace_id}
-                    actions={
-                      <ButtonLink to={`/account/namespaces/${ns.namespace_id}`} variant="secondary" size="sm">
-                        Open
-                      </ButtonLink>
-                    }
-                  >
-                    <div className="row">
-                      <Link to={`/account/namespaces/${ns.namespace_id}`}>
-                        <strong>{ns.name}</strong>
-                      </Link>
-                      {ns.namespace_id === defaultNamespace && <Badge tone="accent">Default</Badge>}
-                      {ns.owner_identity_id === me && <Badge>Owner</Badge>}
-                      {!ns.active && <Badge tone="danger">Deactivated</Badge>}
-                    </div>
-                    <Text as="span" variant="muted" size="sm">
-                      Created {formatDate(ns.created_at)}
-                    </Text>
-                  </ItemRow>
-                ))}
-              </ItemList>
-            )
-          }
-        </AsyncView>
-      </Section>
+      <PageGrid variant="wide-last">
+        <PageColumn>
+          <CreateNamespaceForm onCreated={reload} />
+        </PageColumn>
+        <PageColumn>
+          <Section title="Your namespaces">
+            <AsyncView state={state} onRetry={reload}>
+              {(namespaces) =>
+                namespaces.length === 0 ? (
+                  <Text variant="muted">You are not in any namespace yet.</Text>
+                ) : (
+                  <ItemList>
+                    {namespaces.map((ns) => (
+                      <ItemRow
+                        key={ns.namespace_id}
+                        actions={
+                          <ButtonLink to={`/account/namespaces/${ns.namespace_id}`} variant="secondary" size="sm">
+                            Open
+                          </ButtonLink>
+                        }
+                      >
+                        <div className="row">
+                          <Link to={`/account/namespaces/${ns.namespace_id}`}>
+                            <strong>{ns.name}</strong>
+                          </Link>
+                          {ns.namespace_id === defaultNamespace && <Badge tone="accent">Default</Badge>}
+                          {ns.owner_identity_id === me && <Badge>Owner</Badge>}
+                          {!ns.active && <Badge tone="danger">Deactivated</Badge>}
+                        </div>
+                        <Text as="span" variant="muted" size="sm">
+                          Created {formatDate(ns.created_at)}
+                        </Text>
+                      </ItemRow>
+                    ))}
+                  </ItemList>
+                )
+              }
+            </AsyncView>
+          </Section>
+        </PageColumn>
+      </PageGrid>
     </Layout>
   )
 }
