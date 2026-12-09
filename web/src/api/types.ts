@@ -19,6 +19,19 @@ export interface IdentityCreationResponse extends LoginResponse {
   email_verified?: boolean
 }
 
+/** POST /v1/identity/email/register/finish (202), the same for every address. */
+export interface EmailRegisterFinishResponse {
+  status: string
+  /** Sent with the emailed link when it is opened: only this browser can finish the sign-up. */
+  pending_sign_up_secret: string
+}
+
+/** POST /v1/auth/email/verify */
+export interface EmailVerifyResponse {
+  status: string
+  email: string
+}
+
 /** GET /v1/auth/email/status */
 export interface EmailStatus {
   email: string

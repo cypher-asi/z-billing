@@ -7,7 +7,7 @@ import { OAuthButtons } from '@/components/OAuthButtons'
 import { Section } from '@/components/Section'
 import { listCredentials } from '@/api/zid'
 import { useLoad } from '@/lib/hooks'
-import { ADD_METHOD_MAX_AGE_SECONDS } from '@/lib/reauth'
+import { RECENT_SIGN_IN_MAX_AGE_SECONDS } from '@/lib/reauth'
 import { useRecentSignIn } from '@/session/useRecentSignIn'
 import { useSession } from '@/session/useSession'
 import { AddEmailForm } from './AddEmailForm'
@@ -24,12 +24,13 @@ import { LinkWalletButton } from './LinkWalletButton'
  * Adding a method needs a sign-in from the last 5 minutes (the server
  * answers 401 REAUTH_REQUIRED otherwise), so an older session is asked to
  * sign in again instead of being offered the add buttons. Removing methods
- * and choosing the primary one need no recent sign-in.
+ * and choosing the primary one need a recent sign-in too; their refusal
+ * offers to sign in again and come back (CredentialList).
  */
 export function SignInMethods() {
   const { call } = useSession()
   const [state, reload] = useLoad(() => listCredentials(call), [call])
-  const recent = useRecentSignIn(ADD_METHOD_MAX_AGE_SECONDS)
+  const recent = useRecentSignIn(RECENT_SIGN_IN_MAX_AGE_SECONDS)
   const [adding, setAdding] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 

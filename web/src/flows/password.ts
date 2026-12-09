@@ -12,9 +12,11 @@ import {
   passwordResetInit,
   verifyEmail,
 } from '@/api/emailAccount'
+import { errorCode } from '@/api/client'
 import type { LoginResponse } from '@/api/types'
 import type { Authed } from '@/api/zid'
 import { crypto } from '@/crypto/zid'
+import { forgetPendingSignUps, loadPendingSignUps, SIGN_UP_RESTART_REQUIRED } from '@/lib/pendingSignUp'
 import { signInWithEmail } from './account'
 
 export const WRONG_CURRENT_PASSWORD = 'Your current password is not correct.'
@@ -98,10 +100,33 @@ const verifications = new Map<string, Promise<{ email: string }>>()
 export function verifyEmailOnce(token: string): Promise<{ email: string }> {
   let pending = verifications.get(token)
   if (!pending) {
-    pending = verifyEmail(token)
+    pending = verifyWithPendingSignUp(token)
     verifications.set(token, pending)
     // A failed attempt may be retried (e.g. after a network error).
     pending.catch(() => verifications.delete(token))
   }
   return pending
+}
+
+/**
+ * Send the link with this browser's pending sign-up secrets, newest first,
+ * until one is accepted (a refused secret leaves the link unused), and
+ * forget the address's sign-ups once it is verified. Other links accept the
+ * first request whatever secret it carries.
+ */
+async function verifyWithPendingSignUp(token: string): Promise<{ email: string }> {
+  const signUps = loadPendingSignUps()
+  if (signUps.length === 0) return verifyEmail(token)
+  let refusal: unknown = null
+  for (const signUp of signUps) {
+    try {
+      const verified = await verifyEmail(token, signUp.secret)
+      forgetPendingSignUps(verified.email)
+      return verified
+    } catch (error) {
+      if (errorCode(error) !== SIGN_UP_RESTART_REQUIRED) throw error
+      refusal = error
+    }
+  }
+  throw refusal
 }

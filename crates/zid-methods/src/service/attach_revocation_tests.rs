@@ -44,7 +44,7 @@ async fn pending_rows(storage: &EncryptedStorage, id: Uuid) -> Vec<PendingEmailA
 
 /// The attacker's link no longer attaches, and their address cannot sign in.
 async fn assert_attachment_voided(service: &Service, link: &IssuedEmailToken) {
-    let redeemed = service.verify_email(&link.token).await;
+    let redeemed = service.verify_email(&link.token, None).await;
     assert!(matches!(redeemed, Err(AuthMethodsError::InvalidEmailToken)));
     assert_eq!(
         login(service, ATTACKER_EMAIL, ATTACHED_PASSWORD).await,
@@ -69,7 +69,7 @@ async fn password_reset_voids_an_attach_link_requested_before_it() {
 
     // The owner can still add an address after the reset.
     let own = attach(&service, owner, "mine@example.com").await.unwrap();
-    service.verify_email(&own.token).await.unwrap();
+    service.verify_email(&own.token, None).await.unwrap();
     let who = login(&service, "mine@example.com", ATTACHED_PASSWORD).await;
     assert_eq!(who, Some(owner));
 }
@@ -106,7 +106,10 @@ async fn reset_leaves_other_identities_links_alone() {
         0
     );
 
-    service.verify_email(&others_link.token).await.unwrap();
+    service
+        .verify_email(&others_link.token, None)
+        .await
+        .unwrap();
     let who = login(&service, "two.more@example.com", ATTACHED_PASSWORD).await;
     assert_eq!(who, Some(other));
 }

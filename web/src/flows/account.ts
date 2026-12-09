@@ -6,7 +6,7 @@
  * only after the server accepted the request it belongs to.
  * Email: OPAQUE, so the password itself is never sent.
  */
-import type { LoginResponse } from '@/api/types'
+import type { EmailRegisterFinishResponse, LoginResponse } from '@/api/types'
 import {
   addEmailFinish,
   addEmailInit,
@@ -23,6 +23,7 @@ import {
 } from '@/api/zid'
 import { crypto, nowSeconds } from '@/crypto/zid'
 import type { CreatedIdentity, DeviceLabel, PreparedEnrollment } from '@/crypto/types'
+import { savePendingSignUp } from '@/lib/pendingSignUp'
 import { saveVault, vaultSummary } from '@/session/storage'
 
 const PERSONAL_NAMESPACE = 'Personal'
@@ -111,15 +112,18 @@ async function opaqueRegister<T>(
 /**
  * Start a managed account with email and password. The server answers the
  * same for every address and emails a link; the account exists once the
- * link is opened, then the user signs in.
+ * link is opened in this browser (which keeps the sign-up's secret, replacing
+ * any earlier one), then the user signs in.
  */
-export function signUpWithEmail(email: string, password: string): Promise<{ status: string }> {
+export async function signUpWithEmail(email: string, password: string): Promise<EmailRegisterFinishResponse> {
   const address = email.trim()
-  return opaqueRegister(
+  const finished = await opaqueRegister(
     password,
     (request) => emailRegisterInit(address, request),
     (upload) => emailRegisterFinish(address, upload),
   )
+  savePendingSignUp(finished.pending_sign_up_secret, address)
+  return finished
 }
 
 /** Add an email and password sign-in to the signed-in account. */

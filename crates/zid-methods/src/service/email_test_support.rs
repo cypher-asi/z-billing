@@ -10,10 +10,15 @@ use uuid::Uuid;
 use zid_crypto::{generate_server_setup, ZeroAuthOpaque};
 use zid_identity_core::{EventPublisher, IdentityCoreService, RevocationEvent};
 use zid_policy::PolicyEngineImpl;
-use zid_storage::EncryptedStorage;
+use zid_storage::column_families::CF_EMAIL_TOKENS_BY_ADDRESS;
+use zid_storage::{EncryptedStorage, Storage};
 
 use super::AuthMethodsService;
-use crate::email_token::IssuedEmailToken;
+use crate::email_token::{
+    address_pace_key, ActiveEmailToken, EmailTokenPurpose, IssuedEmailToken,
+    EMAIL_TOKEN_COOLDOWN_SECS,
+};
+use crate::pending_sign_up::PendingSignUpSecret;
 use crate::types::*;
 
 pub(super) struct NoEvents;
@@ -96,14 +101,46 @@ pub(super) async fn sign_up_request(
     })
 }
 
+/// The email a started sign-up sent and the secret its client kept.
+pub(super) struct SignUpLink {
+    pub(super) sent: IssuedEmailToken,
+    pub(super) secret: PendingSignUpSecret,
+}
+
+impl SignUpLink {
+    /// Open the link from the client that started the sign-up.
+    pub(super) async fn open(&self, service: &Service) -> crate::Result<VerifiedEmail> {
+        let secret = Some(self.secret.expose());
+        service.verify_email(&self.sent.token, secret).await
+    }
+}
+
 /// Start an email sign-up; returns the email it sends, if any.
 pub(super) async fn start_sign_up(
     service: &Service,
     email: &str,
     password: &str,
-) -> crate::Result<Option<IssuedEmailToken>> {
+) -> crate::Result<Option<SignUpLink>> {
     let request = sign_up_request(service, email, password).await?;
-    service.start_email_sign_up(request).await
+    let started = service.start_email_sign_up(request).await?;
+    Ok(started.email.map(|sent| SignUpLink {
+        sent,
+        secret: started.pending_secret,
+    }))
+}
+
+/// Let the next sign-up email to `email` go out, as once the address's
+/// cooldown has passed.
+pub(super) async fn end_sign_up_cooldown(storage: &EncryptedStorage, email: &str) {
+    let key = address_pace_key(EmailTokenPurpose::CompleteSignUp, email);
+    let slot: Option<ActiveEmailToken> =
+        storage.get(CF_EMAIL_TOKENS_BY_ADDRESS, &key).await.unwrap();
+    let mut slot = slot.expect("a sign-up email was sent");
+    slot.issued_at -= EMAIL_TOKEN_COOLDOWN_SECS;
+    storage
+        .put(CF_EMAIL_TOKENS_BY_ADDRESS, &key, &slot)
+        .await
+        .unwrap();
 }
 
 /// Sign up and open the emailed link; returns the new identity.
@@ -112,7 +149,7 @@ pub(super) async fn verified_sign_up(service: &Service, email: &str, password: &
         .await
         .unwrap()
         .unwrap();
-    service.verify_email(&link.token).await.unwrap().identity_id
+    link.open(service).await.unwrap().identity_id
 }
 
 /// Whether `password` logs in as `email`; returns the identity if so.

@@ -13,7 +13,9 @@
 //! - Issuing claims the latest-token slot with a compare-and-swap, so of
 //!   racing requests within the cooldown exactly one sends an email; each
 //!   address also receives at most [`EMAIL_TOKEN_DAILY_CAP`] emails of one
-//!   purpose per day.
+//!   purpose per day. Sign-up links are issued per attempt, but sign-up
+//!   mail to one address is also paced by an address-wide slot, so the
+//!   cooldown holds however many attempts there are.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -44,8 +46,9 @@ pub enum EmailTokenPurpose {
     ResetPassword,
     /// Finish an email sign-up: redeeming it creates the identity. Its
     /// password file and namespace name wait in the token
-    /// ([`PendingSignUp`]); `identity_id` is a random attempt id, so
-    /// attempts for one address never replace each other.
+    /// ([`crate::pending_sign_up`]); `identity_id` is a random attempt id,
+    /// so attempts for one address never replace each other. Sign-up mail
+    /// to one address is still paced (see [`EMAIL_TOKEN_COOLDOWN_SECS`]).
     CompleteSignUp,
     /// Notice sent instead of [`Self::CompleteSignUp`] to an address that
     /// already has an account. It redeems for nothing and its email carries
@@ -77,31 +80,6 @@ impl EmailTokenPurpose {
     }
 }
 
-/// What a [`EmailTokenPurpose::CompleteSignUp`] token keeps until it is
-/// redeemed. Stored JSON-encoded in [`EmailToken::pending_opaque_record`],
-/// so token records keep their stored shape.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct PendingSignUp {
-    /// OPAQUE password file of the new email credential
-    pub(crate) opaque_record: Vec<u8>,
-    /// Name of the identity's personal namespace, if one was asked for
-    pub(crate) namespace_name: Option<String>,
-}
-
-impl PendingSignUp {
-    pub(crate) fn encode(&self) -> crate::errors::Result<Vec<u8>> {
-        serde_json::to_vec(self).map_err(|e| {
-            crate::errors::AuthMethodsError::Other(format!("encode pending sign-up: {e}"))
-        })
-    }
-
-    /// A record that does not decode is treated as an unusable token.
-    pub(crate) fn decode(bytes: &[u8]) -> crate::errors::Result<Self> {
-        serde_json::from_slice(bytes)
-            .map_err(|_| crate::errors::AuthMethodsError::InvalidEmailToken)
-    }
-}
-
 /// Stored token record, keyed by `BLAKE3(token)`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmailToken {
@@ -119,7 +97,7 @@ pub struct EmailToken {
     pub consumed: bool,
     /// OPAQUE password file of an address awaiting verification
     /// ([`EmailTokenPurpose::AttachEmail`]), or the encoded
-    /// [`PendingSignUp`] ([`EmailTokenPurpose::CompleteSignUp`])
+    /// pending sign-up ([`EmailTokenPurpose::CompleteSignUp`])
     pub pending_opaque_record: Option<Vec<u8>>,
 }
 
@@ -188,6 +166,14 @@ pub(crate) fn active_token_key(
     format!("{}:{}:{}", purpose.as_str(), identity_id, email)
 }
 
+/// Key (in `email_tokens_by_address`) of the address-wide cooldown slot
+/// of `purpose`, whose [`ActiveEmailToken::issued_at`] paces sign-up mail
+/// to `email` (lowercased). The nil identity is never an attempt id (those
+/// are random v4), so it meets no token's own slot.
+pub fn address_pace_key(purpose: EmailTokenPurpose, email: &str) -> String {
+    active_token_key(purpose, Uuid::nil(), email)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,20 +203,6 @@ mod tests {
         assert!(EmailTokenPurpose::ResetPassword.ttl_secs() <= 30 * 60);
         assert!(EmailTokenPurpose::VerifySignUp.ttl_secs() <= 24 * 60 * 60);
         assert!(EmailTokenPurpose::CompleteSignUp.ttl_secs() <= 24 * 60 * 60);
-    }
-
-    #[test]
-    fn pending_sign_up_round_trips_and_garbage_is_an_invalid_token() {
-        let pending = PendingSignUp {
-            opaque_record: vec![1, 2, 3],
-            namespace_name: Some("Personal".into()),
-        };
-        let decoded = PendingSignUp::decode(&pending.encode().unwrap()).unwrap();
-        assert_eq!(decoded, pending);
-        assert!(matches!(
-            PendingSignUp::decode(&[1, 2, 3]),
-            Err(crate::errors::AuthMethodsError::InvalidEmailToken)
-        ));
     }
 
     /// Purposes are stored by variant index; new ones go at the end so

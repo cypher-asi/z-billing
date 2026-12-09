@@ -203,9 +203,17 @@ fn email_account_errors_map_to_client_errors() {
         map(E::EmailNotVerified),
         ApiError::EmailNotVerified
     ));
+    assert!(matches!(
+        map(E::SignUpStartedElsewhere),
+        ApiError::SignUpRestartRequired
+    ));
     let status = |e: ApiError| e.into_response().status();
     assert_eq!(status(ApiError::EmailNotVerified), StatusCode::FORBIDDEN);
     assert_eq!(status(ApiError::InvalidToken), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        status(ApiError::SignUpRestartRequired),
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[test]

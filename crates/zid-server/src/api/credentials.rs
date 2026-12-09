@@ -12,7 +12,10 @@ use zid_methods::{
 };
 
 use crate::{
-    api::helpers::{authorize_new_sign_in_method, format_timestamp_rfc3339, parse_oauth_provider},
+    api::helpers::{
+        authorize_new_sign_in_method, format_timestamp_rfc3339, parse_oauth_provider,
+        require_recent_sign_in,
+    },
     api::wallet_proof::{issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse},
     error::{map_service_error, ApiError},
     extractors::AuthenticatedUser,
@@ -343,8 +346,8 @@ async fn remove_credential(
     method_type: &str,
     method_id: &str,
 ) -> Result<StatusCode, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
     let credential = credential_from_path(method_type, method_id)?;
+    let identity_id = require_recent_sign_in(state, auth).await?;
     state
         .auth_service
         .remove_credential(identity_id, &credential)
@@ -389,8 +392,8 @@ async fn set_primary(
     method_type: &str,
     method_id: &str,
 ) -> Result<Json<SetPrimaryResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
     let credential = credential_from_path(method_type, method_id)?;
+    let identity_id = require_recent_sign_in(state, auth).await?;
     let primary = state
         .auth_service
         .set_primary_credential(identity_id, &credential)

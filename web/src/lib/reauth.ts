@@ -6,8 +6,11 @@
 /** The error code of an action refused for want of a recent sign-in. */
 export const REAUTH_REQUIRED = 'REAUTH_REQUIRED'
 
-/** The server's recent sign-in limit for adding sign-in methods. */
-export const ADD_METHOD_MAX_AGE_SECONDS = 300
+/**
+ * The server's recent sign-in limit for changing sign-in methods (add,
+ * remove, set primary) and removing devices.
+ */
+export const RECENT_SIGN_IN_MAX_AGE_SECONDS = 300
 
 /** Navigation state the sign-in page reads (pages/SignIn.tsx). */
 export interface ReauthSignInState {

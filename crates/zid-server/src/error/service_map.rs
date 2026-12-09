@@ -174,6 +174,7 @@ fn email_account(error: &AuthMethodsError) -> Option<ApiError> {
     match error {
         E::EmailUnavailable => conflict("This email address cannot be used"),
         E::InvalidEmailToken => Some(ApiError::InvalidToken),
+        E::SignUpStartedElsewhere => Some(ApiError::SignUpRestartRequired),
         E::EmailNotVerified => Some(ApiError::EmailNotVerified),
         _ => None,
     }

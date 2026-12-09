@@ -5,6 +5,7 @@ describe('reauthReturnPath', () => {
   it('returns to the page the action was refused on', () => {
     expect(reauthReturnPath('/account')).toBe('/account')
     expect(reauthReturnPath('/account/upgrade')).toBe('/account/upgrade')
+    expect(reauthReturnPath('/account/devices')).toBe('/account/devices')
   })
 
   it('sends a refused OAuth callback back to the account, not to the used callback', () => {

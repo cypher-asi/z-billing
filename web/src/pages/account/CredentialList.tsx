@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Text } from '@cypher-asi/zui'
-import { Alert } from '@/components/Alert'
+import { ActionError } from '@/components/ActionError'
 import { Badge } from '@/components/Badge'
 import { Button } from '@/components/Button'
 import { ItemList, ItemRow } from '@/components/ItemList'
+import { errorCode } from '@/api/client'
 import { removeCredential, setPrimaryCredential } from '@/api/zid'
 import type { Credential } from '@/api/types'
 import {
@@ -23,24 +24,28 @@ interface CredentialListProps {
   onChanged: () => void
 }
 
-/** Every sign-in method, with make-primary and remove actions. */
+/**
+ * Every sign-in method, with make-primary and remove actions. Both need a
+ * recent sign-in: the server's 401 REAUTH_REQUIRED offers to sign in again
+ * and come back here (ActionError).
+ */
 export function CredentialList({ credentials, onChanged }: CredentialListProps) {
   const { call } = useSession()
   const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ message: string; code: string | null } | null>(null)
 
   const act = async (credential: Credential, action: (methodId: string) => Promise<unknown>) => {
     const methodId = credentialPathId(credential)
     if (methodId === null) return
     setBusyKey(credentialKey(credential))
-    setError(null)
+    setFailure(null)
     try {
       await action(methodId)
       onChanged()
     } catch (e) {
-      const failure = credentialActionError(e)
-      setError(failure.message)
-      if (failure.gone) onChanged()
+      const { message, gone } = credentialActionError(e)
+      setFailure({ message, code: errorCode(e) })
+      if (gone) onChanged()
     } finally {
       setBusyKey(null)
     }
@@ -57,7 +62,7 @@ export function CredentialList({ credentials, onChanged }: CredentialListProps) 
   if (credentials.length === 0) return <Text variant="muted">No sign-in methods are listed for this account.</Text>
   return (
     <>
-      {error && <Alert kind="error">{error}</Alert>}
+      <ActionError error={failure?.message ?? null} code={failure?.code ?? null} />
       <ItemList>
         {credentials.map((c) => (
           <CredentialRow

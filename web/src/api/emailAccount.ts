@@ -6,12 +6,19 @@
  * request) answer 202 whether or not the address exists.
  */
 import { request } from './client'
-import type { EmailStatus } from './types'
+import type { EmailStatus, EmailVerifyResponse } from './types'
 import type { Authed } from './zid'
 
-/** Open a verification link: marks the address verified (or attaches it). */
-export const verifyEmail = (token: string) =>
-  request<{ status: string; email: string }>('/v1/auth/email/verify', { method: 'POST', body: { token } })
+/**
+ * Open a verification link: marks the address verified (or attaches it).
+ * A sign-up link also needs the secret this browser got when it started the
+ * sign-up; the server ignores it for other links.
+ */
+export const verifyEmail = (token: string, pendingSignUpSecret?: string) =>
+  request<EmailVerifyResponse>('/v1/auth/email/verify', {
+    method: 'POST',
+    body: pendingSignUpSecret ? { token, pending_sign_up_secret: pendingSignUpSecret } : { token },
+  })
 
 export const resendVerification = (email: string) =>
   request<{ status: string }>('/v1/auth/email/verify/resend', { method: 'POST', body: { email } })

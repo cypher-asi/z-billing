@@ -88,13 +88,14 @@ fn finish_request(email: &str, registration_upload: Vec<u8>) -> EmailRegisterFin
 /// Email sign-up, completed by opening the emailed link.
 pub(super) async fn email_identity(service: &Service, email: &str) -> Uuid {
     let upload = registration(service, email, None).await;
-    let token = service
+    let started = service
         .start_email_sign_up(finish_request(email, upload))
         .await
-        .unwrap()
         .unwrap();
+    let token = started.email.unwrap();
+    let secret = started.pending_secret.expose();
     service
-        .verify_email(&token.token)
+        .verify_email(&token.token, Some(secret))
         .await
         .unwrap()
         .identity_id
@@ -108,7 +109,7 @@ async fn attach_email(service: &Service, identity_id: Uuid, email: &str) {
         .await
         .unwrap()
         .unwrap();
-    service.verify_email(&token.token).await.unwrap();
+    service.verify_email(&token.token, None).await.unwrap();
 }
 
 pub(super) fn profile(subject: &str) -> OAuthProfile {

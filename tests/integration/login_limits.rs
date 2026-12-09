@@ -52,6 +52,7 @@ async fn start() -> TestResult<Server> {
         http: reqwest::Client::new(),
         base: format!("http://{address}"),
         outbox: captured.clone(),
+        database_url: url.clone(),
     };
     Ok(Server {
         api,
