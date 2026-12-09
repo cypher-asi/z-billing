@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Alert } from '@/components/Alert'
+import { ActionError } from '@/components/ActionError'
 import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
 import { NewSecretFields, type NewSecretValue } from '@/components/NewSecretFields'
@@ -9,13 +9,14 @@ import { newSecretProblem } from '@/lib/newSecret'
 import { useSession } from '@/session/useSession'
 
 interface AddEmailFormProps {
-  onAdded: () => void
+  /** Called with the address the confirmation link was sent to. */
+  onAdded: (email: string) => void
   onCancel: () => void
 }
 
 export function AddEmailForm({ onAdded, onCancel }: AddEmailFormProps) {
   const { call } = useSession()
-  const { busy, error, run } = useAction()
+  const { busy, error, errorCode, run } = useAction()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState<NewSecretValue>({ secret: '', confirm: '' })
   const [passwordError, setPasswordError] = useState<string | null>(null)
@@ -27,13 +28,13 @@ export function AddEmailForm({ onAdded, onCancel }: AddEmailFormProps) {
       setPasswordError(problem)
       return problem ? undefined : addEmailSignIn(call, email, password.secret)
     })
-    if (added) onAdded()
+    if (added) onAdded(email.trim())
   }
 
   return (
     <form onSubmit={submit} noValidate className="card">
       <h3>Add email sign-in</h3>
-      {error && <Alert kind="error">{error}</Alert>}
+      <ActionError error={error} code={errorCode} />
       <Field label="Email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
       <NewSecretFields label="Password" value={password} onChange={setPassword} error={passwordError} />
       <div className="row">

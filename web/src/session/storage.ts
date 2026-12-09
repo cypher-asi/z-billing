@@ -12,7 +12,7 @@ import type { LoginResponse } from '@/api/types'
 const SESSION_KEY = 'zid.session'
 const VAULT_KEY = 'zid.device'
 
-export type SignInMethod = 'device' | 'email'
+export type SignInMethod = 'device' | 'email' | 'oauth' | 'wallet'
 
 export interface Session {
   accessToken: string

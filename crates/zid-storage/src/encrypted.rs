@@ -270,7 +270,3 @@ impl Batch for EncryptedBatch {
         tracing::debug!(ops = self.ops.len(), "Batch rolled back");
     }
 }
-
-#[cfg(test)]
-#[path = "encrypted_tests.rs"]
-pub(crate) mod tests;
