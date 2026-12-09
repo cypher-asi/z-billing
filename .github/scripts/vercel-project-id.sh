@@ -26,6 +26,14 @@ id="$(printf '%s' "$projects" | jq -r --arg d "$PRODUCTION_DOMAIN" '
 if [ -z "$id" ]; then
     names="$(printf '%s' "$projects" | jq -r '[.projects[].name] | join(", ")')"
     echo "::error title=No Vercel project for $PRODUCTION_DOMAIN::None of the projects VERCEL_TOKEN sees in team VERCEL_ORG_ID serves $PRODUCTION_DOMAIN. Projects: $names"
+    # Says which secret is wrong: the team VERCEL_ORG_ID names, the account
+    # VERCEL_TOKEN belongs to and the teams it can reach. Team slugs and
+    # usernames are not secret; values equal to a secret are masked anyway.
+    get() { curl -sS --max-time 30 -H "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com$1" || true; }
+    org="$(get "/v2/teams/$VERCEL_ORG_ID" | jq -r '.slug // .error.message // "?"' 2>/dev/null || echo "?")"
+    user="$(get /v2/user | jq -r '.user.username // .error.message // "?"' 2>/dev/null || echo "?")"
+    teams="$(get "/v2/teams?limit=100" | jq -r '[.teams[]? | "\(.slug) (\(.id))"] | join(", ")' 2>/dev/null || echo "?")"
+    echo "::error title=Vercel secrets::VERCEL_ORG_ID is team '$org'; VERCEL_TOKEN belongs to '$user' and reaches teams: ${teams:-none}"
     exit 1
 fi
 if [ "$id" != "${VERCEL_PROJECT_ID:-}" ]; then
