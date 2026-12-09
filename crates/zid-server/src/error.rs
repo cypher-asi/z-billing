@@ -56,6 +56,14 @@ pub enum ApiError {
     #[error("Invalid signature")]
     InvalidSignature,
 
+    /// The identity's sign-up email must be verified first
+    #[error("Email not verified")]
+    EmailNotVerified,
+
+    /// Email verification or password-reset token is unknown, expired or used
+    #[error("Invalid or expired token")]
+    InvalidToken,
+
     #[error("Internal server error")]
     Internal(#[from] anyhow::Error),
 }
@@ -73,6 +81,18 @@ impl IntoResponse for ApiError {
                 None,
             ),
             ApiError::Forbidden(msg) => (StatusCode::FORBIDDEN, "FORBIDDEN", msg, None),
+            ApiError::EmailNotVerified => (
+                StatusCode::FORBIDDEN,
+                "EMAIL_NOT_VERIFIED",
+                "Verify your email address first".to_string(),
+                None,
+            ),
+            ApiError::InvalidToken => (
+                StatusCode::BAD_REQUEST,
+                "INVALID_TOKEN",
+                "This link is invalid, expired or already used".to_string(),
+                None,
+            ),
             ApiError::NotFound(msg) => (StatusCode::NOT_FOUND, "NOT_FOUND", msg, None),
             ApiError::Conflict(msg) => (StatusCode::CONFLICT, "CONFLICT", msg, None),
             ApiError::RateLimited => (
@@ -188,7 +208,7 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
             }
             _ => {} // Fall through to string matching for other errors
         }
-        if let Some(api_err) = map_wallet_error(auth_err) {
+        if let Some(api_err) = map_wallet_error(auth_err).or_else(|| map_email_error(auth_err)) {
             return api_err;
         }
     }
@@ -250,6 +270,19 @@ fn map_wallet_error(error: &zid_methods::AuthMethodsError) -> Option<ApiError> {
             Some(ApiError::InvalidSignature)
         }
         E::WalletCredentialRevoked => Some(ApiError::Forbidden(error.to_string())),
+        _ => None,
+    }
+}
+
+/// Email account errors (verification, reset, sign-up claims).
+fn map_email_error(error: &zid_methods::AuthMethodsError) -> Option<ApiError> {
+    use zid_methods::AuthMethodsError as E;
+    match error {
+        E::EmailUnavailable => Some(ApiError::Conflict(
+            "This email address cannot be used".to_string(),
+        )),
+        E::InvalidEmailToken => Some(ApiError::InvalidToken),
+        E::EmailNotVerified => Some(ApiError::EmailNotVerified),
         _ => None,
     }
 }
@@ -329,6 +362,21 @@ mod tests {
     fn machine_not_found_is_not_found() {
         let error = anyhow::Error::new(IdentityCoreError::MachineNotFound(uuid::Uuid::nil()));
         assert!(matches!(map_service_error(error), ApiError::NotFound(_)));
+    }
+
+    #[test]
+    fn email_account_errors_map_to_client_errors() {
+        use zid_methods::AuthMethodsError as E;
+        let map = |error: E| map_service_error(anyhow::Error::new(error));
+        assert!(matches!(map(E::EmailUnavailable), ApiError::Conflict(_)));
+        assert!(matches!(map(E::InvalidEmailToken), ApiError::InvalidToken));
+        assert!(matches!(
+            map(E::EmailNotVerified),
+            ApiError::EmailNotVerified
+        ));
+        let status = |e: ApiError| e.into_response().status();
+        assert_eq!(status(ApiError::EmailNotVerified), StatusCode::FORBIDDEN);
+        assert_eq!(status(ApiError::InvalidToken), StatusCode::BAD_REQUEST);
     }
 
     #[test]

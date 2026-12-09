@@ -118,6 +118,16 @@ pub const CF_OPAQUE_SERVER_SETUP: &str = "opaque_server_setup";
 /// OPAQUE login state between login start and finish: login_id → state (TTL)
 pub const CF_OPAQUE_LOGIN_STATE: &str = "opaque_login_state";
 
+/// Email verification and password-reset tokens:
+/// BLAKE3(token) → EmailToken (TTL: 30 min to 24 h). Tokens themselves are
+/// never stored, only their hashes.
+pub const CF_EMAIL_TOKENS: &str = "email_tokens";
+
+/// Latest token per purpose, identity and address:
+/// "{purpose}:{identity_id}:{email}" → ActiveEmailToken. A newer token
+/// replaces the older one, which then no longer redeems.
+pub const CF_EMAIL_TOKENS_BY_ADDRESS: &str = "email_tokens_by_address";
+
 /// Completed storage data migrations: migration name → completed_at (unix secs)
 pub const CF_STORAGE_MIGRATIONS: &str = "storage_migrations";
 
@@ -131,6 +141,7 @@ pub const CF_STORAGE_MIGRATIONS: &str = "storage_migrations";
 pub const HASHED_KEY_COLUMN_FAMILIES: &[&str] = &[
     CF_AUTH_CREDENTIALS,
     CF_AUTH_LINKS_BY_METHOD,
+    CF_EMAIL_TOKENS_BY_ADDRESS,
     CF_OAUTH_LINKS,
     CF_WALLET_CREDENTIALS,
     CF_WALLET_CREDENTIALS_BY_IDENTITY,
@@ -192,6 +203,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_RATE_LIMITS,
         CF_OPAQUE_SERVER_SETUP,
         CF_OPAQUE_LOGIN_STATE,
+        CF_EMAIL_TOKENS,
+        CF_EMAIL_TOKENS_BY_ADDRESS,
         CF_STORAGE_MIGRATIONS,
     ]
 }

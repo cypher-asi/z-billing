@@ -53,31 +53,20 @@ async fn link_email(ctx: &mut Ctx, identity: &SelfCustodyRun) {
     ) {
         return;
     }
-    let listed = list(ctx, &identity.session, &email).await;
+    let early = match email_login(ctx, identity, &email).await {
+        Ok(session) => Err(anyhow::anyhow!("signed in before verification: {session}")),
+        Err(_) => Ok("refused until the emailed link is opened".to_string()),
+    };
     ctx.report
-        .check("GET /v1/credentials lists the linked email", listed);
-    let login = email_login(ctx, identity, &email).await;
-    ctx.report.check(
+        .check("Email login before verifying the added email fails", early);
+    let why = "needs the link from the verification email; covered by \
+               tests/integration/email_login.rs";
+    ctx.report
+        .skip("GET /v1/credentials lists the linked email", why);
+    ctx.report.skip(
         "Email login into the self-custody identity (with machine_id)",
-        login,
+        why,
     );
-}
-
-async fn list(ctx: &Ctx, session: &Session, email: &str) -> Result<String> {
-    let body = ctx
-        .api
-        .get("/v1/credentials", session.token())
-        .await?
-        .expect(200)?;
-    let credentials = body["credentials"].as_array().cloned().unwrap_or_default();
-    if !credentials.iter().any(|c| c["method_id"] == email) {
-        bail!("email missing: {}", short(&body));
-    }
-    let kinds: Vec<&str> = credentials
-        .iter()
-        .filter_map(|c| c["method_type"].as_str())
-        .collect();
-    Ok(format!("credentials: {}", kinds.join(", ")))
 }
 
 async fn email_login(ctx: &Ctx, identity: &SelfCustodyRun, email: &str) -> Result<String> {
