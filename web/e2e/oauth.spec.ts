@@ -126,7 +126,7 @@ test('Google linking runs on the signed-in account', async ({ page }) => {
   await expect(page.getByRole('button', { name: /^Link (X|Epic Games)$/ })).toHaveCount(0)
 })
 
-test('connected accounts can be unlinked; no set-primary or email removal', async ({ page }) => {
+test('connected accounts are removed and made primary by provider slug', async ({ page }) => {
   const { login } = await createWalletAccount()
   await page.route('**/v1/credentials', (route) =>
     route.fulfill({
@@ -137,16 +137,18 @@ test('connected accounts can be unlinked; no set-primary or email removal', asyn
       },
     }),
   )
-  let removed = ''
-  await page.route('**/v1/credentials/oauth/*', async (route) => {
-    if (route.request().method() !== 'DELETE') return route.fallback()
-    removed = new URL(route.request().url()).pathname
-    await route.fulfill({ status: 204 })
+  const calls: string[] = []
+  await page.route('**/v1/credentials/oauth/**', async (route) => {
+    const method = route.request().method()
+    if (method !== 'DELETE' && method !== 'PUT') return route.fallback()
+    calls.push(`${method} ${new URL(route.request().url()).pathname}`)
+    await route.fulfill(method === 'PUT' ? { json: { message: 'Primary credential updated' } } : { status: 204 })
   })
   page.on('dialog', (dialog) => dialog.accept())
   await signInAs(page, login)
   await expect(page.getByText('Epic Games', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: /primary/i })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Unlink' }).click()
-  await expect.poll(() => removed).toBe('/v1/credentials/oauth/epic')
+  await page.getByRole('button', { name: 'Make Epic Games primary' }).click()
+  await expect.poll(() => calls).toEqual(['PUT /v1/credentials/oauth/epic/primary'])
+  await page.getByRole('button', { name: 'Remove Epic Games' }).click()
+  await expect.poll(() => calls.at(-1)).toBe('DELETE /v1/credentials/oauth/epic')
 })
