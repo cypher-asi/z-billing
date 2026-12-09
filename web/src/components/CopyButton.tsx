@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Button } from './Button'
+import { Button, type ButtonSize } from './Button'
 
 interface CopyButtonProps {
   value: string
   label?: string
+  /** `sm` (default) beside a value; `md` among a form's buttons. */
+  size?: ButtonSize
 }
 
-export function CopyButton({ value, label = 'Copy' }: CopyButtonProps) {
+export function CopyButton({ value, label = 'Copy', size = 'sm' }: CopyButtonProps) {
   const [copied, setCopied] = useState<boolean | null>(null)
 
   useEffect(() => {
@@ -25,7 +27,7 @@ export function CopyButton({ value, label = 'Copy' }: CopyButtonProps) {
   }
 
   return (
-    <Button variant="secondary" onClick={copy} aria-live="polite">
+    <Button variant="secondary" size={size} onClick={copy} aria-live="polite">
       {copied === true ? 'Copied' : copied === false ? 'Copy failed' : label}
     </Button>
   )

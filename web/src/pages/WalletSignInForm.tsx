@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Code, Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { signInWithWallet, signUpWithWallet } from '@/flows/wallet'
@@ -36,9 +37,9 @@ export function WalletSignInForm({ onSignedIn }: { onSignedIn: () => void }) {
 
   if (!available) {
     return (
-      <p className="muted">
+      <Text variant="muted">
         No browser wallet found. Install a wallet extension such as MetaMask, then reload this page.
-      </p>
+      </Text>
     )
   }
 
@@ -54,7 +55,7 @@ export function WalletSignInForm({ onSignedIn }: { onSignedIn: () => void }) {
         />
       ) : (
         <>
-          <p className="muted">Your wallet asks you to sign a message. Signing is free and sends no transaction.</p>
+          <Text variant="muted">Your wallet asks you to sign a message. Signing is free and sends no transaction.</Text>
           <Button block busy={busy} onClick={connect}>
             {busy ? 'Waiting for your wallet…' : 'Sign in with wallet'}
           </Button>
@@ -75,7 +76,7 @@ function NoAccountYet({ address, busy, onCreate, onCancel }: NoAccountYetProps) 
   return (
     <>
       <Alert kind="info">
-        The wallet <code>{shortId(address)}</code> has no zid account yet. You can create one with it; your wallet asks
+        The wallet <Code>{shortId(address)}</Code> has no zid account yet. You can create one with it; your wallet asks
         you to sign once more.
       </Alert>
       <Button block busy={busy} onClick={onCreate}>

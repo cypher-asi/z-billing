@@ -1,11 +1,13 @@
 import { useId, type InputHTMLAttributes, type ReactNode } from 'react'
+import { Input } from '@cypher-asi/zui'
 
-interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
+interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> {
   label: string
   hint?: ReactNode
   error?: string | null
 }
 
+/** A labelled ZUI Input with an optional hint and error. */
 export function Field({ label, hint, error, id, ...input }: FieldProps) {
   const autoId = useId()
   const inputId = id ?? autoId
@@ -15,7 +17,7 @@ export function Field({ label, hint, error, id, ...input }: FieldProps) {
   return (
     <div className="field">
       <label htmlFor={inputId}>{label}</label>
-      <input id={inputId} aria-invalid={error ? true : undefined} aria-describedby={describedBy} {...input} />
+      <Input id={inputId} aria-invalid={error ? true : undefined} aria-describedby={describedBy} {...input} />
       {hint && (
         <span id={hintId} className="hint">
           {hint}

@@ -3,6 +3,7 @@ import { createNamespace } from '@/api/namespaces'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
+import { Section } from '@/components/Section'
 import { useAction } from '@/lib/hooks'
 import { NAME_MAX, namespaceNameProblem } from '@/lib/namespaces'
 import { useSession } from '@/session/useSession'
@@ -28,8 +29,7 @@ export function CreateNamespaceForm({ onCreated }: { onCreated: () => void }) {
   }
 
   return (
-    <form className="card" onSubmit={submit} noValidate aria-labelledby="create-ns-title">
-      <h2 id="create-ns-title">Create a namespace</h2>
+    <Section as="form" title="Create a namespace" onSubmit={submit} noValidate>
       {error && <Alert kind="error">{error}</Alert>}
       {created && <Alert kind="success">Namespace “{created}” created. You are its owner.</Alert>}
       <Field
@@ -43,6 +43,6 @@ export function CreateNamespaceForm({ onCreated }: { onCreated: () => void }) {
       <Button type="submit" busy={busy}>
         {busy ? 'Creating…' : 'Create namespace'}
       </Button>
-    </form>
+    </Section>
   )
 }
