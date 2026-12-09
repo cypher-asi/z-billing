@@ -140,15 +140,7 @@ impl Config {
 
     fn load_service_master_key(run_mode: RunMode) -> Result<[u8; 32]> {
         match std::env::var("SERVICE_MASTER_KEY") {
-            Ok(hex_key) => {
-                let bytes = hex::decode(&hex_key)?;
-                if bytes.len() != 32 {
-                    anyhow::bail!("SERVICE_MASTER_KEY must be 32 bytes (64 hex chars)");
-                }
-                let mut key = [0u8; 32];
-                key.copy_from_slice(&bytes);
-                Ok(key)
-            }
+            Ok(hex_key) => parse_service_master_key(&hex_key),
             Err(_) => {
                 if run_mode != RunMode::Dev {
                     anyhow::bail!("SERVICE_MASTER_KEY must be set when RUN_MODE is prod");
@@ -266,6 +258,26 @@ impl Config {
     }
 }
 
+/// Decode `SERVICE_MASTER_KEY`. Surrounding whitespace is ignored: values
+/// piped into `vercel env add` or pasted into a dashboard often keep a
+/// trailing newline, which would otherwise stop the server at startup with
+/// a bare "Odd number of digits". The key itself is never echoed.
+fn parse_service_master_key(raw: &str) -> Result<[u8; 32]> {
+    let hex_key = raw.trim();
+    let bytes = hex::decode(hex_key).map_err(|e| {
+        anyhow::anyhow!(
+            "SERVICE_MASTER_KEY is not valid hex ({e}); expected 64 hex chars, got {} chars",
+            hex_key.len()
+        )
+    })?;
+    bytes.try_into().map_err(|bytes: Vec<u8>| {
+        anyhow::anyhow!(
+            "SERVICE_MASTER_KEY must be 32 bytes (64 hex chars), got {} bytes",
+            bytes.len()
+        )
+    })
+}
+
 /// `BIND_ADDRESS` wins; else `PORT` (set by hosting platforms) binds all
 /// interfaces on that port; else the local default `127.0.0.1:9999`.
 fn bind_address_from(bind_address: Option<String>, port: Option<String>) -> Result<SocketAddr> {
@@ -305,6 +317,27 @@ mod tests {
         }
         assert!(bind_address_from(None, some("http")).is_err());
         assert!(bind_address_from(some("nope"), None).is_err());
+    }
+
+    #[test]
+    fn service_master_key_ignores_surrounding_whitespace() {
+        let hex_key = "ab".repeat(32);
+        for raw in [
+            hex_key.clone(),
+            format!("{hex_key}\n"),
+            format!(" {hex_key}\r\n"),
+        ] {
+            assert_eq!(parse_service_master_key(&raw).unwrap(), [0xab; 32]);
+        }
+    }
+
+    #[test]
+    fn service_master_key_errors_name_the_variable_not_the_value() {
+        for raw in ["zz".repeat(32), "abc".into(), "ab".repeat(31)] {
+            let message = parse_service_master_key(&raw).unwrap_err().to_string();
+            assert!(message.contains("SERVICE_MASTER_KEY"), "{message}");
+            assert!(!message.contains(&raw), "{message}");
+        }
     }
 
     #[test]

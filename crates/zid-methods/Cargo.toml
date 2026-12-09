@@ -67,6 +67,8 @@ bs58 = "0.5"
 jsonwebtoken = "9.2"
 
 [dev-dependencies]
+# Fresh Postgres databases for the cross-instance machine sign-in test.
+zid-storage = { path = "../zid-storage", default-features = false, features = ["testing"] }
 tempfile = { workspace = true }
 
 [lib]

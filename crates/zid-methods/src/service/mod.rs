@@ -17,6 +17,8 @@ mod cleanup;
 mod email;
 mod identity_creation;
 mod machine;
+#[cfg(test)]
+mod machine_tests;
 mod oauth;
 #[cfg(test)]
 mod oauth_epic_tests;
