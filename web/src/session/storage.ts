@@ -22,6 +22,11 @@ export interface Session {
   /** Access token expiry, ms since epoch. */
   expiresAt: number
   method: SignInMethod
+  /**
+   * When this session's sign-in happened, ms since epoch (kept across token
+   * refreshes). Absent on sessions stored before it was recorded.
+   */
+  signedInAt?: number
 }
 
 export interface VaultSummary {
@@ -40,14 +45,15 @@ function readJson<T>(storage: Storage, key: string): T | null {
   }
 }
 
-export function sessionFromLogin(login: LoginResponse, method: SignInMethod): Session {
+export function sessionFromLogin(login: LoginResponse, method: SignInMethod, now = Date.now()): Session {
   return {
     accessToken: login.access_token,
     refreshToken: login.refresh_token,
     sessionId: login.session_id,
     machineId: login.machine_id,
-    expiresAt: Date.parse(login.expires_at) || Date.now() + 10 * 60_000,
+    expiresAt: Date.parse(login.expires_at) || now + 10 * 60_000,
     method,
+    signedInAt: now,
   }
 }
 

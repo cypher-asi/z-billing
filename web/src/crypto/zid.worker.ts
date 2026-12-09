@@ -13,6 +13,7 @@ import init, {
   prepareEnrollment,
   recoverIdentity,
   UnlockedDevice,
+  upgradeIdentity,
 } from '../wasm/pkg/zid_web.js'
 import wasmUrl from '../wasm/pkg/zid_web_bg.wasm?url'
 import type { CryptoOp, CryptoOps, WorkerRequest, WorkerResponse } from './types'
@@ -43,6 +44,8 @@ const ops: CryptoOps = {
     JSON.parse(createIdentity(JSON.stringify(device), namespace, passphrase, now)),
   recoverIdentity: ({ identityId, shards, device, passphrase, now }) =>
     JSON.parse(recoverIdentity(identityId, JSON.stringify(shards), JSON.stringify(device), passphrase, now)),
+  upgradeIdentity: ({ identityId, device, passphrase, now }) =>
+    JSON.parse(upgradeIdentity(identityId, JSON.stringify(device), passphrase, now)),
   prepareEnrollment: ({ identityId, device, passphrase }) =>
     JSON.parse(prepareEnrollment(identityId, JSON.stringify(device), passphrase)),
   inspectEnrollmentToken: ({ token }) => JSON.parse(inspectEnrollmentToken(token)),
