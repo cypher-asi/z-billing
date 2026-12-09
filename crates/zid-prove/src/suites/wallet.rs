@@ -65,6 +65,13 @@ fn signed_message(signer: &Wallet, message: &str) -> Result<Value> {
 }
 
 async fn sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<((String, Session), String)> {
+    let (identity_id, session) = managed_sign_up(ctx, wallet).await?;
+    let detail = format!("identity {identity_id} for {}", wallet.address);
+    Ok(((identity_id, session), detail))
+}
+
+/// Wallet sign-up: a managed identity and its freshly signed-in session.
+pub async fn managed_sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<(String, Session)> {
     let message = nonce_message(ctx, SIGN_UP_NONCE, wallet).await?;
     let mut body = signed_message(wallet, &message)?;
     body["namespace_name"] = json!(ctx.label());
@@ -77,9 +84,7 @@ async fn sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<((String, Session), Strin
     if reply["tier"] != "managed" {
         bail!("unexpected wallet sign-up: {}", short(&reply));
     }
-    let identity_id = field(&reply, "identity_id")?;
-    let detail = format!("identity {identity_id} for {}", wallet.address);
-    Ok(((identity_id, session), detail))
+    Ok((field(&reply, "identity_id")?, session))
 }
 
 async fn impostor_login(ctx: &Ctx, wallet: &Wallet) -> Result<String> {

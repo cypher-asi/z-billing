@@ -213,6 +213,13 @@ fn identity_state(error: &IdentityCoreError) -> Option<ApiError> {
         E::NotFrozen(_) => conflict("Identity is not frozen"),
         E::InvalidMachinePublicKey => invalid("Invalid machine public key"),
         E::SelfSovereignRequired(_) => invalid("This operation requires a self-sovereign identity"),
+        E::AlreadySelfSovereign(_) => Some(ApiError::AlreadySelfSovereign),
+        E::ReauthenticationRequired { max_age_secs } => Some(ApiError::ReauthRequired {
+            max_age_secs: *max_age_secs,
+        }),
+        E::InvalidUpgradeRequest(_) => {
+            invalid("The upgrade machine must be in the personal namespace and have AUTHENTICATE")
+        }
         E::MachineAlreadyExists(_) => conflict("Machine already exists"),
         E::MachineNotFound(_) => not_found("Machine not found"),
         E::AlreadyRevoked(_) => conflict("Machine is already revoked"),

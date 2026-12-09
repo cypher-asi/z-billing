@@ -22,7 +22,9 @@ pub use managed::{CreateManagedIdentityRequest, CreateManagedIdentityResponse};
 pub use managed_key_store::ManagedKeyMigrationReport;
 
 // Re-export upgrade ceremony types
-pub use upgrade::{TierStatusResponse, UpgradeIdentityRequest, UpgradeIdentityResponse};
+pub use upgrade::{
+    TierStatusResponse, UpgradeIdentityRequest, UpgradeIdentityResponse, REAUTH_MAX_AGE_SECS,
+};
 
 use crate::{errors::*, traits::*, types::*};
 use async_trait::async_trait;

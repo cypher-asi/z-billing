@@ -271,3 +271,26 @@ fn locked_logins_answer_429_with_retry_after() {
     let retry_after = response.headers().get(axum::http::header::RETRY_AFTER);
     assert_eq!(retry_after.and_then(|v| v.to_str().ok()), Some("42"));
 }
+
+#[tokio::test]
+async fn upgrade_refusals_have_their_own_codes() {
+    let stale = map(IdentityCoreError::ReauthenticationRequired { max_age_secs: 300 });
+    let (status, code, message) = answer(stale).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED")
+    );
+    assert!(message.contains("300"), "{message}");
+    let done = map(IdentityCoreError::AlreadySelfSovereign(Uuid::nil()));
+    let (status, code, _) = answer(done).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "ALREADY_SELF_SOVEREIGN")
+    );
+    let bad = map(IdentityCoreError::InvalidUpgradeRequest(
+        "secret detail".into(),
+    ));
+    let (status, _, message) = answer(bad).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!message.contains("secret detail"));
+}

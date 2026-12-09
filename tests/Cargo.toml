@@ -123,3 +123,8 @@ harness = true
 name = "identity_lookup"
 path = "integration/identity_lookup.rs"
 harness = true
+
+[[test]]
+name = "identity_upgrade"
+path = "integration/identity_upgrade.rs"
+harness = true
