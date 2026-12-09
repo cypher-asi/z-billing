@@ -272,7 +272,7 @@ async fn link_refuses_an_account_owned_by_another_identity() {
 }
 
 #[tokio::test]
-async fn link_attaches_a_new_account_to_the_identity_that_started_it() {
+async fn link_refuses_a_second_account_of_the_same_provider() {
     let mock = MockProvider::start().await;
     let service = test_service(&mock);
     let identity = sign_in_with_x(&service, &mock, "x-main").await;
@@ -282,12 +282,20 @@ async fn link_attaches_a_new_account_to_the_identity_that_started_it() {
         .await
         .unwrap();
     mock.set_user("x-second");
-    service
+    let result = service
         .oauth_complete(identity, callback(OAuthProvider::X, &link))
-        .await
-        .expect("link succeeds for the identity that started it");
+        .await;
 
-    assert_eq!(sign_in_with_x(&service, &mock, "x-second").await, identity);
+    assert!(matches!(
+        result,
+        Err(AuthMethodsError::OAuthProviderAlreadyLinked)
+    ));
+    assert_eq!(sign_in_with_x(&service, &mock, "x-main").await, identity);
+    assert_ne!(
+        sign_in_with_x(&service, &mock, "x-second").await,
+        identity,
+        "the refused account opens its own identity, not a hidden link"
+    );
 }
 
 #[tokio::test]
