@@ -169,6 +169,11 @@ pub const CF_EMAIL_TOKENS: &str = "email_tokens";
 /// replaces the older one, which then no longer redeems.
 pub const CF_EMAIL_TOKENS_BY_ADDRESS: &str = "email_tokens_by_address";
 
+/// Unredeemed attach-email tokens per identity: (identity_id, BLAKE3(token))
+/// → PendingEmailAttachment. A password reset or change deletes them all, so
+/// an address added by whoever held a session then can no longer attach.
+pub const CF_PENDING_EMAIL_ATTACHMENTS: &str = "pending_email_attachments";
+
 /// Email/password login attempts without success, shared by every server
 /// instance: "email:{address}" | "identity:{uuid}" | "unknown:{address}"
 /// → LoginAttempts (removed 24 h after the last attempt)
@@ -271,6 +276,7 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_OPAQUE_LOGIN_STATE,
         CF_EMAIL_TOKENS,
         CF_EMAIL_TOKENS_BY_ADDRESS,
+        CF_PENDING_EMAIL_ATTACHMENTS,
         CF_LOGIN_ATTEMPTS,
         CF_IP_RATE_LIMITS,
         CF_STORAGE_MIGRATIONS,

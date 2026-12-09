@@ -100,6 +100,11 @@ path = "integration/email_account.rs"
 harness = true
 
 [[test]]
+name = "sign_in_method_reauth"
+path = "integration/sign_in_method_reauth.rs"
+harness = true
+
+[[test]]
 name = "login_limits"
 path = "integration/login_limits.rs"
 harness = true
