@@ -103,3 +103,8 @@ harness = true
 name = "http_hardening"
 path = "integration/http_hardening.rs"
 harness = true
+
+[[test]]
+name = "identity_lookup"
+path = "integration/identity_lookup.rs"
+harness = true

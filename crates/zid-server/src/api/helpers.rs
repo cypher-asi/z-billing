@@ -7,8 +7,7 @@ use crate::error::{map_service_error, ApiError, MapServiceErr};
 use crate::state::AppState;
 use uuid::Uuid;
 use zid_crypto::{
-    blake3_hash, MachineKeyCapabilities, IDENTITY_VERIFYING_KEY_SIZE, MACHINE_PUBLIC_KEY_SIZE,
-    SIGNATURE_SIZE,
+    MachineKeyCapabilities, IDENTITY_VERIFYING_KEY_SIZE, MACHINE_PUBLIC_KEY_SIZE, SIGNATURE_SIZE,
 };
 use zid_identity_core::{Approval, Identity, IdentityCore, IdentityTier};
 use zid_methods::{AuthResult, OAuthProvider};
@@ -97,11 +96,6 @@ pub fn parse_oauth_provider(provider_str: &str) -> Result<OAuthProvider, ApiErro
             provider_str
         ))),
     }
-}
-
-pub fn hash_for_log(value: &str) -> String {
-    let hash = blake3_hash(value.as_bytes());
-    hex::encode(&hash[..8])
 }
 
 /// Parse approval signatures into Approval structs.

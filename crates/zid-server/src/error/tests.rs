@@ -94,12 +94,9 @@ async fn answers_never_echo_service_error_text() {
             status: zid_identity_core::IdentityStatus::Disabled,
             reason: secret.into(),
         }),
-        map(AuthMethodsError::EmailCredentialNotFound(
-            "alice@example.com".into(),
-        )),
-        map(AuthMethodsError::EmailMismatch {
-            stored: "alice@example.com".into(),
-            token: "eve@example.com".into(),
+        map(AuthMethodsError::NonceMismatch {
+            expected: "alice@example.com".into(),
+            got: "eve@example.com".into(),
         }),
         map(AuthMethodsError::Storage(StorageError::Database(
             secret.into(),

@@ -42,7 +42,7 @@ pub async fn create_email_identity_init(
     JsonWithErrors(req): JsonWithErrors<CreateEmailIdentityInitRequest>,
 ) -> Result<Json<CreateEmailIdentityInitResponse>, ApiError> {
     tracing::info!(
-        ip = %ctx.ip_address,
+        ip_pseudonym = %ctx.ip_pseudonym,
         user_agent = %ctx.user_agent,
         "OPAQUE email identity registration init"
     );
@@ -74,7 +74,7 @@ pub async fn create_email_identity_finish(
     JsonWithErrors(req): JsonWithErrors<CreateEmailIdentityFinishRequest>,
 ) -> Result<Json<IdentityCreationResponse>, ApiError> {
     tracing::info!(
-        ip = %ctx.ip_address,
+        ip_pseudonym = %ctx.ip_pseudonym,
         user_agent = %ctx.user_agent,
         "OPAQUE email identity registration finish"
     );
@@ -189,7 +189,7 @@ pub async fn complete_oauth_identity(
     let provider = parse_oauth_provider(&provider_str)?;
 
     tracing::info!(
-        ip = %ctx.ip_address,
+        ip_pseudonym = %ctx.ip_pseudonym,
         provider = ?provider,
         "OAuth identity creation attempt"
     );
@@ -271,7 +271,7 @@ pub async fn complete_wallet_identity(
     ctx: RequestContext,
     JsonWithErrors(req): JsonWithErrors<CompleteWalletIdentityRequest>,
 ) -> Result<Json<IdentityCreationResponse>, ApiError> {
-    tracing::info!(ip = %ctx.ip_address, "Wallet identity creation attempt");
+    tracing::info!(ip_pseudonym = %ctx.ip_pseudonym, "Wallet identity creation attempt");
     ensure_optional_max_len(
         "namespace_name",
         req.namespace_name.as_deref(),

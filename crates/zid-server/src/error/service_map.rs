@@ -91,7 +91,6 @@ fn auth_flow(error: &AuthMethodsError) -> Option<ApiError> {
         E::MachineNotFound(_) | E::MachineNotOwned { .. } => not_found("Machine not found"),
         E::IdentityFrozen { .. } => Some(ApiError::IdentityFrozen),
         E::InvalidCredentials => Some(ApiError::Unauthorized),
-        E::EmailCredentialNotFound(_) => not_found("Email credential not found"),
         E::MachineIdRequired { .. } => invalid("Machine ID required"),
         E::RateLimitExceeded => Some(ApiError::RateLimited),
         E::OpaqueLoginStateNotFound(_) => not_found("Login state not found or expired"),
@@ -135,8 +134,7 @@ fn oidc(error: &AuthMethodsError) -> Option<ApiError> {
         | E::TokenIssuedInFuture { .. }
         | E::KeyNotFound { .. }
         | E::InvalidAlgorithm { .. }
-        | E::InvalidBase64(_)
-        | E::EmailMismatch { .. } => invalid(OAUTH_UNVERIFIED),
+        | E::InvalidBase64(_) => invalid(OAUTH_UNVERIFIED),
         _ => None,
     }
 }
