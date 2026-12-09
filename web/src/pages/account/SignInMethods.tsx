@@ -7,8 +7,11 @@ import { OAuthButtons } from '@/components/OAuthButtons'
 import { Section } from '@/components/Section'
 import { listCredentials } from '@/api/zid'
 import { useLoad } from '@/lib/hooks'
+import { ADD_METHOD_MAX_AGE_SECONDS } from '@/lib/reauth'
+import { useRecentSignIn } from '@/session/useRecentSignIn'
 import { useSession } from '@/session/useSession'
 import { AddEmailForm } from './AddEmailForm'
+import { ConfirmItsYou } from './ConfirmItsYou'
 import { CredentialList } from './CredentialList'
 import { LinkWalletButton } from './LinkWalletButton'
 
@@ -17,10 +20,16 @@ import { LinkWalletButton } from './LinkWalletButton'
  * (GET /v1/credentials), the primary one marked. An added email is listed
  * only once the link emailed to it is opened, so the notice asks the user
  * to check that inbox.
+ *
+ * Adding a method needs a sign-in from the last 5 minutes (the server
+ * answers 401 REAUTH_REQUIRED otherwise), so an older session is asked to
+ * sign in again instead of being offered the add buttons. Removing methods
+ * and choosing the primary one need no recent sign-in.
  */
 export function SignInMethods() {
   const { call } = useSession()
   const [state, reload] = useLoad(() => listCredentials(call), [call])
+  const recent = useRecentSignIn(ADD_METHOD_MAX_AGE_SECONDS)
   const [adding, setAdding] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -38,6 +47,7 @@ export function SignInMethods() {
     <Section
       title="Sign-in methods"
       actions={
+        recent &&
         !adding && (
           <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
             Add email
@@ -46,14 +56,20 @@ export function SignInMethods() {
       }
     >
       {notice && <Alert kind="success">{notice}</Alert>}
-      {adding && <AddEmailForm onAdded={onEmailAdded} onCancel={() => setAdding(false)} />}
+      {recent && adding && <AddEmailForm onAdded={onEmailAdded} onCancel={() => setAdding(false)} />}
       <AsyncView state={state} onRetry={reload}>
         {(credentials) => <CredentialList credentials={credentials} onChanged={reload} />}
       </AsyncView>
       <div className="divided">
         <Heading level={3}>Link another way to sign in</Heading>
-        <OAuthButtons purpose="link" />
-        <LinkWalletButton onLinked={onWalletLinked} />
+        {recent ? (
+          <>
+            <OAuthButtons purpose="link" />
+            <LinkWalletButton onLinked={onWalletLinked} />
+          </>
+        ) : (
+          <ConfirmItsYou />
+        )}
       </div>
     </Section>
   )
