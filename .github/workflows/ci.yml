@@ -16,8 +16,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels its older run. Every commit on main gets its
+# own group (by sha), so merges landing back to back are all checked instead
+# of the queued ones being dropped.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
