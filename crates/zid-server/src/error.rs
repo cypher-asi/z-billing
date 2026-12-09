@@ -247,4 +247,11 @@ mod tests {
         });
         assert!(matches!(map_service_error(error), ApiError::Forbidden(_)));
     }
+
+    /// Revoking another identity's machine must look like an unknown machine.
+    #[test]
+    fn machine_not_found_is_not_found() {
+        let error = anyhow::Error::new(IdentityCoreError::MachineNotFound(uuid::Uuid::nil()));
+        assert!(matches!(map_service_error(error), ApiError::NotFound(_)));
+    }
 }
