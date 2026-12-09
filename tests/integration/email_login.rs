@@ -104,3 +104,38 @@ async fn password_cannot_borrow_a_device(api: &Api, email: &str, token: &str) ->
     assert_eq!(claims["capabilities"], serde_json::json!(["AUTHENTICATE"]));
     Ok(())
 }
+
+/// Introspection checks ownership whether or not the token is active
+/// (REV94 low finding 5): another identity's live token is refused, and its
+/// revoked token is answered like an unreadable one, with no details.
+#[tokio::test(flavor = "multi_thread")]
+async fn introspection_never_shows_another_identitys_token() -> TestResult {
+    let api = Api::start().await?;
+    let asker = sign_up(&api, "asker@example.com", PASSWORD).await?;
+    let owner = sign_up(&api, "owner@example.com", PASSWORD).await?;
+    let asker_token = field(&asker, "access_token")?;
+    let owner_token = field(&owner, "access_token")?;
+    let request = serde_json::json!({ "token": owner_token });
+
+    let (status, _) = api
+        .post("/v1/auth/introspect", &request, Some(asker_token))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = api
+        .post(
+            "/v1/session/revoke-all",
+            &serde_json::json!({}),
+            Some(owner_token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let revoked = api
+        .ok("/v1/auth/introspect", &request, Some(asker_token))
+        .await?;
+    assert_eq!(revoked["active"], false);
+    for detail in ["identity_id", "machine_id", "capabilities", "exp"] {
+        assert!(revoked[detail].is_null(), "{detail}: {revoked}");
+    }
+    Ok(())
+}

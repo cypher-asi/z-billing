@@ -1,7 +1,7 @@
 //! Removing a sign-in method from an identity.
 //!
-//! Invariant: a managed identity always keeps at least one email, OAuth or
-//! wallet method. Removal holds the identity's removal lease (see
+//! Invariant: a managed identity always keeps at least one verified email,
+//! OAuth or wallet method; an unverified address does not count. Removal holds the identity's removal lease (see
 //! `sign_in_settings`) from the check to the delete, so two concurrent
 //! removals cannot each see the other's method and remove both.
 //! Self-sovereign identities sign in with their Neural Key, so they may
@@ -17,7 +17,7 @@ use zid_policy::PolicyEngine;
 use zid_storage::column_families::{CF_AUTH_LINKS, CF_AUTH_LINKS_BY_METHOD};
 use zid_storage::{traits::BatchExt, Batch, Storage};
 
-use super::credentials::{ensure_listed, normalize_reference};
+use super::credentials::{ensure_listed, has_other_verified_method, normalize_reference};
 use super::identity_creation::auth_link_key;
 use super::oauth_index::oauth_index_key;
 use super::{
@@ -62,7 +62,8 @@ where
     ) -> Result<()> {
         let methods = self.sign_in_methods(identity_id).await?;
         ensure_listed(&methods, target)?;
-        if methods.len() == 1 && tier != IdentityTier::SelfSovereign {
+        // An unverified address is not a way back in, so it does not count.
+        if !has_other_verified_method(&methods, target) && tier != IdentityTier::SelfSovereign {
             return Err(AuthMethodsError::LastSignInMethod);
         }
         let mut batch = self.storage.batch();

@@ -1,7 +1,8 @@
 use super::*;
 use zid_storage::EncryptedStorage;
 
-const EMAIL: LoginSubject<'static> = LoginSubject::Email("a@example.com");
+const CLIENT: &str = "203.0.113.7";
+const EMAIL: LoginKey<'static> = LoginSubject::Email("a@example.com").from_client(CLIENT);
 
 fn config() -> LoginLimitConfig {
     LoginLimitConfig::default()
@@ -96,7 +97,7 @@ async fn subjects_are_counted_apart() {
     let storage = EncryptedStorage::open_test().unwrap();
     let config = config();
     let limiter = LoginLimiter::new(&storage, &config);
-    let account = LoginSubject::Account(Uuid::new_v4());
+    let account = LoginSubject::Account(Uuid::new_v4()).from_client(CLIENT);
     for _ in 0..5 {
         limiter.admit(EMAIL, 1_000).await.unwrap();
     }
@@ -104,7 +105,7 @@ async fn subjects_are_counted_apart() {
         limiter.admit(account, 1_000).await.unwrap(),
         Admission::Allowed
     );
-    let other = LoginSubject::NoAccount("a@example.com");
+    let other = LoginSubject::NoAccount("a@example.com").from_client(CLIENT);
     assert_eq!(
         limiter.admit(other, 1_000).await.unwrap(),
         Admission::Allowed
@@ -117,10 +118,33 @@ async fn cleanup_removes_only_idle_rows() {
     let config = config();
     let limiter = LoginLimiter::new(&storage, &config);
     limiter.admit(EMAIL, 1_000).await.unwrap();
-    let recent = LoginSubject::Email("b@example.com");
+    let recent = LoginSubject::Email("b@example.com").from_client(CLIENT);
     limiter.admit(recent, 50_000).await.unwrap();
     let now = 1_000 + config.idle_reset_secs;
     assert_eq!(limiter.remove_idle(now).await.unwrap(), 1);
     assert!(limiter.attempts(EMAIL).await.unwrap().is_none());
     assert!(limiter.attempts(recent).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_locked_subject_stays_open_from_other_client_buckets() {
+    let storage = EncryptedStorage::open_test().unwrap();
+    let config = config();
+    let limiter = LoginLimiter::new(&storage, &config);
+    let account = LoginSubject::Account(Uuid::new_v4());
+    let stranger = account.from_client("198.51.100.1");
+    for _ in 0..config.per_account.free_attempts {
+        limiter.admit(stranger, 1_000).await.unwrap();
+    }
+    assert!(matches!(
+        limiter.admit(stranger, 1_001).await.unwrap(),
+        Admission::Locked { .. }
+    ));
+    let owner = account.from_client(CLIENT);
+    assert_eq!(
+        limiter.admit(owner, 1_001).await.unwrap(),
+        Admission::Allowed
+    );
+    limiter.clear(owner).await.unwrap();
+    assert!(limiter.attempts(stranger).await.unwrap().is_some());
 }

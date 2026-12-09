@@ -191,10 +191,13 @@ pub async fn login_email_init(
 
     let result = state
         .auth_service
-        .email_login_init(EmailLoginInitRequest {
-            email: req.email.clone(),
-            credential_request,
-        })
+        .email_login_init(
+            EmailLoginInitRequest {
+                email: req.email.clone(),
+                credential_request,
+            },
+            ctx.ip_address.clone(),
+        )
         .await
         .map_err(|e| {
             tracing::warn!(

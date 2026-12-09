@@ -1,7 +1,9 @@
 //! Email login attempt limits (see [`zid_policy::login_limits`]).
 //!
 //! Every OPAQUE login start is counted against the address and against its
-//! account. A locked address is refused with
+//! account, each from the client's IP bucket ([`zid_policy::client_bucket`]),
+//! so a stranger's guesses never lock the owner out of another network. A
+//! locked address is refused with
 //! [`AuthMethodsError::TooManyLoginAttempts`], identically for known and
 //! unknown addresses. A locked account is enforced silently: the login is
 //! answered as for an unknown address, so the answer never reveals that the
@@ -34,16 +36,18 @@ where
     P: PolicyEngine,
     S: Storage,
 {
-    /// Count one login start for `email` (normalized) and its account.
+    /// Count one login start for `email` (normalized) and its account from
+    /// the client IP bucket `client`.
     pub(crate) async fn admit_login_attempt(
         &self,
         email: &str,
         identity_id: Option<Uuid>,
+        client: &str,
     ) -> Result<LoginGate> {
         let limiter = self.login_limiter();
         let now = current_timestamp();
         let admission = limiter
-            .admit(LoginSubject::Email(email), now)
+            .admit(LoginSubject::Email(email).from_client(client), now)
             .await
             .map_err(limit_error)?;
         if let Admission::Locked { retry_after_secs } = admission {
@@ -56,7 +60,10 @@ where
             Some(identity_id) => LoginSubject::Account(identity_id),
             None => LoginSubject::NoAccount(email),
         };
-        let admission = limiter.admit(account, now).await.map_err(limit_error)?;
+        let admission = limiter
+            .admit(account.from_client(client), now)
+            .await
+            .map_err(limit_error)?;
         match (admission, identity_id) {
             (Admission::Locked { .. }, Some(identity_id)) => {
                 warn!(identity_id = %identity_id, "Account login locked");
@@ -66,16 +73,22 @@ where
         }
     }
 
-    /// Forget the attempts of `email` and its account after the password
-    /// was proven (login, password change) or replaced (password reset).
-    pub(crate) async fn clear_login_attempts(&self, email: &str, identity_id: Uuid) -> Result<()> {
+    /// Forget the attempts of `email` and its account from the client IP
+    /// bucket `client` after the password was proven (login, password
+    /// change) or replaced (password reset).
+    pub(crate) async fn clear_login_attempts(
+        &self,
+        email: &str,
+        identity_id: Uuid,
+        client: &str,
+    ) -> Result<()> {
         let limiter = self.login_limiter();
         limiter
-            .clear(LoginSubject::Email(email))
+            .clear(LoginSubject::Email(email).from_client(client))
             .await
             .map_err(limit_error)?;
         limiter
-            .clear(LoginSubject::Account(identity_id))
+            .clear(LoginSubject::Account(identity_id).from_client(client))
             .await
             .map_err(limit_error)
     }

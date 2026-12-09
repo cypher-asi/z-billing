@@ -14,8 +14,9 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
+pub(crate) use zid_policy::client_bucket;
 use zid_policy::{IpAdmission, IpLimit, IpLimiter};
 
 use crate::error::ApiError;
@@ -70,19 +71,6 @@ pub(crate) fn limited_endpoint(method: &Method, route: &str) -> Option<LimitedEn
         Method::POST
     };
     (method == expected).then_some(endpoint)
-}
-
-/// The key a client IP is counted under: the address, or its /64 for IPv6.
-pub(crate) fn client_bucket(ip: &str) -> String {
-    match ip.parse::<IpAddr>() {
-        Ok(IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => {
-            let prefix = u128::from(v6) & !((1u128 << 64) - 1);
-            format!("{}/64", Ipv6Addr::from(prefix))
-        }
-        Ok(IpAddr::V6(v6)) => v6.to_canonical().to_string(),
-        Ok(ip) => ip.to_string(),
-        Err(_) => ip.to_string(),
-    }
 }
 
 /// Route layer enforcing [`limited_endpoint`] limits; other routes pass.
@@ -185,17 +173,5 @@ mod tests {
                 "{method} {route}"
             );
         }
-    }
-
-    #[test]
-    fn ipv6_clients_share_their_64_and_ipv4_is_kept() {
-        assert_eq!(client_bucket("203.0.113.7"), "203.0.113.7");
-        assert_eq!(client_bucket("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
-        assert_eq!(
-            client_bucket("2001:db8:1:2:bbbb::9"),
-            client_bucket("2001:db8:1:2:aaaa::1")
-        );
-        assert_eq!(client_bucket("::ffff:203.0.113.7"), "203.0.113.7");
-        assert_eq!(client_bucket("unknown"), "unknown");
     }
 }
