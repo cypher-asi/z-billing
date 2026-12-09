@@ -1,3 +1,5 @@
+import { Code } from '@cypher-asi/zui'
+import { Checkbox } from './Checkbox'
 import { Alert } from './Alert'
 import { shortId } from '@/lib/format'
 import type { VaultSummary } from '@/session/storage'
@@ -13,13 +15,12 @@ export function ReplaceKeysNotice({ existing, accepted, onAccept }: ReplaceKeysN
   return (
     <Alert kind="warning">
       <p>
-        This browser already holds the keys of account <code>{shortId(existing.identity_id)}</code>. Continuing replaces
+        This browser already holds the keys of account <Code>{shortId(existing.identity_id)}</Code>. Continuing replaces
         them here. That account stays reachable with its recovery phrases or from its other devices.
       </p>
-      <label className="check">
-        <input type="checkbox" checked={accepted} onChange={(e) => onAccept(e.target.checked)} />
-        <span>Replace the keys saved in this browser</span>
-      </label>
+      <Checkbox checked={accepted} onChange={onAccept}>
+        Replace the keys saved in this browser
+      </Checkbox>
     </Alert>
   )
 }

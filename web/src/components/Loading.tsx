@@ -1,7 +1,9 @@
+import { Spinner } from '@cypher-asi/zui'
+
 export function Loading({ label = 'Loading…' }: { label?: string }) {
   return (
     <div className="loading" role="status">
-      <span className="spinner" aria-hidden="true" />
+      <Spinner size="sm" aria-hidden="true" />
       {label}
     </div>
   )

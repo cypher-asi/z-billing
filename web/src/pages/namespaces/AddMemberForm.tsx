@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react'
+import { Select, Text } from '@cypher-asi/zui'
 import { addMember } from '@/api/namespaces'
 import type { Namespace, NamespaceRole } from '@/api/types'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
+import { Section } from '@/components/Section'
 import { isAccountId } from '@/lib/format'
 import { useAction } from '@/lib/hooks'
 import { assignableRoles, ROLE_LABELS } from '@/lib/namespaces'
@@ -40,9 +42,8 @@ export function AddMemberForm({ namespace, role, onAdded }: AddMemberFormProps) 
   }
 
   return (
-    <form className="card" onSubmit={submit} noValidate aria-labelledby="add-member-title">
-      <h2 id="add-member-title">Add a member</h2>
-      <p className="muted small">Ask them for the account ID shown on their account page.</p>
+    <Section as="form" title="Add a member" onSubmit={submit} noValidate>
+      <Text variant="muted" size="sm">Ask them for the account ID shown on their account page.</Text>
       {error && <Alert kind="error">{error}</Alert>}
       {added && <Alert kind="success">Member added.</Alert>}
       <Field
@@ -57,7 +58,7 @@ export function AddMemberForm({ namespace, role, onAdded }: AddMemberFormProps) 
       <Button type="submit" busy={busy}>
         {busy ? 'Adding…' : 'Add member'}
       </Button>
-    </form>
+    </Section>
   )
 }
 
@@ -71,13 +72,13 @@ function RoleField({ roles, value, onChange }: RoleFieldProps) {
   return (
     <div className="field">
       <label htmlFor="add-member-role">Role</label>
-      <select id="add-member-role" value={value} onChange={(e) => onChange(e.target.value as NamespaceRole)}>
+      <Select id="add-member-role" value={value} onChange={(e) => onChange(e.target.value as NamespaceRole)}>
         {roles.map((r) => (
           <option key={r} value={r}>
             {ROLE_LABELS[r]}
           </option>
         ))}
-      </select>
+      </Select>
       <span className="hint">Admins can add and remove members. Only the owner can rename or delete the namespace.</span>
     </div>
   )

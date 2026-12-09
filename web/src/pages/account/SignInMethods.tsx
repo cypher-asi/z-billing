@@ -1,8 +1,12 @@
 import { useState } from 'react'
+import { Heading, Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { AsyncView } from '@/components/AsyncView'
+import { Badge } from '@/components/Badge'
 import { Button } from '@/components/Button'
+import { ItemList, ItemRow } from '@/components/ItemList'
 import { OAuthButtons } from '@/components/OAuthButtons'
+import { Section } from '@/components/Section'
 import { listCredentials, removeCredential } from '@/api/zid'
 import type { Credential } from '@/api/types'
 import { credentialProvider, formatDate, providerName } from '@/lib/format'
@@ -33,28 +37,29 @@ export function SignInMethods() {
   }
 
   return (
-    <section className="card" aria-labelledby="methods-title">
-      <div className="card-header">
-        <h2 id="methods-title">Sign-in methods</h2>
-        {!adding && (
-          <Button variant="secondary" onClick={() => setAdding(true)}>
+    <Section
+      title="Sign-in methods"
+      actions={
+        !adding && (
+          <Button variant="secondary" size="sm" onClick={() => setAdding(true)}>
             Add email
           </Button>
-        )}
-      </div>
+        )
+      }
+    >
       {notice && <Alert kind="success">{notice}</Alert>}
       {adding && <AddEmailForm onAdded={onEmailAdded} onCancel={() => setAdding(false)} />}
-      <h3>Connected accounts</h3>
+      <Heading level={3}>Connected accounts</Heading>
       <AsyncView state={state} onRetry={reload}>
         {(credentials) => <CredentialList credentials={credentials} onRemoved={reload} />}
       </AsyncView>
       <div className="divided">
-        <h3>Link another way to sign in</h3>
+        <Heading level={3}>Link another way to sign in</Heading>
         <OAuthButtons purpose="link" />
         <LinkWalletButton onLinked={(address) => setNotice(`Wallet ${address} linked. It can now sign in to this account.`)} />
       </div>
-      <p className="muted small">Email addresses and wallets you add can sign in, but are not listed here yet.</p>
-    </section>
+      <Text variant="muted" size="sm">Email addresses and wallets you add can sign in, but are not listed here yet.</Text>
+    </Section>
   )
 }
 
@@ -69,31 +74,36 @@ function CredentialList({ credentials, onRemoved }: { credentials: Credential[];
     onRemoved()
   }
 
-  if (credentials.length === 0) return <p className="muted">No connected accounts yet.</p>
+  if (credentials.length === 0) return <Text variant="muted">No connected accounts yet.</Text>
   return (
     <>
       {error && <Alert kind="error">{error}</Alert>}
-      <ul className="list">
+      <ItemList>
         {credentials.map((c) => {
           const provider = c.method_type === 'oauth' ? credentialProvider(c.method_id) : null
           return (
-            <li key={`${c.method_type}:${c.method_id}`}>
-              <div>
-                <div className="row">
-                  <strong>{c.method_type === 'oauth' ? providerName(c.method_id) : c.method_id}</strong>
-                  {!c.verified && <span className="badge badge-danger">Unlinked</span>}
-                </div>
-                <span className="muted small">Linked {formatDate(c.created_at)}</span>
+            <ItemRow
+              key={`${c.method_type}:${c.method_id}`}
+              actions={
+                provider &&
+                c.verified && (
+                  <Button variant="danger" size="sm" busy={busy} onClick={() => remove(c, provider)}>
+                    Unlink
+                  </Button>
+                )
+              }
+            >
+              <div className="row">
+                <strong>{c.method_type === 'oauth' ? providerName(c.method_id) : c.method_id}</strong>
+                {!c.verified && <Badge tone="danger">Unlinked</Badge>}
               </div>
-              {provider && c.verified && (
-                <Button variant="danger" busy={busy} onClick={() => remove(c, provider)}>
-                  Unlink
-                </Button>
-              )}
-            </li>
+              <Text as="span" variant="muted" size="sm">
+                Linked {formatDate(c.created_at)}
+              </Text>
+            </ItemRow>
           )
         })}
-      </ul>
+      </ItemList>
     </>
   )
 }

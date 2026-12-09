@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from 'react'
+import { Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { DeviceSetupFields } from '@/components/DeviceSetupFields'
 import { Field } from '@/components/Field'
+import { PageTitle } from '@/components/PageTitle'
 import { PhraseFields } from '@/components/PhraseFields'
 import type { CreatedIdentity } from '@/crypto/types'
 import { recoverAccount } from '@/flows/account'
@@ -35,11 +37,11 @@ export function RecoverForm({ setup, onRecovered }: RecoverFormProps) {
 
   return (
     <form onSubmit={submit} noValidate>
-      <h1>Recover your account</h1>
-      <p className="muted">
+      <PageTitle>Recover your account</PageTitle>
+      <Text variant="muted">
         Use your account ID and at least three recovery phrases. This browser becomes your only device: every other
         device is removed from the account.
-      </p>
+      </Text>
       {error && <Alert kind="error">{error}</Alert>}
       <Field label="Account ID" required value={identityId} onChange={(e) => setIdentityId(e.target.value)} spellCheck={false} autoComplete="off" />
       <PhraseFields phrases={phrases} onChange={setPhrases} />

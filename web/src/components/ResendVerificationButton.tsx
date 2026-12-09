@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Text } from '@cypher-asi/zui'
 import { resendVerification } from '@/api/emailAccount'
 import { useAction } from '@/lib/hooks'
 import { Button } from './Button'
@@ -19,9 +20,9 @@ export function ResendVerificationButton({ email }: ResendVerificationButtonProp
 
   if (sent) {
     return (
-      <span className="small" role="status">
+      <Text as="span" size="sm" role="status">
         We sent a new link to {email}. It can take a minute to arrive; check your spam folder too.
-      </span>
+      </Text>
     )
   }
   return (
@@ -30,9 +31,9 @@ export function ResendVerificationButton({ email }: ResendVerificationButtonProp
         {busy ? 'Sending…' : 'Resend verification email'}
       </Button>
       {error && (
-        <span className="small" role="alert">
+        <Text as="span" size="sm" role="alert">
           {error}
-        </span>
+        </Text>
       )}
     </span>
   )
