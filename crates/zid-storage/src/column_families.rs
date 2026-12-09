@@ -176,6 +176,10 @@ pub const CF_IP_RATE_LIMITS: &str = "ip_rate_limits";
 /// Completed storage data migrations: migration name → completed_at (unix secs)
 pub const CF_STORAGE_MIGRATIONS: &str = "storage_migrations";
 
+/// Outcome of the most recent email send, readable by every instance:
+/// "last_send" → SendOutcome (status codes and categories, no addresses)
+pub const CF_EMAIL_DELIVERY_STATUS: &str = "email_delivery_status";
+
 /// Column families whose keys contain user identifiers (email addresses,
 /// OAuth subject ids, wallet addresses, client IPs).
 ///
@@ -264,6 +268,7 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_LOGIN_ATTEMPTS,
         CF_IP_RATE_LIMITS,
         CF_STORAGE_MIGRATIONS,
+        CF_EMAIL_DELIVERY_STATUS,
     ]
 }
 

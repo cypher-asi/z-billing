@@ -151,7 +151,8 @@ impl AppState {
         ));
         session_service.initialize().await?;
 
-        let mailer = crate::email::Mailer::from_config(&config.email);
+        let mailer = crate::email::Mailer::from_config(&config.email)
+            .with_status_store(Arc::clone(&storage));
         let log_pseudonyms = LogPseudonyms::from_master_key(&config.service_master_key)?;
 
         Ok(AppState {

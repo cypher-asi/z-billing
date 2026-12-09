@@ -1,6 +1,7 @@
 use super::resend::ResendSender;
 use super::*;
-use axum::{extract::State, http::HeaderMap, http::StatusCode, routing::post, Json, Router};
+use axum::{extract::State, http::HeaderMap, http::StatusCode, routing::get, routing::post};
+use axum::{Json, Router};
 use zid_methods::EmailTokenPurpose;
 
 fn message() -> EmailMessage {
@@ -12,31 +13,52 @@ fn message() -> EmailMessage {
     }
 }
 
-type Seen = Arc<Mutex<Vec<(Option<String>, serde_json::Value)>>>;
+/// Authorization header, User-Agent header and body of each request.
+type Seen = Arc<Mutex<Vec<(Option<String>, Option<String>, serde_json::Value)>>>;
 
-/// Local stand-in for the Resend API answering with `status`.
+fn header(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+/// Local stand-in for the Resend API answering with `status`; returns its
+/// base URL.
 async fn mock_resend(status: StatusCode) -> (String, Seen) {
     let seen: Seen = Arc::default();
     let handler = move |State(seen): State<Seen>,
                         headers: HeaderMap,
                         Json(body): Json<serde_json::Value>| async move {
-        let auth = headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string);
+        let auth = header(&headers, "authorization");
+        let agent = header(&headers, "user-agent");
         // Like Resend's validation errors, the answer quotes the recipient.
         let message = format!("Invalid `to` field: {}", body["to"][0]);
-        seen.lock().unwrap().push((auth, body));
+        seen.lock().unwrap().push((auth, agent, body));
         (
             status,
-            Json(serde_json::json!({"id": "email-1", "message": message})),
+            Json(
+                serde_json::json!({"id": "email-1", "name": "validation_error", "message": message}),
+            ),
         )
+    };
+    let domains = |headers: HeaderMap| async move {
+        if header(&headers, "authorization").as_deref() == Some("Bearer re_send_only") {
+            let error = serde_json::json!({"name": "restricted_api_key", "message": "restricted"});
+            return (StatusCode::UNAUTHORIZED, Json(error));
+        }
+        let list = serde_json::json!({"object": "list", "data": [
+            {"id": "d1", "name": "zero.tech", "status": "verified"},
+            {"id": "d2", "name": "other.test", "status": "pending"},
+        ]});
+        (StatusCode::OK, Json(list))
     };
     let app = Router::new()
         .route("/emails", post(handler))
+        .route("/domains", get(domains))
         .with_state(Arc::clone(&seen));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/emails", listener.local_addr().unwrap());
+    let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
     (url, seen)
 }
@@ -44,11 +66,14 @@ async fn mock_resend(status: StatusCode) -> (String, Seen) {
 #[tokio::test]
 async fn resend_posts_the_message_with_the_api_key() {
     let (url, seen) = mock_resend(StatusCode::OK).await;
-    let sender = ResendSender::with_endpoint("re_key".into(), "zID <a@zero.tech>".into(), url);
+    let sender = ResendSender::with_api_base("re_key".into(), "zID <a@zero.tech>".into(), url);
     sender.send(&message()).await.unwrap();
     let seen = seen.lock().unwrap();
-    let (auth, body) = &seen[0];
+    let (auth, agent, body) = &seen[0];
     assert_eq!(auth.as_deref(), Some("Bearer re_key"));
+    // Resend's edge refuses requests without a User-Agent (403, 1010).
+    assert_eq!(agent.as_deref(), Some(super::resend::USER_AGENT));
+    assert!(super::resend::USER_AGENT.starts_with("zid-server/"));
     assert_eq!(body["from"], "zID <a@zero.tech>");
     assert_eq!(body["to"], serde_json::json!(["user@example.com"]));
     assert_eq!(body["subject"], "Subject");
@@ -58,10 +83,10 @@ async fn resend_posts_the_message_with_the_api_key() {
 #[tokio::test]
 async fn resend_rejection_is_an_error_with_status() {
     let (url, _) = mock_resend(StatusCode::UNPROCESSABLE_ENTITY).await;
-    let sender = ResendSender::with_endpoint("k".into(), "f@x.com".into(), url);
+    let sender = ResendSender::with_api_base("k".into(), "f@x.com".into(), url);
     let err = sender.send(&message()).await.unwrap_err();
     assert!(
-        matches!(err, EmailError::Rejected { status: 422, .. }),
+        matches!(&err, EmailError::Rejected { status: 422, cause, .. } if cause == "validation_error"),
         "{err}"
     );
     let logged = err.to_string();
@@ -72,7 +97,7 @@ async fn resend_rejection_is_an_error_with_status() {
 #[tokio::test]
 async fn unreachable_provider_is_a_transport_error() {
     let sender =
-        ResendSender::with_endpoint("k".into(), "f@x.com".into(), "http://127.0.0.1:9/".into());
+        ResendSender::with_api_base("k".into(), "f@x.com".into(), "http://127.0.0.1:9".into());
     let err = sender.send(&message()).await.unwrap_err();
     assert!(matches!(err, EmailError::Transport(_)), "{err}");
 }
@@ -189,7 +214,9 @@ fn mailer_with(sender: Arc<dyn EmailSender>, min_reply: Duration) -> Mailer {
     Mailer {
         sender,
         app_base_url: "https://app.test".into(),
+        from_domain: "zero.tech".into(),
         provider_name: "test",
+        status: status::DeliveryStatus::default(),
         send_timeout: EMAIL_SEND_TIMEOUT,
         min_reply,
     }
@@ -251,4 +278,71 @@ fn error_bodies_are_cut_on_a_character_boundary() {
         super::resend::truncate_at_char_boundary(&mut text, max);
         assert_eq!(text, expected);
     }
+}
+
+#[tokio::test]
+async fn resend_reports_the_from_domain_status_in_the_account() {
+    let (url, _) = mock_resend(StatusCode::OK).await;
+    let cases = [
+        ("re_full", "zID <no-reply@zero.tech>", "verified"),
+        ("re_full", "no-reply@Other.Test", "pending"),
+        (
+            "re_full",
+            "zID <no-reply@zauth.zero.tech>",
+            "not_in_account",
+        ),
+        (
+            "re_send_only",
+            "zID <no-reply@zero.tech>",
+            "restricted_api_key",
+        ),
+    ];
+    for (key, from, expected) in cases {
+        let sender = ResendSender::with_api_base(key.into(), from.into(), url.clone());
+        let status = sender.sender_domain_status().await;
+        assert_eq!(status.as_deref(), Some(expected), "{from}");
+    }
+    let unreachable =
+        ResendSender::with_api_base("k".into(), "f@x.com".into(), "http://127.0.0.1:9".into());
+    let status = unreachable.sender_domain_status().await;
+    assert_eq!(status.as_deref(), Some("check_failed"));
+}
+
+#[tokio::test]
+async fn diagnostics_report_the_last_send_without_the_recipient() {
+    let (url, _) = mock_resend(StatusCode::FORBIDDEN).await;
+    let sender = ResendSender::with_api_base("re_full".into(), "zID <n@zero.tech>".into(), url);
+    let mailer = mailer_with(Arc::new(sender), Duration::ZERO);
+    let before = mailer.diagnostics().await;
+    assert_eq!(before.from_domain, "zero.tech");
+    assert_eq!(before.from_domain_status.as_deref(), Some("verified"));
+    assert_eq!(before.last_send, None);
+
+    mailer
+        .send_token(issued(EmailTokenPurpose::ResetPassword))
+        .await;
+    let last = mailer.diagnostics().await.last_send.unwrap();
+    assert_eq!(last.outcome, "rejected");
+    assert_eq!(last.status, Some(403));
+    assert_eq!(last.cause.as_deref(), Some("validation_error"));
+    let json = serde_json::to_string(&mailer.diagnostics().await).unwrap();
+    assert!(!json.contains("user@example.com"), "{json}");
+    assert!(!json.contains("re_full"), "{json}");
+}
+
+#[tokio::test]
+async fn last_send_is_shared_through_the_store() {
+    let cipher = zid_storage::StorageCipher::from_master_key(&[7; 32]).unwrap();
+    let store = Arc::new(zid_storage::EncryptedStorage::in_memory(cipher));
+    let captured = CapturedEmails::default();
+    let config = EmailConfig::with_provider(EmailProvider::Capture(captured));
+    let writer = Mailer::from_config(&config).with_status_store(Arc::clone(&store));
+    let reader = Mailer::from_config(&config).with_status_store(store);
+    writer
+        .send_token(issued(EmailTokenPurpose::VerifySignUp))
+        .await;
+    let seen = reader.diagnostics().await;
+    assert_eq!(seen.last_send.map(|s| s.outcome).as_deref(), Some("sent"));
+    assert_eq!(seen.from_domain_status, None, "capture cannot tell");
+    assert_eq!(seen.from_domain, "zero.tech", "default sender");
 }
