@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { Layout } from '@/components/Layout'
+import { OAuthButtons } from '@/components/OAuthButtons'
 import { useSession } from '@/session/useSession'
 import { EmailSignUp } from './EmailSignUp'
 import { SelfCustodySignUp } from './SelfCustodySignUp'
+import { WalletSignUp } from './WalletSignUp'
 
-type Choice = 'choose' | 'email' | 'self'
+type Choice = 'choose' | 'email' | 'self' | 'wallet'
 
 export function SignUp() {
   const { session } = useSession()
@@ -16,6 +18,7 @@ export function SignUp() {
     <Layout narrow={choice !== 'choose'}>
       {choice === 'email' && <EmailSignUp onBack={() => setChoice('choose')} />}
       {choice === 'self' && <SelfCustodySignUp onBack={() => setChoice('choose')} />}
+      {choice === 'wallet' && <WalletSignUp onBack={() => setChoice('choose')} />}
       {choice === 'choose' && (
         <>
           <h1>Create your zid account</h1>
@@ -32,7 +35,17 @@ export function SignUp() {
               <h3>Email and password</h3>
               <p>zid manages your keys. Simple to start; sign in anywhere with your email and password.</p>
             </button>
+            <button type="button" className="choice" onClick={() => setChoice('wallet')}>
+              <h3>Ethereum wallet</h3>
+              <p>zid manages your keys; you sign in by signing a message with your browser wallet.</p>
+            </button>
           </div>
+          <section className="divided" aria-labelledby="oauth-title">
+            <h2 id="oauth-title" className="small muted">
+              Or sign up with an account you already have
+            </h2>
+            <OAuthButtons purpose="signin" />
+          </section>
           <p className="muted small">
             Already have an account? <Link to="/signin">Sign in</Link>
           </p>

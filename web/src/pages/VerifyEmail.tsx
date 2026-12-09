@@ -1,0 +1,122 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { errorCode, errorMessage } from '@/api/client'
+import { resendVerification } from '@/api/emailAccount'
+import { Alert } from '@/components/Alert'
+import { Button } from '@/components/Button'
+import { EmailLinkForm } from '@/components/EmailLinkForm'
+import { Layout } from '@/components/Layout'
+import { Loading } from '@/components/Loading'
+import { verifyEmailOnce } from '@/flows/password'
+import { forgetLinkToken, linkToken } from '@/lib/linkToken'
+import { useEmailStatus } from '@/session/useEmailStatus'
+import { useSession } from '@/session/useSession'
+
+type View =
+  | { status: 'verifying' }
+  | { status: 'verified'; email: string }
+  | { status: 'invalid'; message: string }
+  | { status: 'error'; message: string }
+
+const MISSING = 'This link is incomplete. Open it again from the email, or ask for a new one below.'
+const INVALID = 'This link is invalid, has expired or was already used. Ask for a new one below.'
+
+/** /verify-email?token=…: opens the link from a verification email. */
+export function VerifyEmail() {
+  const [token] = useState(() => linkToken(window.location.search))
+  const [attempt, setAttempt] = useState(0)
+  const view = useVerification(token, attempt)
+
+  return (
+    <Layout narrow>
+      <h1>Verify your email</h1>
+      {view.status === 'verifying' && <Loading label="Verifying your email address…" />}
+      {view.status === 'verified' && <Verified email={view.email} />}
+      {view.status === 'error' && (
+        <Alert kind="error">
+          <div className="row spread">
+            <span>{view.message}</span>
+            <Button variant="secondary" onClick={() => setAttempt((a) => a + 1)}>
+              Try again
+            </Button>
+          </div>
+        </Alert>
+      )}
+      {view.status === 'invalid' && <Invalid message={view.message} />}
+    </Layout>
+  )
+}
+
+/** Verify `token` once; `attempt` retries after a failure that was not the token's fault. */
+function useVerification(token: string | null, attempt: number): View {
+  const { reload } = useEmailStatus()
+  const [view, setView] = useState<View>(() =>
+    token ? { status: 'verifying' } : { status: 'invalid', message: MISSING },
+  )
+
+  useEffect(() => {
+    forgetLinkToken()
+  }, [])
+
+  useEffect(() => {
+    if (!token) return
+    let active = true
+    setView({ status: 'verifying' })
+    verifyEmailOnce(token).then(
+      ({ email }) => {
+        if (!active) return
+        setView({ status: 'verified', email })
+        reload()
+      },
+      (error: unknown) => {
+        if (!active) return
+        const bad = errorCode(error) === 'INVALID_TOKEN'
+        setView(bad ? { status: 'invalid', message: INVALID } : { status: 'error', message: errorMessage(error) })
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [token, attempt, reload])
+
+  return view
+}
+
+function Verified({ email }: { email: string }) {
+  const { session } = useSession()
+  return (
+    <div className="stack">
+      <Alert kind="success">
+        <strong>{email}</strong> is verified. You can sign in with it.
+      </Alert>
+      {session ? (
+        <Link to="/account" className="btn btn-primary">
+          Go to your account
+        </Link>
+      ) : (
+        <Link to="/signin" className="btn btn-primary">
+          Sign in
+        </Link>
+      )}
+    </div>
+  )
+}
+
+function Invalid({ message }: { message: string }) {
+  const { state } = useEmailStatus()
+  const known = state.status === 'known' ? state.email : ''
+  return (
+    <div className="stack">
+      <Alert kind="error">{message}</Alert>
+      <EmailLinkForm
+        initialEmail={known}
+        submitLabel="Send a new link"
+        busyLabel="Sending…"
+        send={resendVerification}
+        sentMessage={(email) =>
+          `If ${email} is waiting to be verified, a new link is on its way. It can take a minute to arrive.`
+        }
+      />
+    </div>
+  )
+}

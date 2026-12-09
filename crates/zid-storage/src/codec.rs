@@ -111,7 +111,7 @@ impl RecordCodec {
     }
 
     /// Seal `value` the way rows were written before `cf` was hashed.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn seal_legacy(&self, cf: &str, plain_key: &[u8], value: &[u8]) -> Result<Vec<u8>> {
         self.cipher.seal(value, &row_aad(cf, plain_key)?)
     }
