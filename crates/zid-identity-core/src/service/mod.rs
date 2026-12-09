@@ -11,6 +11,8 @@ mod upgrade;
 #[cfg(test)]
 mod namespace_tests;
 #[cfg(test)]
+mod revocation_tests;
+#[cfg(test)]
 mod test_support;
 
 // Re-export managed identity types
@@ -220,12 +222,12 @@ where
     async fn revoke_machine_key(
         &self,
         machine_id: Uuid,
-        revoked_by: Uuid,
+        requested_by: Uuid,
         reason: String,
         ip_address: String,
         user_agent: String,
     ) -> Result<()> {
-        self.revoke_machine_key_internal(machine_id, revoked_by, reason, ip_address, user_agent)
+        self.revoke_machine_key_internal(machine_id, requested_by, reason, ip_address, user_agent)
             .await
     }
 

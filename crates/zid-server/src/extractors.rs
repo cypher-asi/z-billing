@@ -42,7 +42,6 @@ where
 #[derive(Debug, Clone)]
 pub struct JwtClaims {
     pub sub: String,
-    pub machine_id: String,
 }
 
 impl JwtClaims {
@@ -50,12 +49,6 @@ impl JwtClaims {
     pub fn identity_id(&self) -> Result<Uuid, ApiError> {
         Uuid::parse_str(&self.sub)
             .map_err(|_| ApiError::InvalidRequest("Invalid identity_id in token".to_string()))
-    }
-
-    /// Parse machine ID from token claims
-    pub fn machine_id(&self) -> Result<Uuid, ApiError> {
-        Uuid::parse_str(&self.machine_id)
-            .map_err(|_| ApiError::InvalidRequest("Invalid machine_id in token".to_string()))
     }
 }
 
@@ -107,7 +100,6 @@ impl FromRequestParts<Arc<AppState>> for AuthenticatedUser {
         // Note: Revocation epoch validation already performed in introspect_token
         let claims = JwtClaims {
             sub: introspection.identity_id.to_string(),
-            machine_id: introspection.machine_id.to_string(),
         };
 
         Ok(AuthenticatedUser { claims })
