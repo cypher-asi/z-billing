@@ -18,7 +18,7 @@ use super::{generate_random_bytes, EventPublisher, SessionService};
 impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
     /// Generate a new JWT signing key from service master key
     pub(super) async fn generate_signing_key(&self, epoch: u64) -> Result<JwtSigningKey> {
-        let seed = derive_jwt_signing_seed(&self.service_master_key, epoch)?;
+        let seed = derive_jwt_signing_seed(&self.token_signing_key, epoch)?;
 
         let signing_key = SigningKey::from_bytes(&seed);
         let verifying_key = signing_key.verifying_key();
@@ -28,7 +28,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         // Encrypt the private key before storing
         let nonce = zid_crypto::generate_nonce()?;
         let private_key_encrypted = zid_crypto::encrypt_jwt_signing_key(
-            &self.service_master_key,
+            &self.token_signing_key,
             &seed,
             &nonce,
             &key_id,
@@ -74,7 +74,8 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             .storage
             .scan_all::<JwtSigningKey>(CF_SIGNING_KEYS)
             .await?;
-        let fresh = KeyRing::from_rows(rows, started);
+        let mut fresh = KeyRing::from_rows(rows, started);
+        fresh.set_signers(|key| self.can_unseal(key));
         self.key_ring.write().await.replace_with(fresh);
         Ok(())
     }
@@ -129,8 +130,10 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         Ok(entry.key.public_key)
     }
 
-    /// Make sure a signing key exists: claim the next epoch when storage
-    /// holds no usable key (first start of the first instance).
+    /// Make sure a usable signing key exists: claim the next epoch when
+    /// storage holds none this instance can sign with (first start, or keys
+    /// sealed under another key). Active keys it cannot use are demoted to
+    /// `Rotating`; they keep verifying through the grace period.
     pub(super) async fn ensure_signing_key(&self) -> Result<()> {
         self.reload_key_ring().await?;
         let missing_epoch = {
@@ -141,9 +144,46 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             return Ok(());
         };
         if self.claim_signing_key_epoch(epoch).await? {
-            tracing::info!(kid = %kid_for_epoch(epoch), epoch, "Created the initial signing key");
+            tracing::info!(kid = %kid_for_epoch(epoch), epoch, "Created a signing key");
         }
+        self.demote_unusable_keys().await?;
         self.reload_key_ring().await
+    }
+
+    /// Store `Rotating` for every active key this instance cannot sign with.
+    async fn demote_unusable_keys(&self) -> Result<()> {
+        let demoted: Vec<(Vec<u8>, JwtSigningKey)> = {
+            let ring = self.key_ring.read().await;
+            ring.unusable_active()
+                .into_iter()
+                .map(|entry| (entry.storage_key.clone(), entry.key.clone()))
+                .collect()
+        };
+        if demoted.is_empty() {
+            return Ok(());
+        }
+        let mut batch = self.storage.batch();
+        for (storage_key, mut key) in demoted {
+            tracing::info!(kid = %kid_for_epoch(key.epoch), "Retiring a JWT key sealed under another key");
+            key.status = KeyStatus::Rotating;
+            let value = bincode::serialize(&key)
+                .map_err(|e| SessionError::Other(format!("encoding signing key: {e}")))?;
+            batch.put_raw(CF_SIGNING_KEYS, storage_key, value)?;
+        }
+        batch.commit().await?;
+        Ok(())
+    }
+
+    /// Whether the token-signing key opens `key`'s private key.
+    fn can_unseal(&self, key: &JwtSigningKey) -> bool {
+        zid_crypto::decrypt_jwt_signing_key(
+            &self.token_signing_key,
+            &key.private_key_encrypted,
+            &key.private_key_nonce,
+            &key.key_id,
+            key.epoch,
+        )
+        .is_ok()
     }
 
     /// Rotate the signing key when the current one is at least

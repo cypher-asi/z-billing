@@ -5,7 +5,6 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use tracing::info;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 use zid_crypto::MachineKeyCapabilities;
 use zid_crypto::{current_timestamp, hkdf_derive_32};
 use zid_identity_core::{IdentityCore, MachineKey};
@@ -94,7 +93,6 @@ where
     pub(self) jwks_cache:
         Arc<tokio::sync::RwLock<std::collections::HashMap<OAuthProvider, JwksCacheEntry>>>,
     pub(self) oauth_configs: OAuthConfigs,
-    pub(self) service_master_key: Zeroizing<[u8; 32]>,
     /// Node-local OPAQUE `ServerSetup` shared across all email auth operations.
     pub(self) opaque_server_setup: Arc<opaque_ke::ServerSetup<zid_crypto::ZeroAuthOpaque>>,
     /// Domain, chains and nonce lifetime of wallet sign-in messages.
@@ -126,14 +124,12 @@ where
         identity_core: Arc<I>,
         policy: Arc<P>,
         storage: Arc<S>,
-        service_master_key: [u8; 32],
         opaque_server_setup: Arc<opaque_ke::ServerSetup<zid_crypto::ZeroAuthOpaque>>,
     ) -> Self {
         Self::with_oauth_configs(
             identity_core,
             policy,
             storage,
-            service_master_key,
             OAuthConfigs::default(),
             opaque_server_setup,
         )
@@ -144,7 +140,6 @@ where
         identity_core: Arc<I>,
         policy: Arc<P>,
         storage: Arc<S>,
-        service_master_key: [u8; 32],
         oauth_configs: OAuthConfigs,
         opaque_server_setup: Arc<opaque_ke::ServerSetup<zid_crypto::ZeroAuthOpaque>>,
     ) -> Self {
@@ -154,7 +149,6 @@ where
             storage,
             jwks_cache: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
             oauth_configs,
-            service_master_key: Zeroizing::new(service_master_key),
             opaque_server_setup,
             wallet_auth: crate::wallet_auth::WalletAuthConfig::default(),
             #[cfg(test)]
@@ -171,12 +165,11 @@ where
     /// Create a virtual machine for email-only authentication
     ///
     /// SECURITY NOTE: Virtual machines are a convenience feature for non-device-based auth.
-    /// They use deterministic keys derived from service master key + identity_id.
-    /// This provides security against external attackers but not against the service operator.
+    /// Their id is derived from the identity id; their key is random and its
+    /// private half is discarded, since a virtual machine never signs anything.
     /// Users should be encouraged to enroll real device-based machines for full security.
     pub(self) async fn create_virtual_machine(&self, identity_id: Uuid) -> Result<Uuid> {
-        let virtual_machine = self.derive_virtual_machine(identity_id)?;
-        let machine_id = virtual_machine.machine_id;
+        let machine_id = virtual_machine_id(identity_id)?;
 
         // Check if virtual machine already exists
         if let Some(existing_vm) = self
@@ -200,12 +193,9 @@ where
             return Ok(machine_id);
         }
 
+        let virtual_machine = new_virtual_machine(identity_id, machine_id)?;
         self.storage
-            .put(
-                "machine_keys",
-                &virtual_machine.machine_id,
-                &virtual_machine,
-            )
+            .put("machine_keys", &machine_id, &virtual_machine)
             .await
             .map_err(AuthMethodsError::Storage)?;
 
@@ -216,47 +206,44 @@ where
 
         Ok(virtual_machine.machine_id)
     }
+}
 
-    fn derive_virtual_machine(&self, identity_id: Uuid) -> Result<MachineKey> {
-        let machine_id_bytes =
-            hkdf_derive_32(identity_id.as_bytes(), b"cypher:auth:virtual-machine-id:v1")?;
-        let mut machine_id_array = [0u8; 16];
-        machine_id_array.copy_from_slice(&machine_id_bytes[..16]);
-        let machine_id = Uuid::from_bytes(machine_id_array);
-
-        let mut ikm = Vec::with_capacity(48);
-        ikm.extend_from_slice(&*self.service_master_key);
-        ikm.extend_from_slice(identity_id.as_bytes());
-
-        let vm_seed = zeroize::Zeroizing::new(hkdf_derive_32(
-            &ikm,
-            b"cypher:auth:virtual-machine-seed:v1",
-        )?);
-        let nk = zid_crypto::NeuralKey::from_bytes(&vm_seed);
-        let keypair = zid_crypto::derive_machine_keypair(
-            &nk,
-            &identity_id,
-            &machine_id,
-            0,
-            MachineKeyCapabilities::AUTHENTICATE,
-        )?;
-
-        Ok(MachineKey {
-            machine_id,
-            identity_id,
-            namespace_id: identity_id,
-            public_key: keypair.public_key().to_bytes(),
-            capabilities: MachineKeyCapabilities::AUTHENTICATE,
-            epoch: 0,
-            created_at: current_timestamp(),
-            expires_at: Some(current_timestamp() + 86400),
-            last_used_at: Some(current_timestamp()),
-            device_name: "Virtual Machine (Email+Password)".to_string(),
-            device_platform: "web".to_string(),
-            revoked: false,
-            revoked_at: None,
-        })
+/// Id of the email virtual machine of `identity_id`.
+fn virtual_machine_id(identity_id: Uuid) -> Result<Uuid> {
+    let hash = hkdf_derive_32(identity_id.as_bytes(), b"cypher:auth:virtual-machine-id:v1")?;
+    let mut id_bytes = [0u8; 16];
+    for (byte, source) in id_bytes.iter_mut().zip(hash) {
+        *byte = source;
     }
+    Ok(Uuid::from_bytes(id_bytes))
+}
+
+/// A virtual machine record with a fresh random key.
+fn new_virtual_machine(identity_id: Uuid, machine_id: Uuid) -> Result<MachineKey> {
+    let nk = zid_crypto::generate_neural_key()?;
+    let keypair = zid_crypto::derive_machine_keypair(
+        &nk,
+        &identity_id,
+        &machine_id,
+        0,
+        MachineKeyCapabilities::AUTHENTICATE,
+    )?;
+
+    Ok(MachineKey {
+        machine_id,
+        identity_id,
+        namespace_id: identity_id,
+        public_key: keypair.public_key().to_bytes(),
+        capabilities: MachineKeyCapabilities::AUTHENTICATE,
+        epoch: 0,
+        created_at: current_timestamp(),
+        expires_at: Some(current_timestamp() + 86400),
+        last_used_at: Some(current_timestamp()),
+        device_name: "Virtual Machine (Email+Password)".to_string(),
+        device_platform: "web".to_string(),
+        revoked: false,
+        revoked_at: None,
+    })
 }
 
 #[async_trait]

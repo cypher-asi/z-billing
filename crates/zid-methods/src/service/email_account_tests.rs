@@ -36,12 +36,15 @@ fn service_over(
     setup: Arc<zid_crypto::OpaqueServerSetup>,
 ) -> Service {
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
-    let identities = Arc::new(IdentityCoreService::new(
-        Arc::clone(&policy),
-        Arc::new(NoEvents),
-        Arc::clone(&storage),
-    ));
-    AuthMethodsService::new(identities, policy, storage, [7u8; 32], setup)
+    let identities = Arc::new(
+        IdentityCoreService::new(
+            Arc::clone(&policy),
+            Arc::new(NoEvents),
+            Arc::clone(&storage),
+        )
+        .with_managed_keys(zid_identity_core::ManagedKeyring::new(1, [0x4d; 32])),
+    );
+    AuthMethodsService::new(identities, policy, storage, setup)
 }
 
 fn memory_service() -> (Service, Arc<EncryptedStorage>) {
