@@ -24,6 +24,9 @@ pub struct Api {
 pub struct Reply {
     pub status: u16,
     pub body: Value,
+    /// The first attempt was rate limited and this is the retry, sent a
+    /// minute later: anything short-lived in the request may have expired.
+    pub retried: bool,
 }
 
 impl Api {
@@ -55,6 +58,25 @@ impl Api {
         self.send(Method::DELETE, path, token, Some(body)).await
     }
 
+    pub async fn put(&self, path: &str, token: Option<&str>, body: &Value) -> Result<Reply> {
+        self.send(Method::PUT, path, token, Some(body)).await
+    }
+
+    /// Status of a GET without reading the body, for streaming endpoints
+    /// (Server-Sent Events) whose body never ends.
+    pub async fn get_status(&self, path: &str, token: Option<&str>) -> Result<u16> {
+        let url = format!("{}{}", self.base, path);
+        let mut request = self.client.get(&url);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request
+            .send()
+            .await
+            .with_context(|| format!("GET {path}: request failed"))?;
+        Ok(response.status().as_u16())
+    }
+
     /// Send a request; on HTTP 429 (the server allows 100 requests per
     /// minute per IP) wait out the window once and retry.
     async fn send(
@@ -70,7 +92,9 @@ impl Api {
         }
         println!("      (rate limited on {path}; waiting {RATE_LIMIT_WAIT:?} and retrying once)");
         tokio::time::sleep(RATE_LIMIT_WAIT).await;
-        self.send_once(method, path, token, body).await
+        let mut reply = self.send_once(method, path, token, body).await?;
+        reply.retried = true;
+        Ok(reply)
     }
 
     async fn send_once(
@@ -101,7 +125,11 @@ impl Api {
             "" => Value::Null,
             trimmed => serde_json::from_str(trimmed).unwrap_or(Value::String(text)),
         };
-        Ok(Reply { status, body })
+        Ok(Reply {
+            status,
+            body,
+            retried: false,
+        })
     }
 }
 

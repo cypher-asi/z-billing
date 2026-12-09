@@ -6,6 +6,7 @@ use axum::{
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use uuid::Uuid;
+use zid_identity_core::IdentityCore;
 use zid_sessions::SessionManager;
 
 use crate::{error::ApiError, state::AppState};
@@ -46,6 +47,8 @@ pub struct JwtClaims {
     /// device for policy checks; it is never an authority over other
     /// machines (authorization goes by the identity in `sub`).
     pub machine_id: Uuid,
+    /// The session the token belongs to.
+    pub session_id: Uuid,
 }
 
 impl JwtClaims {
@@ -105,8 +108,95 @@ impl FromRequestParts<Arc<AppState>> for AuthenticatedUser {
         let claims = JwtClaims {
             sub: introspection.identity_id.to_string(),
             machine_id: introspection.machine_id,
+            session_id: introspection.session_id,
         };
 
         Ok(AuthenticatedUser { claims })
+    }
+}
+
+/// Extractor for admin routes: a valid session token whose identity is on
+/// the `ADMIN_IDENTITY_IDS` allowlist, is self-sovereign (so no managed
+/// identity, whose keys the service holds, can be an admin) and signed in
+/// within `ADMIN_MAX_AUTH_AGE_SECS`. Anything else is 403 (401 without a
+/// valid token). With an empty allowlist every admin route is refused.
+pub struct AdminUser {
+    pub identity_id: Uuid,
+}
+
+#[async_trait]
+impl FromRequestParts<Arc<AppState>> for AdminUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, Self::Rejection> {
+        let user = AuthenticatedUser::from_request_parts(parts, state).await?;
+        let identity_id = user.claims.identity_id()?;
+        let admin = &state.config.deployment.admin;
+        let refused = |why: &str| {
+            tracing::warn!(%identity_id, why, "Admin request refused");
+            ApiError::Forbidden("Admin access required".to_string())
+        };
+        if !admin.is_admin(identity_id) {
+            return Err(refused("not on the admin allowlist"));
+        }
+        let identity = state
+            .identity_service
+            .get_identity(identity_id)
+            .await
+            .map_err(|_| refused("identity not found"))?;
+        if !identity.tier.is_self_sovereign() {
+            return Err(refused("identity is not self-sovereign"));
+        }
+        let session = state
+            .session_service
+            .get_session(user.claims.session_id)
+            .await
+            .map_err(|_| refused("session not found"))?;
+        let age = zid_crypto::current_timestamp().saturating_sub(session.created_at);
+        if age > admin.max_auth_age_secs {
+            return Err(refused("sign-in older than ADMIN_MAX_AUTH_AGE_SECS"));
+        }
+        Ok(AdminUser { identity_id })
+    }
+}
+
+/// Extractor for integration endpoints: `Authorization: Bearer zid_sk_...`,
+/// an API key of a registered, unrevoked integration service.
+pub struct IntegrationClient {
+    pub service: zid_integrations::IntegrationService,
+}
+
+#[async_trait]
+impl FromRequestParts<Arc<AppState>> for IntegrationClient {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, Self::Rejection> {
+        if !state.config.deployment.integrations_enabled {
+            return Err(ApiError::NotFound(
+                "Integrations are disabled on this deployment (INTEGRATIONS_ENABLED=false)"
+                    .to_string(),
+            ));
+        }
+        let api_key = parts
+            .headers
+            .get("Authorization")
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .ok_or(ApiError::Unauthorized)?;
+        let service = state
+            .integrations_service
+            .authenticate_api_key(api_key)
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "Integration API key refused");
+                ApiError::Unauthorized
+            })?;
+        Ok(IntegrationClient { service })
     }
 }

@@ -3,8 +3,8 @@
 #
 # Starts a disposable Postgres container and a zid-server configured like the
 # Vercel deployment (RUN_MODE=prod, Postgres only, random SERVICE_MASTER_KEY,
-# INTEGRATIONS_ENABLED=false, CLIENT_IP_HEADER=x-vercel-forwarded-for,
-# CRON_SECRET set), runs ./scripts/prove-zid-server.sh against it, then
+# CLIENT_IP_HEADER=x-vercel-forwarded-for, CRON_SECRET set, one admin identity
+# in ADMIN_IDENTITY_IDS), runs ./scripts/prove-zid-server.sh against it, then
 # removes everything. Never touches a real deployment or database.
 #
 # Usage:
@@ -39,6 +39,8 @@ server_name="$run_tag-server"
 pg_password="$(openssl rand -hex 16)"
 master_key="$(openssl rand -hex 32)"
 cron_secret="$(openssl rand -hex 16)"
+# The proof registers this identity and uses it for the admin checks.
+admin_identity_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 log_file="$(mktemp -t zauth-proof-server.XXXXXX.log)"
 data_dir=""
 server_pid=""
@@ -88,7 +90,7 @@ server_env() {
     cat <<ENV
 RUN_MODE=prod
 SERVICE_MASTER_KEY=$master_key
-INTEGRATIONS_ENABLED=false
+ADMIN_IDENTITY_IDS=$admin_identity_id
 CLIENT_IP_HEADER=x-vercel-forwarded-for
 CRON_SECRET=$cron_secret
 RUST_LOG=zid_server=info,tower_http=info
@@ -163,7 +165,8 @@ fi
 echo "zid-server ($mode, $storage) is ready at $base_url"
 
 status=0
-CRON_SECRET="$cron_secret" "$repo_root/scripts/prove-zid-server.sh" "$base_url" || status=$?
+CRON_SECRET="$cron_secret" ZID_PROVE_ADMIN_IDENTITY_ID="$admin_identity_id" \
+    "$repo_root/scripts/prove-zid-server.sh" "$base_url" || status=$?
 if [ "$status" -ne 0 ]; then
     [ "$mode" = docker ] && docker logs "$server_name" >"$log_file" 2>&1
     echo "--- last server log lines ---"

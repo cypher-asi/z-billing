@@ -84,12 +84,11 @@ WORKDIR /app
 # hosted server keeps no files (Postgres only), so it needs no writable dir.
 # Vercel routes container traffic to PORT when the project sets it; set
 # PORT=8080 in the Vercel project too, or it routes to its default port 80.
-# The Vercel defaults of deployment.rs are pinned here instead of relying on
-# Vercel exposing `VERCEL=1` to the container at run time: integrations off
-# (their client-cert headers can be forged behind Vercel's proxy) and the
-# client IP from Vercel's own header.
+# The Vercel default of deployment.rs is pinned here instead of relying on
+# Vercel exposing `VERCEL=1` to the container at run time: the client IP
+# from Vercel's own header. Integrations are on (API keys, no client-cert
+# headers); set INTEGRATIONS_ENABLED=false in the project to turn them off.
 ENV PORT=8080 \
-    INTEGRATIONS_ENABLED=false \
     CLIENT_IP_HEADER=x-vercel-forwarded-for \
     RUN_MODE=prod \
     WEB_APP_DIR=/app/web \

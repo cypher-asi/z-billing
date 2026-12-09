@@ -7,23 +7,6 @@ use uuid::Uuid;
 
 /// Integrations & Events subsystem trait
 pub trait Integrations: Send + Sync {
-    /// Authenticate integration service with mTLS
-    ///
-    /// # Arguments
-    /// * `client_cert` - Client certificate from mTLS handshake
-    ///
-    /// # Returns
-    /// * Authenticated IntegrationService
-    ///
-    /// # Errors
-    /// * `UnknownService` - Certificate fingerprint not registered
-    /// * `ServiceRevoked` - Service has been revoked
-    /// * `CertificateExpired` - Certificate is expired
-    fn authenticate_service(
-        &self,
-        client_cert: Certificate,
-    ) -> impl std::future::Future<Output = Result<IntegrationService>> + Send;
-
     /// Register new integration service
     ///
     /// # Arguments
@@ -32,8 +15,10 @@ pub trait Integrations: Send + Sync {
     /// # Returns
     /// * Service ID
     ///
+    /// The service authenticates with API keys issued by
+    /// `IntegrationsService::issue_api_key`.
+    ///
     /// # Errors
-    /// * `ServiceAlreadyRegistered` - Certificate already registered
     /// * `InvalidNamespaceFilter` - Invalid namespace filter
     fn register_service(
         &self,

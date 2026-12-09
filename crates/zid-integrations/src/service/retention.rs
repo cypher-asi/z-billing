@@ -8,7 +8,8 @@ use crate::Result;
 use serde::Serialize;
 use std::time::Instant;
 use zid_storage::column_families::{
-    CF_PROCESSED_EVENT_IDS, CF_REVOCATION_EVENTS, CF_WEBHOOK_DELIVERY_LOG,
+    CF_INTEGRATION_SERVICES_BY_CERT, CF_PROCESSED_EVENT_IDS, CF_REVOCATION_EVENTS,
+    CF_WEBHOOK_DELIVERY_LOG,
 };
 use zid_storage::sweep::sweep;
 use zid_storage::Storage;
@@ -62,11 +63,19 @@ impl<S: Storage + 'static> IntegrationsService<S> {
             |_, processed_at: &u64| old(*processed_at).then(Vec::new),
         )
         .await?;
+        // Certificate fingerprints of the mTLS era are no longer used.
+        let legacy = sweep(
+            &*self.storage,
+            CF_INTEGRATION_SERVICES_BY_CERT,
+            deadline,
+            |_, _: &[u8; 16]| Some(Vec::new()),
+        )
+        .await?;
         Ok(IntegrationsCleanupStats {
             webhook_logs_removed: logs.removed,
             events_removed: events.removed,
             processed_event_ids_removed: processed.removed,
-            complete: logs.complete && events.complete && processed.complete,
+            complete: logs.complete && events.complete && processed.complete && legacy.complete,
         })
     }
 }

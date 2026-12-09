@@ -93,8 +93,13 @@ pub struct SelfCustody {
 impl SelfCustody {
     /// Generate all keys for a new identity, entirely client-side.
     pub fn generate(device_name: &str) -> Result<Self> {
+        Self::generate_with_id(Uuid::new_v4(), device_name)
+    }
+
+    /// Like [`Self::generate`] for a chosen identity id (the admin proof
+    /// registers the id the server was told to trust).
+    pub fn generate_with_id(identity_id: Uuid, device_name: &str) -> Result<Self> {
         let neural_key = generate_neural_key().context("generating Neural Key")?;
-        let identity_id = Uuid::new_v4();
         let (identity_public_key, identity_key) =
             derive_identity_signing_keypair(&neural_key, &identity_id)
                 .context("deriving identity signing key")?;

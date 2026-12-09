@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::api::{field, Api};
+use crate::api::{field, Api, Reply};
 use crate::keys::Machine;
 use crate::report::Report;
 
@@ -18,6 +18,10 @@ pub struct Ctx {
     pub cron_secret: Option<String>,
     /// The server's published token keys, once fetched.
     pub jwks: Option<Value>,
+    /// Identity the server lists in `ADMIN_IDENTITY_IDS`, if the operator
+    /// passed one (`ZID_PROVE_ADMIN_IDENTITY_ID`); the admin suite then
+    /// registers it and exercises every admin route.
+    pub admin_identity_id: Option<Uuid>,
 }
 
 impl Ctx {
@@ -60,6 +64,26 @@ impl Session {
 /// Machine login: fetch a challenge for `machine_id`, sign it with
 /// `signer`'s key and exchange the signature for tokens.
 pub async fn login_machine(api: &Api, machine_id: Uuid, signer: &Machine) -> Result<Value> {
+    let reply = try_login_machine(api, machine_id, signer).await?;
+    // A login delayed by the rate-limit wait carries an expired challenge:
+    // start over once with a fresh one.
+    let reply = if reply.retried && reply.status != 200 {
+        try_login_machine(api, machine_id, signer).await?
+    } else {
+        reply
+    };
+    if reply.status != 200 {
+        bail!(
+            "machine login HTTP {} {}: {}",
+            reply.status,
+            reply.error_code(),
+            crate::api::short(&reply.body)
+        );
+    }
+    Ok(reply.body)
+}
+
+async fn try_login_machine(api: &Api, machine_id: Uuid, signer: &Machine) -> Result<Reply> {
     let challenge = api
         .get(&format!("/v1/auth/challenge?machine_id={machine_id}"), None)
         .await?
@@ -71,16 +95,7 @@ pub async fn login_machine(api: &Api, machine_id: Uuid, signer: &Machine) -> Res
         "machine_id": machine_id,
         "signature": signature,
     });
-    let reply = api.post("/v1/auth/login/machine", None, &body).await?;
-    if reply.status != 200 {
-        bail!(
-            "machine login HTTP {} {}: {}",
-            reply.status,
-            reply.error_code(),
-            crate::api::short(&reply.body)
-        );
-    }
-    Ok(reply.body)
+    api.post("/v1/auth/login/machine", None, &body).await
 }
 
 /// Machine login that returns a [`Session`].
