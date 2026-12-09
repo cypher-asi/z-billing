@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Text } from '@cypher-asi/zui'
 import { ButtonLink } from '@/components/ButtonLink'
 import { Layout } from '@/components/Layout'
-import { OAuthButtons } from '@/components/OAuthButtons'
+import { OAuthSection } from '@/components/OAuthSection'
 import { PageTitle } from '@/components/PageTitle'
 import { Tabs, type TabItem } from '@/components/Tabs'
 import { loadVault, vaultSummary } from '@/session/storage'
@@ -71,12 +71,7 @@ function NoDeviceKeys() {
 function OtherWays({ from, showRecover }: { from: string; showRecover: boolean }) {
   return (
     <>
-      <section className="divided" aria-labelledby="oauth-title">
-        <Text as="h2" id="oauth-title" variant="muted" size="sm" weight="medium">
-          Or continue with
-        </Text>
-        <OAuthButtons purpose="signin" returnTo={from} />
-      </section>
+      <OAuthSection title="Or continue with" returnTo={from} />
       <Text variant="muted" size="sm">
         New to zid? <Link to="/signup">Create an account</Link>
         {showRecover && (
