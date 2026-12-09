@@ -7,12 +7,17 @@ authors.workspace = true
 license.workspace = true
 
 [features]
+default = ["rocksdb"]
+# RocksDB backend for the desktop app's embedded server and self-hosted
+# servers. Off for the hosted (Postgres-only) build: librocksdb-sys needs
+# clang and a C++ toolchain at build time.
+rocksdb = ["dep:rocksdb"]
 # Test support: fresh Postgres databases for tests (env URL or local Docker).
 testing = ["dep:uuid"]
 
 [dependencies]
 # Database: RocksDB (embedded/self-hosted) and Postgres (hosted)
-rocksdb = { workspace = true }
+rocksdb = { workspace = true, optional = true }
 sqlx = { workspace = true }
 
 # Encryption of stored values and keyed lookup hashes

@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 # Internal dependencies
 zid-crypto = { path = "../zid-crypto" }
-zid-storage = { path = "../zid-storage" }
+zid-storage = { path = "../zid-storage", default-features = false }
 zid-policy = { path = "../zid-policy" }
 zid-identity-core = { path = "../zid-identity-core" }
 
@@ -49,8 +49,9 @@ tracing = { workspace = true }
 k256 = { version = "0.13", features = ["ecdsa", "ecdsa-core", "sha256"] }
 sha3 = "0.10"  # For keccak256
 
-# HTTP client for OAuth/OIDC
-reqwest = { version = "0.11", features = ["json"] }
+# HTTP client for OAuth/OIDC. rustls with webpki roots: no OpenSSL headers
+# or pkg-config at build time, so the server builds on any Linux image.
+reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
 serde_json = { workspace = true }
 url = "2.5"
 

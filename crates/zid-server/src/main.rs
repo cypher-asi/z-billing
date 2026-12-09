@@ -36,7 +36,16 @@ ENVIRONMENT VARIABLES:
     RUN_MODE                      dev or prod (default: prod)
     SERVICE_MASTER_KEY            64-char hex key (required in prod)
     BIND_ADDRESS                  Listen address (default: 127.0.0.1:9999)
-    DATABASE_PATH                 RocksDB path (default: ./data/zid.db)
+    PORT                          Port to listen on all interfaces when
+                                  BIND_ADDRESS is unset (set by Vercel)
+    DATABASE_URL                  Pooled Postgres URL; selects Postgres storage
+                                  (required when built without RocksDB)
+    DATABASE_URL_UNPOOLED         Direct Postgres URL used for migrations
+                                  (default: DATABASE_URL)
+    DATABASE_POOL_MAX_CONNECTIONS Pool size per instance (default: 5)
+    DATABASE_MIGRATE_ON_START     Apply migrations at startup (default: true)
+    DATABASE_PATH                 RocksDB path when DATABASE_URL is unset
+                                  (default: ./data/zid.db)
     CRON_SECRET                   When set, cleanup runs only on GET /cron/cleanup
     INTEGRATIONS_ENABLED          true/false (default: false when VERCEL is set)
     CLIENT_IP_HEADER              Header with the client IP, or none

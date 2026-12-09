@@ -9,6 +9,7 @@
 
 use crate::encrypted::EncryptedStorage;
 use crate::errors::Result;
+#[cfg(feature = "rocksdb")]
 use crate::rocksdb_impl::RocksDbStorage;
 use crate::traits::{Batch, Storage};
 use async_trait::async_trait;
@@ -17,6 +18,7 @@ use serde::{de::DeserializeOwned, Serialize};
 /// Either backend behind the one [`Storage`] interface.
 pub enum AnyStorage {
     /// Local RocksDB directory (embedded desktop, self-hosted).
+    #[cfg(feature = "rocksdb")]
     RocksDb(RocksDbStorage),
     /// Encrypted records on Postgres (hosted).
     Encrypted(EncryptedStorage),
@@ -26,6 +28,7 @@ impl AnyStorage {
     /// Short backend name for logs and diagnostics.
     pub fn backend_name(&self) -> &'static str {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(_) => "rocksdb",
             Self::Encrypted(_) => "encrypted",
         }
@@ -40,6 +43,7 @@ impl Storage for AnyStorage {
         V: DeserializeOwned,
     {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.get(cf, key).await,
             Self::Encrypted(s) => s.get(cf, key).await,
         }
@@ -51,6 +55,7 @@ impl Storage for AnyStorage {
         V: Serialize + Send + Sync,
     {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.put(cf, key, value).await,
             Self::Encrypted(s) => s.put(cf, key, value).await,
         }
@@ -62,6 +67,7 @@ impl Storage for AnyStorage {
         V: Serialize + Send + Sync,
     {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.put_if_absent(cf, key, value).await,
             Self::Encrypted(s) => s.put_if_absent(cf, key, value).await,
         }
@@ -72,6 +78,7 @@ impl Storage for AnyStorage {
         K: Serialize + Send + Sync,
     {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.delete(cf, key).await,
             Self::Encrypted(s) => s.delete(cf, key).await,
         }
@@ -82,6 +89,7 @@ impl Storage for AnyStorage {
         K: Serialize + Send + Sync,
     {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.exists(cf, key).await,
             Self::Encrypted(s) => s.exists(cf, key).await,
         }
@@ -93,6 +101,7 @@ impl Storage for AnyStorage {
         V: DeserializeOwned,
     {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.get_by_prefix(cf, prefix).await,
             Self::Encrypted(s) => s.get_by_prefix(cf, prefix).await,
         }
@@ -103,6 +112,7 @@ impl Storage for AnyStorage {
         V: DeserializeOwned,
     {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.scan_all(cf).await,
             Self::Encrypted(s) => s.scan_all(cf).await,
         }
@@ -110,6 +120,7 @@ impl Storage for AnyStorage {
 
     fn batch(&self) -> Box<dyn Batch> {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.batch(),
             Self::Encrypted(s) => s.batch(),
         }
@@ -117,13 +128,14 @@ impl Storage for AnyStorage {
 
     async fn begin_transaction(&self) -> Result<Box<dyn Batch>> {
         match self {
+            #[cfg(feature = "rocksdb")]
             Self::RocksDb(s) => s.begin_transaction().await,
             Self::Encrypted(s) => s.begin_transaction().await,
         }
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "rocksdb"))]
 mod tests {
     use super::*;
     use crate::encrypted::tests as conformance;

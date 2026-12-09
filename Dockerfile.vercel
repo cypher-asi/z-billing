@@ -4,26 +4,27 @@
 # `cargo build` in Vercel's own build image.
 # Build context is the workspace root: zid-server depends on sibling crates.
 #   docker build -f Dockerfile.vercel .
+#
+# The hosted server runs on Postgres only, so it is built without the
+# `rocksdb` feature: no librocksdb-sys, hence no clang, cmake or C++ step.
+# TLS is rustls throughout, so no OpenSSL headers either. It refuses to start
+# without DATABASE_URL.
 
 FROM rust:1-bookworm AS builder
-# clang and cmake build librocksdb-sys; libssl-dev serves reqwest's native TLS.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends clang libclang-dev cmake pkg-config libssl-dev \
-    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
-RUN cargo build --release --locked -p zid-server \
+RUN cargo build --release --locked -p zid-server --no-default-features \
     && cp target/release/zid-server /usr/local/bin/zid-server
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates libssl3 \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /usr/local/bin/zid-server /usr/local/bin/zid-server
 WORKDIR /app
-# Vercel routes container traffic to port 80 unless PORT is set in the project.
-# Root is kept so the server can bind port 80.
-ENV BIND_ADDRESS=0.0.0.0:80 \
+# Vercel routes container traffic to port 80, or to PORT when the project
+# sets it; the server binds 0.0.0.0:$PORT. Root is kept so it can bind 80.
+ENV PORT=80 \
     RUN_MODE=prod \
     RUST_LOG=zid_server=info,tower_http=info
 EXPOSE 80

@@ -6,10 +6,17 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+default = ["rocksdb"]
+# RocksDB storage for the desktop app's embedded server and self-hosted
+# servers. The hosted image (Dockerfile.vercel) builds without it and runs on
+# Postgres only, so it needs no clang or C++ toolchain.
+rocksdb = ["zid-storage/rocksdb"]
+
 [dependencies]
 # Internal crates
 zid-crypto = { path = "../zid-crypto" }
-zid-storage = { path = "../zid-storage" }
+zid-storage = { path = "../zid-storage", default-features = false }
 zid-policy = { path = "../zid-policy" }
 zid-identity-core = { path = "../zid-identity-core" }
 zid-methods = { path = "../zid-methods" }

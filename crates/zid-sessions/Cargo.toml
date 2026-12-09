@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 # Internal dependencies
 zid-crypto = { path = "../zid-crypto" }
-zid-storage = { path = "../zid-storage" }
+zid-storage = { path = "../zid-storage", default-features = false }
 zid-identity-core = { path = "../zid-identity-core" }
 
 # JWT

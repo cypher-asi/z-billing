@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 # Core crates
 zid-crypto = { path = "../zid-crypto" }
-zid-storage = { path = "../zid-storage" }
+zid-storage = { path = "../zid-storage", default-features = false }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -20,8 +20,9 @@ tokio-stream = "0.1"
 # UUID
 uuid = { version = "1.11", features = ["v4", "serde"] }
 
-# HTTP client for webhooks
-reqwest = { version = "0.12", features = ["json"] }
+# HTTP client for webhooks. rustls with webpki roots: no OpenSSL headers or
+# pkg-config at build time, so the server builds on any Linux image.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 # HMAC for webhook signing
 hmac = "0.12"

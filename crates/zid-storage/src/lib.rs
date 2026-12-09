@@ -60,6 +60,7 @@ mod codec;
 pub mod column_families;
 mod encrypted;
 pub mod errors;
+#[cfg(feature = "rocksdb")]
 pub mod rocksdb_impl;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -73,5 +74,6 @@ pub use cipher::{KeyId, StorageCipher};
 pub use column_families::*;
 pub use encrypted::{EncryptedBatch, EncryptedStorage};
 pub use errors::{Result, StorageError};
+#[cfg(feature = "rocksdb")]
 pub use rocksdb_impl::RocksDbStorage;
 pub use traits::{Batch, Storage};

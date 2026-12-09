@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use std::net::{IpAddr, SocketAddr};
+#[cfg(feature = "rocksdb")]
 use std::path::PathBuf;
 use zid_storage::PostgresConfig;
 
@@ -67,11 +68,15 @@ pub struct Config {
 /// Where the server keeps its records: Postgres with application-level
 /// encryption when `DATABASE_URL` is set (hosted), else RocksDB (desktop and
 /// self-hosted). See `zid_storage` for the design.
+///
+/// Builds without the `rocksdb` feature (the hosted Vercel image) have only
+/// the Postgres variant, so they refuse to start without `DATABASE_URL`.
 #[derive(Debug, Clone)]
 pub enum StorageConfig {
     /// Postgres (Neon in production), from the `DATABASE_*` variables.
     Postgres(PostgresConfig),
     /// RocksDB directory: desktop embedded server and self-hosted servers.
+    #[cfg(feature = "rocksdb")]
     RocksDb(PathBuf),
 }
 

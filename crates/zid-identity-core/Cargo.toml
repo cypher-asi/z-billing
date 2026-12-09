@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 # Internal dependencies
 zid-crypto = { path = "../zid-crypto" }
-zid-storage = { path = "../zid-storage" }
+zid-storage = { path = "../zid-storage", default-features = false }
 zid-policy = { path = "../zid-policy" }
 
 # Async

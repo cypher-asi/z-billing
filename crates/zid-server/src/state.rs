@@ -6,7 +6,9 @@ use zid_integrations::IntegrationsService;
 use zid_methods::AuthMethodsService;
 use zid_policy::PolicyEngineImpl;
 use zid_sessions::{NoOpEventPublisher, SessionService};
-use zid_storage::{AnyStorage, EncryptedStorage, RocksDbStorage, StorageCipher};
+#[cfg(feature = "rocksdb")]
+use zid_storage::RocksDbStorage;
+use zid_storage::{AnyStorage, EncryptedStorage, StorageCipher};
 
 use crate::config::{Config, StorageConfig};
 use crate::opaque_setup::load_or_generate_opaque_setup;
@@ -55,6 +57,7 @@ pub async fn open_storage(config: &Config) -> Result<AnyStorage> {
             let cipher = StorageCipher::from_master_key(&config.service_master_key)?;
             AnyStorage::Encrypted(EncryptedStorage::postgres(postgres, cipher).await?)
         }
+        #[cfg(feature = "rocksdb")]
         StorageConfig::RocksDb(path) => {
             let path = path.clone();
             let db = tokio::task::spawn_blocking(move || RocksDbStorage::open(path)).await??;
@@ -69,6 +72,7 @@ pub async fn open_storage(config: &Config) -> Result<AnyStorage> {
 pub async fn migrate_database(config: &Config) -> Result<()> {
     match &config.storage {
         StorageConfig::Postgres(postgres) => Ok(zid_storage::migrate(postgres).await?),
+        #[cfg(feature = "rocksdb")]
         StorageConfig::RocksDb(_) => Ok(()),
     }
 }

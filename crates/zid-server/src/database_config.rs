@@ -11,13 +11,18 @@
 //! | `DATABASE_POOL_MAX_CONNECTIONS` | 5        | Pool size per server instance              |
 //! | `DATABASE_MIGRATE_ON_START`     | true     | Apply migrations when the server starts    |
 //! | `DATABASE_PATH`                 | `./data/zid.db` | RocksDB directory (no `DATABASE_URL`) |
+//!
+//! A build without the `rocksdb` feature has no local backend: without
+//! `DATABASE_URL` it fails at startup instead of guessing.
 
 use anyhow::{Context, Result};
+#[cfg(feature = "rocksdb")]
 use std::path::PathBuf;
 use zid_storage::PostgresConfig;
 
 use crate::config::StorageConfig;
 
+#[cfg(feature = "rocksdb")]
 const DEFAULT_ROCKSDB_PATH: &str = "./data/zid.db";
 
 /// Choose and configure the storage backend, reading variables through `var`.
@@ -27,11 +32,23 @@ pub(crate) fn storage_config_from_env(
     let non_empty = |name: &str| var(name).filter(|value| !value.trim().is_empty());
     match non_empty("DATABASE_URL") {
         Some(url) => Ok(StorageConfig::Postgres(postgres_config(url, non_empty)?)),
-        None => {
-            let path = non_empty("DATABASE_PATH").unwrap_or_else(|| DEFAULT_ROCKSDB_PATH.into());
-            Ok(StorageConfig::RocksDb(PathBuf::from(path)))
-        }
+        None => local_storage_config(non_empty),
     }
+}
+
+#[cfg(feature = "rocksdb")]
+fn local_storage_config(non_empty: impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
+    let path = non_empty("DATABASE_PATH").unwrap_or_else(|| DEFAULT_ROCKSDB_PATH.into());
+    Ok(StorageConfig::RocksDb(PathBuf::from(path)))
+}
+
+#[cfg(not(feature = "rocksdb"))]
+fn local_storage_config(_non_empty: impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
+    anyhow::bail!(
+        "DATABASE_URL is not set, and this zid-server was built without the `rocksdb` \
+         feature, so it has no local storage. Set DATABASE_URL to a Postgres URL, or use \
+         a build with default features for RocksDB at DATABASE_PATH."
+    )
 }
 
 fn postgres_config(
@@ -79,10 +96,12 @@ mod tests {
     fn config_from(vars: &[(&str, &str)]) -> Result<PostgresConfig> {
         match storage_from(vars)? {
             StorageConfig::Postgres(config) => Ok(config),
+            #[cfg(feature = "rocksdb")]
             other => anyhow::bail!("expected Postgres, got {other:?}"),
         }
     }
 
+    #[cfg(feature = "rocksdb")]
     #[test]
     fn rocksdb_is_used_without_database_url() {
         let cases: &[(&[(&str, &str)], &str)] = &[
@@ -95,6 +114,19 @@ mod tests {
                 StorageConfig::RocksDb(path) => assert_eq!(path, PathBuf::from(expected)),
                 other => panic!("expected RocksDB, got {other:?}"),
             }
+        }
+    }
+
+    #[cfg(not(feature = "rocksdb"))]
+    #[test]
+    fn missing_database_url_fails_without_rocksdb() {
+        for vars in [
+            &[][..],
+            &[("DATABASE_URL", " "), ("DATABASE_PATH", "/var/lib/zid")],
+        ] {
+            let message = storage_from(vars).unwrap_err().to_string();
+            assert!(message.contains("DATABASE_URL"), "{message}");
+            assert!(message.contains("rocksdb"), "{message}");
         }
     }
 
