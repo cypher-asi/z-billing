@@ -207,7 +207,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         machine: &zid_identity_core::MachineKey,
         token_record: &RefreshTokenRecord,
     ) -> Result<SessionTokens> {
-        let capabilities = vec![format!("{:?}", machine.capabilities)];
+        let capabilities = machine.capabilities.to_string_vec();
         let scope = vec![
             format!("namespace:{}:*", machine.namespace_id),
             "session:refresh".to_string(),
