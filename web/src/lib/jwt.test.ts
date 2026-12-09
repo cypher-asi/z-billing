@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { decodeJwtClaims, tokenSubject } from './jwt'
 
 function token(claims: object): string {
-  const encode = (value: object) =>
-    Buffer.from(JSON.stringify(value)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  const encode = (value: object) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(value))
+    const binary = String.fromCharCode(...bytes)
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  }
   return `${encode({ alg: 'EdDSA' })}.${encode(claims)}.signature`
 }
 
