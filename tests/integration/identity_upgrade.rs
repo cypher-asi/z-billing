@@ -9,7 +9,6 @@ mod email_api;
 use email_api::*;
 use reqwest::StatusCode;
 use serde_json::{json, Value};
-use std::time::Duration;
 use uuid::Uuid;
 use zid_crypto::{
     canonicalize_challenge, canonicalize_enrollment_message, canonicalize_upgrade_message,
@@ -18,51 +17,54 @@ use zid_crypto::{
     MachineKeyPair, SignaturePurpose,
 };
 use zid_identity_core::{Identity, IdentityUpgradeRecord, ManagedIdentityKey, ManagedKeyring};
-use zid_server::email::{CapturedEmails, EmailConfig, EmailProvider};
+use zid_methods::types::AuthLinkRecord;
+use zid_server::email::EmailConfig;
 use zid_sessions::Session;
 use zid_storage::{
-    EncryptedStorage, Storage, StorageCipher, CF_IDENTITIES, CF_IDENTITY_UPGRADES,
+    EncryptedStorage, Storage, StorageCipher, CF_AUTH_LINKS, CF_IDENTITIES, CF_IDENTITY_UPGRADES,
     CF_MANAGED_IDENTITY_KEYS, CF_SESSIONS,
 };
 
 const PASSWORD: &str = "upgrade password 42";
-const WAIT: Duration = Duration::from_secs(10);
 const UPGRADE: &str = "/v1/identity/upgrade";
 
-/// A server, direct access to its database, and its outbox.
+/// A server (emails in `api.outbox`) and direct access to its database.
 struct Env {
     api: Api,
     storage: EncryptedStorage,
-    captured: CapturedEmails,
 }
 
 async fn start() -> TestResult<Env> {
     let url = zid_storage::testing::fresh_database_url().await?;
-    let captured = CapturedEmails::default();
-    let email = EmailConfig::with_provider(EmailProvider::Capture(captured.clone()));
-    let api = Api::start_on_database(&url, email).await?;
+    let api = Api::start_on_database(&url, EmailConfig::log()).await?;
     let cipher = StorageCipher::from_master_key(&MASTER_KEY)?;
     let config = zid_storage::testing::test_config(&url);
     let storage = EncryptedStorage::postgres(&config, cipher).await?;
-    Ok(Env {
-        api,
-        storage,
-        captured,
-    })
+    Ok(Env { api, storage })
 }
 
 fn error_code(body: &Value) -> &str {
     body["error"]["code"].as_str().unwrap_or_default()
 }
 
-/// Email sign-up with the emailed link opened; returns the creation response.
+/// Email sign-up with the emailed link opened; returns the sign-in response
+/// plus `identity_id`.
 async fn verified_sign_up(env: &Env, email: &str) -> TestResult<Value> {
-    let created = sign_up(&env.api, email, PASSWORD).await?;
-    let sent = env.captured.wait_for(email, 1, WAIT).await;
-    let message = sent.first().ok_or("verification email not sent")?;
-    let body = json!({ "token": link_token(&message.text)? });
-    env.api.ok("/v1/auth/email/verify", &body, None).await?;
-    Ok(created)
+    sign_up(&env.api, email, PASSWORD).await
+}
+
+/// Mark the identity's sign-up email unverified, as accounts created
+/// before sign-up waited for the link are stored.
+async fn make_legacy_unverified(env: &Env, identity_id: Uuid) -> TestResult {
+    let key = format!("{identity_id}:Email");
+    let mut link: AuthLinkRecord = env
+        .storage
+        .get(CF_AUTH_LINKS, &key)
+        .await?
+        .ok_or("email link missing")?;
+    link.verified = false;
+    env.storage.put(CF_AUTH_LINKS, &key, &link).await?;
+    Ok(())
 }
 
 /// The managed key the server holds for `identity_id`, opened the way the
@@ -352,12 +354,21 @@ async fn self_custody_identities_cannot_upgrade() -> TestResult {
     Ok(())
 }
 
+/// Sign-ups no longer create unverified accounts; older data still has them.
 #[tokio::test(flavor = "multi_thread")]
-async fn unverified_sign_up_cannot_upgrade() -> TestResult {
+async fn legacy_unverified_account_cannot_upgrade_or_add_ways_in() -> TestResult {
     let env = start().await?;
     let created = sign_up(&env.api, "unverified@example.com", PASSWORD).await?;
     let id = identity_id_of(&created)?;
+    make_legacy_unverified(&env, id).await?;
     let token = field(&created, "access_token")?;
+    let attach = json!({ "email": "more@example.com", "registration_request": b64(b"x") });
+    let path = "/v1/credentials/email/register/init";
+    let (status, reply) = env.api.post(path, &attach, Some(token)).await;
+    assert_eq!(
+        (status, error_code(&reply)),
+        (StatusCode::FORBIDDEN, "EMAIL_NOT_VERIFIED")
+    );
     let (_, tier) = env.api.get("/v1/identity/tier", Some(token)).await;
     assert_eq!(tier["can_upgrade"], false);
     let body = prepare_upgrade(id)?.body;

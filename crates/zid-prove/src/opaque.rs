@@ -17,16 +17,17 @@ use crate::api::{field, Api};
 
 /// Register `email`/`password` in two round trips at `<prefix>/init|finish`.
 ///
-/// `prefix` is `/v1/identity/email/register` (sign-up, no token) or
-/// `/v1/credentials/email/register` (link to the signed-in identity).
-/// `extra` is merged into the finish body. Returns the finish response.
+/// `prefix` is `/v1/identity/email/register` (sign-up, no token, finish
+/// answers 202) or `/v1/credentials/email/register` (link to the signed-in
+/// identity, 200). `extra` is merged into the finish body. Returns the
+/// finish response, which must have status `finish_status`.
 pub async fn register(
     api: &Api,
     prefix: &str,
     token: Option<&str>,
-    email: &str,
-    password: &str,
+    (email, password): (&str, &str),
     extra: Value,
+    finish_status: u16,
 ) -> Result<Value> {
     let mut rng = rand::rngs::OsRng;
     let start = ClientRegistration::<ZeroAuthOpaque>::start(&mut rng, password.as_bytes())
@@ -61,7 +62,7 @@ pub async fn register(
     merge(&mut body, extra);
     api.post(&format!("{prefix}/finish"), token, &body)
         .await?
-        .expect(200)
+        .expect(finish_status)
         .context("registration finish")
 }
 

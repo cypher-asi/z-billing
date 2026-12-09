@@ -247,15 +247,16 @@ async fn email_sign_up(service: &Service, email: &str, password: &str) -> Uuid {
             params,
         )
         .unwrap();
-    let created = service
-        .create_identity_via_email_finish(EmailRegisterFinishRequest {
+    let link = service
+        .start_email_sign_up(EmailRegisterFinishRequest {
             email: email.to_string(),
             registration_upload: finish.message.serialize().to_vec(),
             namespace_name: None,
         })
         .await
+        .unwrap()
         .unwrap();
-    created.identity_id
+    service.verify_email(&link.token).await.unwrap().identity_id
 }
 
 async fn email_login(service: &Service, email: &str, password: &str) -> AuthResult {

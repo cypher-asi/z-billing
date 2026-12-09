@@ -41,9 +41,9 @@ async fn link_email(ctx: &mut Ctx, identity: &SelfCustodyRun) {
         &ctx.api,
         "/v1/credentials/email/register",
         identity.session.token(),
-        &email,
-        TEST_PASSWORD,
+        (&email, TEST_PASSWORD),
         json!({}),
+        200,
     )
     .await
     .map(|body| field(&body, "message").unwrap_or_default());

@@ -89,11 +89,15 @@ async fn run_suites(ctx: &mut Ctx) {
         suites::sessions::run(ctx, identity).await;
         suites::machines::run(ctx, identity).await;
     }
-    let managed = suites::email::run(ctx).await;
-    if let (Some(identity), Some(managed)) = (&identity, &managed) {
+    suites::email::run(ctx).await;
+    let managed = ctx.report.keep(
+        "Wallet sign-up gives a second (managed) identity for the cross-identity checks",
+        suites::wallet::second_identity(ctx).await,
+    );
+    if let (Some(identity), Some((_, managed_session))) = (&identity, &managed) {
         let other = identity.keys.identity_id.to_string();
         let hidden =
-            suites::self_custody::other_identity_hidden(ctx, &managed.session, &other).await;
+            suites::self_custody::other_identity_hidden(ctx, managed_session, &other).await;
         ctx.report
             .check("GET /v1/identity/:id hides other identities (404)", hidden);
     }
@@ -102,7 +106,7 @@ async fn run_suites(ctx: &mut Ctx) {
     suites::upgrade::run(ctx).await;
     match &identity {
         Some(identity) => {
-            let member = managed.as_ref().map(|m| m.identity_id.as_str());
+            let member = managed.as_ref().map(|(id, _)| id.as_str());
             suites::namespaces::run(ctx, &identity.session, member).await;
             suites::admin::run(ctx, &identity.session, member).await;
             suites::recovery::run(ctx, identity).await;

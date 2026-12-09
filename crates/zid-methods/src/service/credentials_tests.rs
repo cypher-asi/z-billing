@@ -85,20 +85,19 @@ fn finish_request(email: &str, registration_upload: Vec<u8>) -> EmailRegisterFin
     }
 }
 
-/// Email sign-up with the address verified.
+/// Email sign-up, completed by opening the emailed link.
 pub(super) async fn email_identity(service: &Service, email: &str) -> Uuid {
     let upload = registration(service, email, None).await;
-    let created = service
-        .create_identity_via_email_finish(finish_request(email, upload))
-        .await
-        .unwrap();
     let token = service
-        .start_email_verification(created.identity_id, email)
+        .start_email_sign_up(finish_request(email, upload))
         .await
         .unwrap()
         .unwrap();
-    service.verify_email(&token.token).await.unwrap();
-    created.identity_id
+    service
+        .verify_email(&token.token)
+        .await
+        .unwrap()
+        .identity_id
 }
 
 /// Add `email` from settings and open its verification link.

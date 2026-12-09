@@ -1,7 +1,9 @@
 //! Email verification, adding an email from settings, and the rule for
 //! what an unverified account may do.
 //!
-//! Unverified accounts: an identity whose sign-up email is not verified may
+//! Email sign-ups create their identity only when the emailed link is
+//! opened, already verified. Unverified accounts are those made before
+//! that: an identity whose sign-up email is not verified may
 //! log in and use the account, but may not add credentials (email, wallet,
 //! OAuth), enroll machines or upgrade until it is
 //! ([`AuthMethodsService::ensure_email_verified`]). So someone who signs up
@@ -90,18 +92,24 @@ where
         }
     }
 
-    /// Redeem a verification token: verifies a sign-up address, or attaches
-    /// an address added from settings.
+    /// Redeem a verification token: verifies a sign-up address, attaches an
+    /// address added from settings, or creates the identity of a pending
+    /// email sign-up.
     pub async fn verify_email(&self, token: &str) -> Result<VerifiedEmail> {
         let purposes = [
             EmailTokenPurpose::VerifySignUp,
             EmailTokenPurpose::AttachEmail,
+            EmailTokenPurpose::CompleteSignUp,
         ];
         let token = self.redeemable_token(token, &purposes).await?;
         self.consume_email_token(&token).await?;
         let record = &token.record;
-        match record.purpose {
-            EmailTokenPurpose::AttachEmail => self.complete_email_attachment(&token).await?,
+        let identity_id = match record.purpose {
+            EmailTokenPurpose::AttachEmail => {
+                self.complete_email_attachment(&token).await?;
+                record.identity_id
+            }
+            EmailTokenPurpose::CompleteSignUp => self.complete_email_sign_up(record).await?,
             _ => {
                 self.update_credential(&record.email, record.identity_id, |credential| {
                     credential.email_verified = true;
@@ -109,11 +117,12 @@ where
                 .await?;
                 self.mark_email_link_verified(record.identity_id, &record.email)
                     .await?;
+                record.identity_id
             }
-        }
-        info!(identity_id = %record.identity_id, "Email address verified");
+        };
+        info!(identity_id = %identity_id, "Email address verified");
         Ok(VerifiedEmail {
-            identity_id: record.identity_id,
+            identity_id,
             email: record.email.clone(),
         })
     }
@@ -155,7 +164,8 @@ where
         .await
     }
 
-    async fn email_is_claimed(&self, email: &str) -> Result<bool> {
+    /// Whether an identity holds `email` (credential or method claim).
+    pub(crate) async fn email_is_claimed(&self, email: &str) -> Result<bool> {
         let method_key = format!("{}:{}", AuthMethodType::Email.as_str(), email);
         Ok(self.storage.exists(CF_AUTH_CREDENTIALS, &email).await?
             || self

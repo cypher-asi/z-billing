@@ -6,9 +6,9 @@ use uuid::Uuid;
 use zid_storage::column_families::{CF_EMAIL_TOKENS, CF_PENDING_EMAIL_ATTACHMENTS};
 use zid_storage::{EncryptedStorage, Storage};
 
-use super::email_account_tests::{
-    attach, change_password, end_cooldown, finish_registration, login, memory_service,
-    start_registration, verified_sign_up, Service,
+use super::email_account_tests::{attach, change_password, end_cooldown};
+use super::email_test_support::{
+    finish_registration, login, memory_service, start_registration, verified_sign_up, Service,
 };
 use crate::email_token::*;
 use crate::errors::AuthMethodsError;

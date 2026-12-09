@@ -15,7 +15,6 @@ import type {
   Credential,
   Health,
   Identity,
-  IdentityCreationResponse,
   Introspection,
   LoginResponse,
   Machine,
@@ -58,7 +57,7 @@ export const emailRegisterInit = (email: string, registrationRequest: string) =>
   })
 
 export const emailRegisterFinish = (email: string, registrationUpload: string) =>
-  request<IdentityCreationResponse>('/v1/identity/email/register/finish', {
+  request<{ status: string }>('/v1/identity/email/register/finish', {
     method: 'POST',
     body: { email, registration_upload: registrationUpload, namespace_name: null },
   })
