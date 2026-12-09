@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Read-only post-deploy check: GET <base-url>/health must answer 200 with
-# {"status": "ok"}. /health is static (no database, no side effects), so it is
-# safe against production. Retries cover alias propagation right after a deploy.
+# {"status": "ok"}; the commit it reports is printed. /health is static (no
+# database, no side effects), so it is safe against production. Retries cover
+# alias propagation right after a deploy.
 #
 # Usage: scripts/check-vercel-health.sh https://<production-host>
 set -euo pipefail
@@ -23,10 +24,14 @@ printf '%s' "$body" | python3 -c '
 import json, sys
 url = sys.argv[1]
 try:
-    status = json.load(sys.stdin).get("status")
+    body = json.load(sys.stdin)
+    status = body.get("status")
 except (ValueError, AttributeError):
     sys.exit(f"error: GET {url} did not return a JSON object")
 if status != "ok":
     sys.exit(f"error: GET {url} returned status {status!r}, expected \"ok\"")
-print(f"health: GET {url} -> 200, status ok")
+commit = body.get("commit")
+if not (isinstance(commit, str) and len(commit) == 40 and set(commit) <= set("0123456789abcdef")):
+    commit = "not reported"
+print(f"health: GET {url} -> 200, status ok, commit {commit}")
 ' "$url"
