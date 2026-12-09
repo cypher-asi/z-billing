@@ -311,3 +311,23 @@ async fn anonymous_writers_are_limited_per_ip() -> TestResult {
     assert_eq!(status, StatusCode::OK);
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cleanup_removes_only_idle_rows_on_postgres() -> TestResult {
+    let storage = zid_storage::testing::postgres_test_storage().await?;
+    let config = LoginLimitConfig::default();
+    let limiter = LoginLimiter::new(&storage, &config);
+    let (idle, recent) = (
+        LoginSubject::Email("idle@example.com"),
+        LoginSubject::Email("recent@example.com"),
+    );
+    limiter.admit(idle, 1_000).await?;
+    limiter.admit(recent, 50_000).await?;
+    assert_eq!(
+        limiter.remove_idle(1_000 + config.idle_reset_secs).await?,
+        1
+    );
+    assert!(limiter.attempts(idle).await?.is_none());
+    assert!(limiter.attempts(recent).await?.is_some());
+    Ok(())
+}

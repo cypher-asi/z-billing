@@ -60,28 +60,28 @@ where
 
 /// Delete every row of `cf` for which `expired` holds; returns the count.
 ///
-/// A row updated between the scan and the delete is removed too, which only
-/// forgets recent attempts of that one key; the next cleanup run is later.
+/// Each delete only applies if the row is still the value that was found
+/// expired, so an attempt counted between the scan and the delete is kept.
+/// Keys of these families are bincode `String`s.
 pub(crate) async fn remove_where<S, V, F>(storage: &S, cf: &str, expired: F) -> Result<usize>
 where
     S: Storage,
-    V: DeserializeOwned,
+    V: Serialize + DeserializeOwned + Send + Sync,
     F: Fn(&V) -> bool,
 {
     let rows: Vec<(Vec<u8>, V)> = storage.scan_all(cf).await.map_err(storage_error)?;
-    let mut batch = storage.batch();
     let mut removed = 0;
-    for (key, value) in rows {
-        if expired(&value) {
-            batch.delete_raw(cf, key).map_err(storage_error)?;
-            removed += 1;
-        }
+    for (key_bytes, value) in rows.into_iter().filter(|(_, value)| expired(value)) {
+        let Ok(key) = bincode::deserialize::<String>(&key_bytes) else {
+            tracing::debug!(cf, "Skipping a row whose key is not a string");
+            continue;
+        };
+        let deleted = storage
+            .compare_and_swap_entry(cf, &key, Some(&value), None)
+            .await
+            .map_err(storage_error)?;
+        removed += usize::from(deleted);
     }
-    if removed == 0 {
-        batch.rollback();
-        return Ok(0);
-    }
-    batch.commit().await.map_err(storage_error)?;
     Ok(removed)
 }
 
