@@ -45,3 +45,10 @@ export function defaultDeviceName(userAgent: string = navigator.userAgent): stri
             : ''
   return os ? `${browser} on ${os}` : browser
 }
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Whether `value` looks like an account (identity) ID. */
+export function isAccountId(value: string): boolean {
+  return UUID_PATTERN.test(value.trim())
+}

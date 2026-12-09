@@ -6,3 +6,6 @@ data/
 .session/
 .zid/
 .cargo/config.toml
+web/node_modules/
+web/dist/
+web/src/wasm/pkg/

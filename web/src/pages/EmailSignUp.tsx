@@ -20,41 +20,30 @@ export function EmailSignUp({ onBack }: { onBack: () => void }) {
   const [emailError, setEmailError] = useState<string | null>(null)
   const [passwordError, setPasswordError] = useState<string | null>(null)
 
+  const valid = async () => {
+    const badEmail = EMAIL_PATTERN.test(email.trim()) ? null : 'Enter a valid email address.'
+    const problem = await newSecretProblem(password.secret, password.confirm, email)
+    setEmailError(badEmail)
+    setPasswordError(problem)
+    return !badEmail && !problem
+  }
+
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const badEmail = EMAIL_PATTERN.test(email.trim()) ? null : 'Enter a valid email address.'
-    setEmailError(badEmail)
-    const created = await run(async () => {
-      const problem = await newSecretProblem(password.secret, password.confirm, email)
-      setPasswordError(problem)
-      if (badEmail || problem) return undefined
-      return signUpWithEmail(email, password.secret)
-    })
-    if (created) {
-      signIn(created, 'email')
-      navigate('/account', { replace: true, state: { welcome: true } })
-    }
+    const created = await run(async () => ((await valid()) ? signUpWithEmail(email, password.secret) : undefined))
+    if (!created) return
+    signIn(created, 'email')
+    navigate('/account', { replace: true, state: { welcome: true } })
   }
 
   return (
     <form onSubmit={submit} noValidate>
       <h1>Create an account with email</h1>
-      <p className="muted">zid keeps your account keys for you. You sign in with your email and password.</p>
+      <p className="muted">zid keeps your account keys for you; you sign in with email and password.</p>
       {error && <Alert kind="error">{error}</Alert>}
-      <Field
-        label="Email"
-        type="email"
-        autoComplete="email"
-        required
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        error={emailError}
-      />
+      <Field label="Email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} error={emailError} />
       <NewSecretFields label="Password" value={password} onChange={setPassword} error={passwordError} />
-      <p className="muted small">
-        Your password never leaves this browser: zid uses the OPAQUE protocol, so we can't see or recover it. Keep it
-        safe.
-      </p>
+      <p className="muted small">Your password never leaves this browser (OPAQUE), so zid can't see or recover it.</p>
       <div className="row">
         <Button type="submit" busy={busy}>
           {busy ? 'Creating account…' : 'Create account'}

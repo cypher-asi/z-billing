@@ -3,7 +3,16 @@
  * requester that refreshes the access token when it is about to expire or
  * the server rejects it.
  */
-import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react'
 import { ApiError, request, type RequestOptions } from '@/api/client'
 import type { LoginResponse } from '@/api/types'
 import { refreshSession, revokeAllSessions, revokeSession, type Authed } from '@/api/zid'
@@ -17,6 +26,7 @@ import {
 } from './storage'
 
 const REFRESH_MARGIN_MS = 60_000
+const SESSION_ENDED = 'Your session has ended. Please sign in again.'
 
 export interface SessionApi {
   session: Session | null
@@ -30,18 +40,19 @@ export interface SessionApi {
 
 export const SessionContext = createContext<SessionApi | null>(null)
 
-export function SessionProvider({ children }: { children: ReactNode }) {
+type Update = (next: Session | null) => void
+
+/** The stored session, kept in step across tabs. */
+function useStoredSession() {
   const [session, setSession] = useState<Session | null>(() => loadSession())
   const sessionRef = useRef(session)
-  const refreshing = useRef<Promise<Session> | null>(null)
 
-  const update = useCallback((next: Session | null) => {
+  const update = useCallback<Update>((next) => {
     sessionRef.current = next
     saveSession(next)
     setSession(next)
   }, [])
 
-  // Keep tabs in step: signing in or out in one tab applies to all.
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== SESSION_STORAGE_KEY) return
@@ -53,36 +64,42 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('storage', onStorage)
   }, [])
 
-  const refresh = useCallback(
+  return { session, sessionRef, update }
+}
+
+/** Single-flight token refresh; a failed refresh ends the session. */
+function useRefresh(update: Update) {
+  const inFlight = useRef<Promise<Session> | null>(null)
+  return useCallback(
     (current: Session): Promise<Session> => {
-      refreshing.current ??= refreshSession({
-        refresh_token: current.refreshToken,
-        session_id: current.sessionId,
-        machine_id: current.machineId,
-      })
+      const body = { refresh_token: current.refreshToken, session_id: current.sessionId, machine_id: current.machineId }
+      inFlight.current ??= refreshSession(body)
         .then((r) => {
-          const next: Session = {
-            ...current,
-            accessToken: r.access_token,
-            refreshToken: r.refresh_token,
-            expiresAt: Date.parse(r.expires_at) || Date.now() + 10 * 60_000,
-          }
+          const expiresAt = Date.parse(r.expires_at) || Date.now() + 10 * 60_000
+          const next: Session = { ...current, accessToken: r.access_token, refreshToken: r.refresh_token, expiresAt }
           update(next)
           return next
         })
         .catch(() => {
           update(null)
-          throw new ApiError(401, 'UNAUTHORIZED', 'Your session has ended. Please sign in again.')
+          throw new ApiError(401, 'UNAUTHORIZED', SESSION_ENDED)
         })
         .finally(() => {
-          refreshing.current = null
+          inFlight.current = null
         })
-      return refreshing.current
+      return inFlight.current
     },
     [update],
   )
+}
 
-  const call = useCallback(
+/** Requests with the access token, refreshed when needed. */
+function useAuthedCall(
+  sessionRef: MutableRefObject<Session | null>,
+  refresh: (current: Session) => Promise<Session>,
+  update: Update,
+): Authed {
+  return useCallback(
     async <T,>(path: string, options: Omit<RequestOptions, 'token'> = {}): Promise<T> => {
       let current = sessionRef.current
       if (!current) throw new ApiError(401, 'UNAUTHORIZED', 'Please sign in first.')
@@ -91,19 +108,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return await request<T>(path, { ...options, token: current.accessToken })
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 401) throw error
-        const renewed = await refresh(current)
-        try {
-          return await request<T>(path, { ...options, token: renewed.accessToken })
-        } catch (retryError) {
-          // Rejected even with fresh tokens (e.g. this device was removed):
-          // the session is over.
-          if (retryError instanceof ApiError && retryError.status === 401) update(null)
-          throw retryError
-        }
+      }
+      const renewed = await refresh(current)
+      try {
+        return await request<T>(path, { ...options, token: renewed.accessToken })
+      } catch (error) {
+        // Rejected even with fresh tokens (e.g. this device was removed).
+        if (error instanceof ApiError && error.status === 401) update(null)
+        throw error
       }
     },
-    [refresh, update],
+    [sessionRef, refresh, update],
   ) as Authed
+}
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const { session, sessionRef, update } = useStoredSession()
+  const refresh = useRefresh(update)
+  const call = useAuthedCall(sessionRef, refresh, update)
 
   const signIn = useCallback(
     (login: LoginResponse, method: SignInMethod) => update(sessionFromLogin(login, method)),
@@ -120,7 +142,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } finally {
       update(null)
     }
-  }, [call, update])
+  }, [sessionRef, call, update])
 
   const signOutEverywhere = useCallback(async () => {
     await revokeAllSessions(call)

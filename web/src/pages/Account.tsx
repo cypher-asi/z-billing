@@ -25,7 +25,7 @@ export function Account() {
       {welcome && <Alert kind="success">Welcome to zid. Your account is ready.</Alert>}
       <Overview />
       <SignInMethods />
-      {ownsVault && <ThisDevice vault={vault} summary={summary} />}
+      {ownsVault && <ThisDevice summary={summary} />}
       <SessionCard />
     </Layout>
   )
