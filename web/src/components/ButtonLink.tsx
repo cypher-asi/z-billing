@@ -14,13 +14,13 @@ interface ButtonLinkProps extends Omit<LinkProps, 'className' | 'children'> {
 export function ButtonLink({ variant = 'primary', size = 'md', block, children, ...link }: ButtonLinkProps) {
   const layout = buttonLayoutClass(variant, size, block)
   return (
-    <Link {...link} className={['button-link', layout].filter(Boolean).join(' ')}>
+    <Link {...link} className={block ? 'button-link button-block' : 'button-link'}>
       <ZuiButton
         as="span"
         variant={ZUI_VARIANT[variant]}
         size={size === 'sm' ? 'sm' : 'md'}
         dimUnselected={false}
-        className={layout || undefined}
+        className={layout}
       >
         {children}
       </ZuiButton>

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { Heading, Text } from '@cypher-asi/zui'
-import { Layout } from '@/components/Layout'
+import { AuthLayout } from '@/components/AuthLayout'
 import { OAuthSection } from '@/components/OAuthSection'
 import { PageTitle } from '@/components/PageTitle'
 import { useSession } from '@/session/useSession'
@@ -17,7 +17,7 @@ export function SignUp() {
   if (session && choice === 'choose') return <Navigate to="/account" replace />
 
   return (
-    <Layout narrow={choice !== 'choose'}>
+    <AuthLayout>
       {choice === 'email' && <EmailSignUp onBack={() => setChoice('choose')} />}
       {choice === 'self' && <SelfCustodySignUp onBack={() => setChoice('choose')} />}
       {choice === 'wallet' && <WalletSignUp onBack={() => setChoice('choose')} />}
@@ -48,6 +48,6 @@ export function SignUp() {
           </Text>
         </>
       )}
-    </Layout>
+    </AuthLayout>
   )
 }

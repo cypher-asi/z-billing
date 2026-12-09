@@ -1,5 +1,4 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
-import { Button } from '@cypher-asi/zui'
 
 export interface TabItem<T extends string> {
   id: T
@@ -17,7 +16,7 @@ interface TabsProps<T extends string> {
 }
 
 /**
- * Tabs drawn with ZUI Buttons. ZUI's own Tabs has no tab roles, so this
+ * machina-2's underlined tab bar. ZUI's own Tabs has no tab roles, so this
  * keeps the WAI-ARIA tabs pattern: tablist, tab, tabpanel, arrow keys.
  */
 export function Tabs<T extends string>({ label, tabs, selected, onSelect, children }: TabsProps<T>) {
@@ -42,28 +41,24 @@ export function Tabs<T extends string>({ label, tabs, selected, onSelect, childr
     <>
       <div ref={listRef} className="tabs" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
         {tabs.map((t) => (
-          <Button
+          <button
             key={t.id}
             id={tabId(t.id)}
             type="button"
             role="tab"
-            variant="ghost"
-            size="sm"
-            className="button-compact"
-            selected={selected === t.id}
-            // Full opacity: ZUI dims unselected buttons below AA contrast at 12px.
-            dimUnselected={false}
+            className="tab"
             aria-selected={selected === t.id}
             aria-controls={`${baseId}-panel`}
             tabIndex={selected === t.id ? 0 : -1}
             onClick={() => onSelect(t.id)}
           >
             {t.label}
-          </Button>
+          </button>
         ))}
       </div>
       {/* Not labelled by its tab: a panel named "Email" would clash with the email field's label. */}
-      <div role="tabpanel" id={`${baseId}-panel`}>
+      {/* Keyed by tab so each panel fades in as it opens. */}
+      <div key={selected} className="tab-panel" role="tabpanel" id={`${baseId}-panel`}>
         {children}
       </div>
     </>

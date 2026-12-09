@@ -5,7 +5,7 @@ import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { DeviceSetupFields } from '@/components/DeviceSetupFields'
 import { Field } from '@/components/Field'
-import { Layout } from '@/components/Layout'
+import { AuthLayout } from '@/components/AuthLayout'
 import { PageTitle } from '@/components/PageTitle'
 import type { PreparedEnrollment } from '@/crypto/types'
 import { prepareJoin } from '@/flows/account'
@@ -29,9 +29,9 @@ export function Join() {
   if (signedInOnArrival) return <Navigate to="/account/devices" replace />
   if (prepared) {
     return (
-      <Layout narrow>
+      <AuthLayout>
         <JoinWaiting prepared={prepared} passphrase={setup.passphrase.secret} />
-      </Layout>
+      </AuthLayout>
     )
   }
 
@@ -45,7 +45,7 @@ export function Join() {
   }
 
   return (
-    <Layout narrow>
+    <AuthLayout>
       <form onSubmit={submit} noValidate>
         <PageTitle>Add this browser to your account</PageTitle>
         <Text variant="muted">
@@ -59,6 +59,6 @@ export function Join() {
           {busy ? 'Creating device key…' : 'Continue'}
         </Button>
       </form>
-    </Layout>
+    </AuthLayout>
   )
 }

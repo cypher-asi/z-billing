@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { errorCode, errorMessage } from '@/api/client'
 import { ActionError } from '@/components/ActionError'
 import { ButtonLink } from '@/components/ButtonLink'
-import { Layout } from '@/components/Layout'
+import { AuthLayout } from '@/components/AuthLayout'
 import { Loading } from '@/components/Loading'
 import { PageTitle } from '@/components/PageTitle'
 import { completeOAuthLink, completeOAuthSignIn } from '@/flows/oauth'
@@ -25,7 +25,7 @@ export function OAuthCallback() {
   const view = useOAuthCallback(provider)
 
   return (
-    <Layout narrow>
+    <AuthLayout>
       <PageTitle>Continuing with {providerName(provider ?? '')}</PageTitle>
       {view.status === 'working' ? (
         <Loading label="Finishing up…" />
@@ -37,7 +37,7 @@ export function OAuthCallback() {
           </ButtonLink>
         </>
       )}
-    </Layout>
+    </AuthLayout>
   )
 }
 

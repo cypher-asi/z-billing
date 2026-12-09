@@ -5,7 +5,7 @@ import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { ButtonLink } from '@/components/ButtonLink'
 import { EmailLinkForm } from '@/components/EmailLinkForm'
-import { Layout } from '@/components/Layout'
+import { AuthLayout } from '@/components/AuthLayout'
 import { Loading } from '@/components/Loading'
 import { PageTitle } from '@/components/PageTitle'
 import { verifyEmailOnce } from '@/flows/password'
@@ -29,7 +29,7 @@ export function VerifyEmail() {
   const view = useVerification(token, attempt)
 
   return (
-    <Layout narrow>
+    <AuthLayout>
       <PageTitle>Verify your email</PageTitle>
       {view.status === 'verifying' && <Loading label="Verifying your email address…" />}
       {view.status === 'verified' && <Verified email={view.email} />}
@@ -44,7 +44,7 @@ export function VerifyEmail() {
         </Alert>
       )}
       {view.status === 'invalid' && <Invalid message={view.message} />}
-    </Layout>
+    </AuthLayout>
   )
 }
 
