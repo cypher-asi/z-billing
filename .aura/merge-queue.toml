@@ -1,8 +1,0 @@
-# The merge queue's settings for this repo (aura-exec-merge-queue,
-# config.rs); the build and test checks are inferred from Cargo.toml.
-#
-# Land by pushing the tested merge to main, not through its PR: the PR
-# land step waits on every GitHub check suite, and the suites of apps
-# that never report (render, cursor, vercel) stall it until it is cut
-# off. Drop this once the land step waits only on required checks.
-land = "push"
