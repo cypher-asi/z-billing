@@ -82,7 +82,7 @@ pub fn sign_as_identity(
 ) -> Result<Vec<u8>> {
     let signature = key
         .sign(&purpose.context()?, message)
-        .map_err(|e| CryptoError::SigningFailed(format!("{}: {e}", purpose.as_str())))?;
+        .map_err(|e| signing_error(purpose, e))?;
     Ok(signature.to_bytes())
 }
 
@@ -96,8 +96,23 @@ pub fn sign_as_machine(
 ) -> Result<Vec<u8>> {
     let signature = key
         .sign(&purpose.context()?, message)
-        .map_err(|e| CryptoError::SigningFailed(format!("{}: {e}", purpose.as_str())))?;
+        .map_err(|e| signing_error(purpose, e))?;
     Ok(signature.to_bytes())
+}
+
+/// Map a zid signing error into this crate's error.
+///
+/// zid signs hedged (fresh OS randomness in every signature) and, since
+/// 0.7.1, reports a failing OS generator as `RandomnessUnavailable` rather
+/// than a generic signing failure. That is an environment fault, not a key
+/// or input fault, so it keeps its own kind here.
+fn signing_error(purpose: SignaturePurpose, error: zid::CryptoError) -> CryptoError {
+    match error {
+        zid::CryptoError::RandomnessUnavailable(detail) => {
+            CryptoError::RandomGenerationFailed(format!("{}: {detail}", purpose.as_str()))
+        }
+        other => CryptoError::SigningFailed(format!("{}: {other}", purpose.as_str())),
+    }
 }
 
 /// Verify an identity signature against an encoded identity verifying key.
@@ -230,5 +245,33 @@ mod tests {
             &[0u8; 10]
         )
         .is_err());
+    }
+
+    #[test]
+    fn failing_os_randomness_while_signing_is_a_randomness_error() {
+        let error = signing_error(
+            SignaturePurpose::MachineChallenge,
+            zid::CryptoError::RandomnessUnavailable("no entropy".into()),
+        );
+        match error {
+            CryptoError::RandomGenerationFailed(detail) => {
+                assert_eq!(detail, "zauth-machine-challenge: no entropy");
+            }
+            other => panic!("expected RandomGenerationFailed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn other_zid_signing_errors_stay_signing_failures() {
+        let error = signing_error(
+            SignaturePurpose::IdentityCreation,
+            zid::CryptoError::SigningFailed,
+        );
+        match error {
+            CryptoError::SigningFailed(detail) => {
+                assert!(detail.starts_with("zauth-identity-creation: "), "{detail}");
+            }
+            other => panic!("expected SigningFailed, got {other:?}"),
+        }
     }
 }

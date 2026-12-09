@@ -25,10 +25,11 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 # Post-quantum identity keys (ML-DSA-87, ML-KEM-1024), pinned to a commit of
-# zid main. Default features are off; zauth needs serde (stored machine
-# capabilities) and shamir (Neural Shards). For a local zid checkout, see
+# zid: 0.8.0, the hardening release, plus its later test and review commits.
+# Default features are off; zauth needs serde (stored machine capabilities)
+# and shamir (Neural Shards). For a local zid checkout, see
 # .cargo/config.toml.example.
-zid = { git = "https://github.com/cypher-asi/zid", rev = "0306b58522edc741119690490d10105472d97cdc", default-features = false, features = ["serde", "shamir"] }
+zid = { git = "https://github.com/cypher-asi/zid", rev = "479cdf46eaeec38d380d7bd118bf2ffc2914b166", default-features = false, features = ["serde", "shamir"] }
 
 # Cryptography
 chacha20poly1305 = "0.10"
