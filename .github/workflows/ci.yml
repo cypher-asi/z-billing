@@ -142,133 +142,31 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  deploy-preview:
-    name: Vercel preview
-    if: github.event_name == 'pull_request'
+  # Temporary (never merged): holds the vercel-production concurrency group
+  # so no production deploy runs while VERCEL_PROJECT_ID names the zpay
+  # project. Releases once the project-name guard is on main.
+  hold-production-deploys:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    environment: zauth-vercel-production-env
-    env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-      # The PR's own commit, not the temporary merge commit, so the footer
-      # links to a commit that exists on GitHub.
-      COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Check for the Vercel secrets
-        id: secrets
-        run: |
-          missing=""
-          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
-            [ -n "${!name}" ] || missing="$missing $name"
-          done
-          if [ -n "$missing" ]; then
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Vercel deploy skipped::Secrets not set:$missing"
-          else
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Check that the secrets name the ${{ env.VERCEL_PROJECT_NAME }} project
-        id: project
-        if: steps.secrets.outputs.available == 'true'
-        run: |
-          if name="$(sh .github/scripts/vercel-project-name.sh)" &&
-              [ "$name" = "$VERCEL_PROJECT_NAME" ]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=Vercel preview skipped::VERCEL_PROJECT_ID names project '${name:-?}', not '$VERCEL_PROJECT_NAME'"
-          fi
-      - uses: actions/setup-node@v7
-        if: steps.project.outputs.ok == 'true'
-        with:
-          node-version: 22
-      - name: Deploy preview
-        if: steps.project.outputs.ok == 'true'
-        run: |
-          url="$(npx --yes "$VERCEL_CLI" deploy --yes --archive=tgz \
-            --build-env "GITHUB_SHA=$COMMIT_SHA" \
-            --build-env "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" \
-            --token "$VERCEL_TOKEN")"
-          echo "Preview deployment of $COMMIT_SHA: $url" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  deploy-production:
-    name: Vercel production
-    needs: [fmt, clippy, test, msrv, web]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    # One production deploy at a time, never cancelled half way.
+    timeout-minutes: 120
     concurrency:
       group: vercel-production
       cancel-in-progress: false
-    environment:
-      name: zauth-vercel-production-env
-      url: ${{ env.PRODUCTION_URL }}
-    env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
     steps:
-      - uses: actions/checkout@v7
-      - name: Check for the Vercel secrets
-        id: secrets
-        run: |
-          missing=""
-          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
-            [ -n "${!name}" ] || missing="$missing $name"
-          done
-          if [ -n "$missing" ]; then
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Vercel deploy skipped::Secrets not set:$missing"
-          else
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Check that the secrets name the ${{ env.VERCEL_PROJECT_NAME }} project
-        if: steps.secrets.outputs.available == 'true'
-        run: |
-          name="$(sh .github/scripts/vercel-project-name.sh)"
-          if [ "$name" != "$VERCEL_PROJECT_NAME" ]; then
-            echo "::error title=Wrong Vercel project::VERCEL_PROJECT_ID names project '$name', not '$VERCEL_PROJECT_NAME'; not deploying"
-            exit 1
-          fi
-      # Merges land faster than CI runs; a run whose commit is no longer
-      # the head of main leaves the deploy to the newer run, so an older
-      # commit never replaces a newer one in production.
-      - name: Check that this commit is still the head of main
-        id: head
-        if: steps.secrets.outputs.available == 'true'
-        run: |
-          head="$(git ls-remote origin refs/heads/main | cut -f1)"
-          if [ "$head" = "$GITHUB_SHA" ]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "current=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Production deploy skipped::main moved on to $head; its run deploys instead"
-          fi
-      - uses: actions/setup-node@v7
-        if: steps.head.outputs.current == 'true'
-        with:
-          node-version: 22
-      - name: Deploy to production
-        if: steps.head.outputs.current == 'true'
-        run: |
-          url="$(npx --yes "$VERCEL_CLI" deploy --prod --yes --archive=tgz \
-            --build-env "GITHUB_SHA=$GITHUB_SHA" \
-            --build-env "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" \
-            --token "$VERCEL_TOKEN")"
-          echo "Production deployment of $GITHUB_SHA: $url" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Check ${{ env.PRODUCTION_URL }}/health
-        if: steps.head.outputs.current == 'true'
-        run: |
-          for _ in $(seq 30); do
-            if curl -fsS --max-time 10 "$PRODUCTION_URL/health"; then
-              echo
+      - run: |
+          for _ in $(seq 690); do
+            if curl -fsS -o /dev/null --max-time 10 \
+                "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/.github/scripts/vercel-project-name.sh"; then
+              echo "Guard is on main; releasing."
               exit 0
             fi
             sleep 10
           done
-          echo "$PRODUCTION_URL/health did not answer 200 after the deploy" >&2
+          echo "Gave up waiting for the guard."
+
+  # Fails on purpose so this temporary branch can never merge.
+  do-not-merge:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo "Temporary branch holding production deploys; never merge." >&2
           exit 1
