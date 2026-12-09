@@ -36,15 +36,13 @@ base64 = "0.21"
 chrono = "0.4"
 tempfile = "3.8"
 argon2 = "0.5"
-<<<<<<< HEAD
 rand = "0.8"
 
 # OPAQUE client side of email sign-up and login
 opaque-ke = { version = "4", features = ["argon2", "serde", "ristretto255"] }
-=======
+
 # Wallet keys for the wallet sign-in tests
 k256 = { version = "0.13", features = ["ecdsa"] }
->>>>>>> origin/main
 
 [[test]]
 name = "identity_creation"
