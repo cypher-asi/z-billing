@@ -18,3 +18,9 @@ export function tokenSubject(token: string): string | null {
   const sub = decodeJwtClaims(token)?.sub
   return typeof sub === 'string' ? sub : null
 }
+
+/** The `namespace_id` claim (the session's namespace) of an access token. */
+export function tokenNamespace(token: string): string | null {
+  const ns = decodeJwtClaims(token)?.namespace_id
+  return typeof ns === 'string' ? ns : null
+}

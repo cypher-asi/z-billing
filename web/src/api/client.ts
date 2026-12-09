@@ -34,6 +34,8 @@ const FRIENDLY: Record<string, string> = {
   INVALID_SIGNATURE: 'The signature was not accepted.',
   CHALLENGE_EXPIRED: 'That took too long. Please try again.',
   INTERNAL_ERROR: 'Something went wrong on our side. Please try again.',
+  EMAIL_NOT_VERIFIED:
+    'Verify your email address first: open the link we emailed you, then try again. Until then you cannot link other sign-in methods or devices.',
 }
 
 async function toApiError(res: Response, hadToken: boolean): Promise<ApiError> {

@@ -2,3 +2,5 @@ node_modules/
 dist/
 src/wasm/pkg/
 *.tsbuildinfo
+test-results/
+playwright-report/
