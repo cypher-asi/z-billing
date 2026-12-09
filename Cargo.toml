@@ -11,6 +11,7 @@ members = [
     "crates/zid-client",
     "crates/zid-bin",
     "crates/zid-web",
+    "crates/zid-prove",
     "tests",
 ]
 resolver = "2"

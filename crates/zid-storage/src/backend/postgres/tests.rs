@@ -1,8 +1,11 @@
 //! Postgres backend tests against a real server (see `crate::testing`).
 
 use super::*;
+use crate::column_families::CF_AUTH_CREDENTIALS;
 use crate::encrypted::tests as conformance;
+use crate::key_migration::tests as key_migration;
 use crate::testing::{fresh_database_url, postgres_test_storage, test_cipher, test_config};
+use crate::traits::Storage;
 use crate::EncryptedStorage;
 use std::sync::Arc;
 
@@ -47,6 +50,48 @@ async fn postgres_unknown_cf_rejected() {
 async fn postgres_rows_hold_no_plaintext() {
     let (storage, backend) = storage_and_backend().await;
     conformance::check_backend_holds_no_plaintext(&storage, backend.as_ref()).await;
+}
+
+#[tokio::test]
+async fn postgres_legacy_rows_are_rekeyed() {
+    let (storage, backend) = storage_and_backend().await;
+    key_migration::check_legacy_rows_are_rekeyed(&storage, backend.as_ref()).await;
+}
+
+#[tokio::test]
+async fn postgres_newer_hashed_row_wins() {
+    let (storage, backend) = storage_and_backend().await;
+    key_migration::check_newer_hashed_row_wins(&storage, backend.as_ref()).await;
+}
+
+#[tokio::test]
+async fn postgres_key_migration_is_idempotent() {
+    let (storage, backend) = storage_and_backend().await;
+    key_migration::check_migration_is_idempotent(&storage, backend.as_ref()).await;
+}
+
+#[tokio::test]
+async fn postgres_undecryptable_row_fails_key_migration() {
+    let (storage, backend) = storage_and_backend().await;
+    key_migration::check_undecryptable_row_fails_without_marker(&storage, backend.as_ref()).await;
+}
+
+#[tokio::test]
+async fn opening_postgres_storage_rekeys_legacy_rows() {
+    let url = fresh_database_url().await.unwrap();
+    let config = test_config(&url);
+    let backend = Arc::new(PostgresBackend::connect(&config).await.unwrap());
+    let writer = EncryptedStorage::new(backend.clone(), test_cipher());
+    key_migration::put_legacy(&writer, backend.as_ref(), "zoe@example.com", "zoe-cred").await;
+
+    let opened = EncryptedStorage::postgres(&config, test_cipher())
+        .await
+        .unwrap();
+    let cred: Option<String> = opened
+        .get(CF_AUTH_CREDENTIALS, &"zoe@example.com".to_string())
+        .await
+        .unwrap();
+    assert_eq!(cred.as_deref(), Some("zoe-cred"));
 }
 
 #[tokio::test]
