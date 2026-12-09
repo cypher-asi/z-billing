@@ -12,9 +12,7 @@ use zid_methods::{
 };
 
 use crate::{
-    api::helpers::{
-        format_timestamp_rfc3339, hash_for_log, parse_oauth_provider, require_verified_email,
-    },
+    api::helpers::{format_timestamp_rfc3339, parse_oauth_provider, require_verified_email},
     api::wallet_proof::{issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse},
     error::{map_service_error, ApiError},
     extractors::AuthenticatedUser,
@@ -85,7 +83,7 @@ pub async fn add_email_credential_init(
 
     tracing::info!(
         identity_id = %identity_id,
-        email_hash = %hash_for_log(&req.email),
+        email_pseudonym = %state.log_pseudonyms.email(&req.email),
         "OPAQUE email credential attachment init"
     );
 
@@ -106,7 +104,7 @@ pub async fn add_email_credential_init(
         .map_err(|e| {
             tracing::warn!(
                 identity_id = %identity_id,
-                email_hash = %hash_for_log(&req.email),
+                email_pseudonym = %state.log_pseudonyms.email(&req.email),
                 error = %e,
                 "OPAQUE email credential init failed"
             );
@@ -128,7 +126,7 @@ pub async fn add_email_credential_finish(
 
     tracing::info!(
         identity_id = %identity_id,
-        email_hash = %hash_for_log(&req.email),
+        email_pseudonym = %state.log_pseudonyms.email(&req.email),
         "OPAQUE email credential attachment finish"
     );
 
@@ -151,7 +149,7 @@ pub async fn add_email_credential_finish(
         .map_err(|e| {
             tracing::warn!(
                 identity_id = %identity_id,
-                email_hash = %hash_for_log(&req.email),
+                email_pseudonym = %state.log_pseudonyms.email(&req.email),
                 error = %e,
                 "OPAQUE email credential finish failed"
             );
