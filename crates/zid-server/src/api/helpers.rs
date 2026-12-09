@@ -193,3 +193,13 @@ pub async fn create_login_session(
         warning: auth_result.warning.clone(),
     })
 }
+
+/// Refuse while the identity's sign-up email is unverified (see
+/// `zid_methods` email accounts: unverified accounts may not add ways in).
+pub async fn require_verified_email(state: &AppState, identity_id: Uuid) -> Result<(), ApiError> {
+    state
+        .auth_service
+        .ensure_email_verified(identity_id)
+        .await
+        .map_svc_err()
+}

@@ -12,6 +12,7 @@
 #![warn(missing_docs)]
 
 pub mod challenge;
+pub mod email_token;
 pub mod errors;
 pub mod oauth;
 pub mod service;
@@ -23,6 +24,7 @@ pub mod wallet;
 pub mod wallet_auth;
 
 // Re-exports
+pub use email_token::{EmailTokenPurpose, IssuedEmailToken};
 pub use errors::{AuthMethodsError, Result};
 pub use service::{
     start_cleanup_task, AuthMethodsService, CleanupStats, OAuthConfigs, OAuthProviderConfig,

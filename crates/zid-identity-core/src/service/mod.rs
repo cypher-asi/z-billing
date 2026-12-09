@@ -144,17 +144,17 @@ where
         self.create_identity_internal(request).await
     }
 
-    async fn create_managed_identity(
+    fn stage_managed_identity(
         &self,
         params: crate::traits::CreateManagedIdentityParams,
+        batch: &mut dyn zid_storage::Batch,
     ) -> Result<crate::traits::CreateManagedIdentityResult> {
         let request = CreateManagedIdentityRequest {
             service_master_key: params.service_master_key,
             method_type: params.method_type,
-            method_id: params.method_id,
             namespace_name: params.namespace_name,
         };
-        let response = self.create_managed_identity(request).await?;
+        let response = self.stage_managed_identity(request, batch)?;
         Ok(crate::traits::CreateManagedIdentityResult {
             identity: response.identity,
             machine_id: response.machine_id,

@@ -66,6 +66,9 @@ pub struct Config {
 
     /// Domain, chains and nonce lifetime of wallet sign-in messages
     pub wallet_auth: zid_methods::WalletAuthConfig,
+
+    /// Email provider and link base for verification and reset emails
+    pub email: crate::email::EmailConfig,
 }
 
 /// Where the server keeps its records: Postgres with application-level
@@ -132,6 +135,10 @@ impl Config {
             trusted_proxies,
             deployment: crate::deployment::DeploymentConfig::from_env()?,
             wallet_auth: crate::wallet_auth_config::wallet_auth_config_from_env()?,
+            email: crate::email::EmailConfig::from_lookup(
+                |name| std::env::var(name).ok(),
+                run_mode == RunMode::Dev,
+            )?,
         })
     }
 

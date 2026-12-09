@@ -1,0 +1,274 @@
+//! Email verification, password reset and change-password endpoints.
+//!
+//! OPAQUE messages travel as base64 (standard): requests carry opaque-ke's
+//! binary `serialize()` bytes, responses JSON-serialized messages, as in
+//! sign-up and login. Endpoints that take an address from anyone answer
+//! `202 {"status": "accepted"}` whether or not the address exists.
+
+use axum::{extract::State, http::StatusCode, response::Json};
+use base64::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use uuid::Uuid;
+use zid_methods::{ChangePasswordFinishRequest, ChangePasswordInitRequest, IssuedEmailToken};
+use zid_sessions::SessionManager;
+
+use crate::{
+    error::{ApiError, MapServiceErr},
+    extractors::{AuthenticatedUser, JsonWithErrors},
+    state::AppState,
+    validation::validate_email,
+};
+
+/// `{ "token": ... }`: the token from an emailed link.
+#[derive(Debug, Deserialize)]
+pub struct TokenRequest {
+    pub token: String,
+}
+
+/// `{ "email": ... }`
+#[derive(Debug, Deserialize)]
+pub struct EmailRequest {
+    pub email: String,
+}
+
+/// Fixed answer of the enumeration-safe endpoints, and of the finishers.
+#[derive(Debug, Serialize)]
+pub struct StatusResponse {
+    pub status: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VerifyEmailResponse {
+    pub status: &'static str,
+    pub email: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EmailStatusResponse {
+    pub email: String,
+    pub email_verified: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResetInitRequest {
+    pub token: String,
+    /// base64 OPAQUE `RegistrationRequest` for the new password
+    pub registration_request: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RegistrationResponseBody {
+    /// base64 OPAQUE `RegistrationResponse`
+    pub registration_response: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResetFinishRequest {
+    pub token: String,
+    /// base64 OPAQUE `RegistrationUpload` for the new password
+    pub registration_upload: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangeInitRequest {
+    pub email: String,
+    /// base64 OPAQUE `CredentialRequest` (current password)
+    pub credential_request: String,
+    /// base64 OPAQUE `RegistrationRequest` (new password)
+    pub registration_request: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChangeInitResponse {
+    /// base64 OPAQUE `CredentialResponse`
+    pub credential_response: String,
+    /// base64 OPAQUE `RegistrationResponse`
+    pub registration_response: String,
+    pub login_state_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangeFinishRequest {
+    pub login_state_id: Uuid,
+    /// base64 OPAQUE `CredentialFinalization` (proves the current password)
+    pub credential_finalization: String,
+    /// base64 OPAQUE `RegistrationUpload` (new password)
+    pub registration_upload: String,
+}
+
+fn decode(field: &str, value: &str) -> Result<Vec<u8>, ApiError> {
+    BASE64_STANDARD
+        .decode(value)
+        .map_err(|_| ApiError::InvalidRequest(format!("Invalid base64 for {field}")))
+}
+
+fn accepted() -> (StatusCode, Json<StatusResponse>) {
+    let body = StatusResponse { status: "accepted" };
+    (StatusCode::ACCEPTED, Json(body))
+}
+
+fn send_if_issued(state: &AppState, issued: Option<IssuedEmailToken>) {
+    if let Some(issued) = issued {
+        state.mailer.send_token(issued);
+    }
+}
+
+/// After a password reset or change every session of the identity ends,
+/// so a session an attacker held does not survive the new password.
+async fn revoke_sessions(state: &AppState, identity_id: Uuid) -> Result<(), ApiError> {
+    state
+        .session_service
+        .revoke_all_sessions(identity_id)
+        .await
+        .map_svc_err()
+}
+
+/// POST /v1/auth/email/verify — open a verification link.
+pub async fn verify_email(
+    State(state): State<Arc<AppState>>,
+    JsonWithErrors(req): JsonWithErrors<TokenRequest>,
+) -> Result<Json<VerifyEmailResponse>, ApiError> {
+    let verified = state
+        .auth_service
+        .verify_email(&req.token)
+        .await
+        .map_svc_err()?;
+    Ok(Json(VerifyEmailResponse {
+        status: "verified",
+        email: verified.email,
+    }))
+}
+
+/// POST /v1/auth/email/verify/resend — new link for an unverified address.
+pub async fn resend_verification(
+    State(state): State<Arc<AppState>>,
+    JsonWithErrors(req): JsonWithErrors<EmailRequest>,
+) -> Result<(StatusCode, Json<StatusResponse>), ApiError> {
+    let email = validate_email(&req.email)?;
+    let issued = state
+        .auth_service
+        .resend_email_verification(&email)
+        .await
+        .map_svc_err()?;
+    send_if_issued(&state, issued);
+    Ok(accepted())
+}
+
+/// GET /v1/auth/email/status — the caller's sign-up address and whether it
+/// is verified.
+pub async fn email_status(
+    State(state): State<Arc<AppState>>,
+    auth: AuthenticatedUser,
+) -> Result<Json<EmailStatusResponse>, ApiError> {
+    let identity_id = auth.claims.identity_id()?;
+    let status = state
+        .auth_service
+        .email_status(identity_id)
+        .await
+        .map_svc_err()?
+        .ok_or_else(|| ApiError::NotFound("No email address on this identity".into()))?;
+    Ok(Json(EmailStatusResponse {
+        email: status.email,
+        email_verified: status.email_verified,
+    }))
+}
+
+/// POST /v1/auth/password/reset/request — email a reset link.
+pub async fn request_password_reset(
+    State(state): State<Arc<AppState>>,
+    JsonWithErrors(req): JsonWithErrors<EmailRequest>,
+) -> Result<(StatusCode, Json<StatusResponse>), ApiError> {
+    let email = validate_email(&req.email)?;
+    let issued = state
+        .auth_service
+        .request_password_reset(&email)
+        .await
+        .map_svc_err()?;
+    send_if_issued(&state, issued);
+    Ok(accepted())
+}
+
+/// POST /v1/auth/password/reset/init — OPAQUE registration step 1 for the
+/// new password.
+pub async fn password_reset_init(
+    State(state): State<Arc<AppState>>,
+    JsonWithErrors(req): JsonWithErrors<ResetInitRequest>,
+) -> Result<Json<RegistrationResponseBody>, ApiError> {
+    let registration_request = decode("registration_request", &req.registration_request)?;
+    let response = state
+        .auth_service
+        .password_reset_init(&req.token, &registration_request)
+        .await
+        .map_svc_err()?;
+    Ok(Json(RegistrationResponseBody {
+        registration_response: BASE64_STANDARD.encode(&response.registration_response),
+    }))
+}
+
+/// POST /v1/auth/password/reset/finish — install the new password; signs
+/// the identity out everywhere.
+pub async fn password_reset_finish(
+    State(state): State<Arc<AppState>>,
+    JsonWithErrors(req): JsonWithErrors<ResetFinishRequest>,
+) -> Result<Json<StatusResponse>, ApiError> {
+    let registration_upload = decode("registration_upload", &req.registration_upload)?;
+    let identity_id = state
+        .auth_service
+        .password_reset_finish(&req.token, &registration_upload)
+        .await
+        .map_svc_err()?;
+    revoke_sessions(&state, identity_id).await?;
+    Ok(Json(StatusResponse {
+        status: "password_reset",
+    }))
+}
+
+/// POST /v1/auth/password/change/init — OPAQUE login with the current
+/// password and registration of the new one.
+pub async fn change_password_init(
+    State(state): State<Arc<AppState>>,
+    auth: AuthenticatedUser,
+    JsonWithErrors(req): JsonWithErrors<ChangeInitRequest>,
+) -> Result<Json<ChangeInitResponse>, ApiError> {
+    let identity_id = auth.claims.identity_id()?;
+    let request = ChangePasswordInitRequest {
+        email: validate_email(&req.email)?,
+        credential_request: decode("credential_request", &req.credential_request)?,
+        registration_request: decode("registration_request", &req.registration_request)?,
+    };
+    let response = state
+        .auth_service
+        .change_password_init(identity_id, request)
+        .await
+        .map_svc_err()?;
+    Ok(Json(ChangeInitResponse {
+        credential_response: BASE64_STANDARD.encode(&response.credential_response),
+        registration_response: BASE64_STANDARD.encode(&response.registration_response),
+        login_state_id: response.login_state_id,
+    }))
+}
+
+/// POST /v1/auth/password/change/finish — prove the current password and
+/// install the new one; signs the identity out everywhere.
+pub async fn change_password_finish(
+    State(state): State<Arc<AppState>>,
+    auth: AuthenticatedUser,
+    JsonWithErrors(req): JsonWithErrors<ChangeFinishRequest>,
+) -> Result<Json<StatusResponse>, ApiError> {
+    let identity_id = auth.claims.identity_id()?;
+    let request = ChangePasswordFinishRequest {
+        login_state_id: req.login_state_id,
+        credential_finalization: decode("credential_finalization", &req.credential_finalization)?,
+        registration_upload: decode("registration_upload", &req.registration_upload)?,
+    };
+    state
+        .auth_service
+        .change_password_finish(identity_id, request)
+        .await
+        .map_svc_err()?;
+    revoke_sessions(&state, identity_id).await?;
+    Ok(Json(StatusResponse {
+        status: "password_changed",
+    }))
+}

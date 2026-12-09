@@ -15,7 +15,8 @@ use crate::{
 };
 
 use super::helpers::{
-    format_timestamp_rfc3339, parse_capabilities, parse_hex_machine_public_key, parse_hex_signature,
+    format_timestamp_rfc3339, parse_capabilities, parse_hex_machine_public_key,
+    parse_hex_signature, require_verified_email,
 };
 
 // ============================================================================
@@ -80,6 +81,7 @@ pub async fn enroll_machine(
     JsonWithErrors(req): JsonWithErrors<EnrollMachineRequest>,
 ) -> Result<Json<EnrollMachineResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
+    require_verified_email(&state, identity_id).await?;
 
     let public_key = parse_hex_machine_public_key(&req.public_key)?;
     let authorization_signature = parse_hex_signature(&req.authorization_signature)?;
