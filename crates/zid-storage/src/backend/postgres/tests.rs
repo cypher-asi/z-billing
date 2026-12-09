@@ -42,6 +42,13 @@ async fn postgres_put_if_absent() {
 }
 
 #[tokio::test]
+async fn postgres_compare_and_swap() {
+    let storage = postgres_test_storage().await.unwrap();
+    conformance::check_compare_and_swap(&storage).await;
+    conformance::check_compare_and_swap_race(Arc::new(storage)).await;
+}
+
+#[tokio::test]
 async fn postgres_unknown_cf_rejected() {
     conformance::check_unknown_cf_rejected(&postgres_test_storage().await.unwrap()).await;
 }
