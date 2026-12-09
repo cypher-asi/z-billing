@@ -5,7 +5,8 @@
 # builds with --locked).
 #
 # Deploys: pull requests get a Vercel preview, and a push to main deploys
-# to production once every check job has passed. They read VERCEL_TOKEN,
+# to production once every check job has passed. vercel.json turns off
+# Vercel's own Git-integration deploys, so these are the only ones. They read VERCEL_TOKEN,
 # VERCEL_ORG_ID and VERCEL_PROJECT_ID, which are secrets of the GitHub
 # environment zauth-vercel-production-env (so both deploy jobs name it);
 # the project itself is found by its domain (PRODUCTION_DOMAIN below);
