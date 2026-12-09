@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { Button as ZuiButton, Topbar } from '@cypher-asi/zui'
-import { Button } from './Button'
 import { useSession } from '@/session/useSession'
+import { Button } from './Button'
+import { CommitLink } from './CommitLink'
 import { VerifyEmailBanner } from './VerifyEmailBanner'
 
 interface LayoutProps {
@@ -72,6 +73,7 @@ export function Layout({ narrow, children }: LayoutProps) {
           <span>zid by zero.tech</span>
           <span className="footer-links">
             <Link to="/status">Service status</Link>
+            <CommitLink />
           </span>
         </div>
       </footer>
