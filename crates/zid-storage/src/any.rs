@@ -150,23 +150,26 @@ impl Storage for AnyStorage {
 #[cfg(all(test, feature = "rocksdb"))]
 mod tests {
     use super::*;
-    use crate::encrypted::tests as conformance;
+    use crate::conformance::Fixture;
+    use std::sync::Arc;
+
+    async fn any_rocksdb() -> Fixture<AnyStorage> {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = AnyStorage::RocksDb(RocksDbStorage::open(dir.path()).unwrap());
+        Fixture::with_guard(Arc::new(storage), dir)
+    }
+
+    async fn any_encrypted() -> Fixture<AnyStorage> {
+        let storage = AnyStorage::Encrypted(EncryptedStorage::open_test().unwrap());
+        Fixture::new(Arc::new(storage))
+    }
+
+    crate::storage_conformance!(rocksdb_variant, any_rocksdb);
+    crate::storage_conformance!(encrypted_variant, any_encrypted);
 
     #[tokio::test]
-    async fn both_variants_pass_the_shared_checks() {
-        let dir = tempfile::tempdir().unwrap();
-        let storages = [
-            AnyStorage::RocksDb(RocksDbStorage::open(dir.path()).unwrap()),
-            AnyStorage::Encrypted(EncryptedStorage::open_test().unwrap()),
-        ];
-        for storage in &storages {
-            conformance::check_put_get_exists_delete(storage).await;
-            conformance::check_batch_commit_and_rollback(storage).await;
-            conformance::check_prefix_scans(storage).await;
-            conformance::check_put_if_absent(storage).await;
-            conformance::check_compare_and_swap(storage).await;
-        }
-        assert_eq!(storages[0].backend_name(), "rocksdb");
-        assert_eq!(storages[1].backend_name(), "encrypted");
+    async fn backend_names() {
+        assert_eq!(any_rocksdb().await.shared().backend_name(), "rocksdb");
+        assert_eq!(any_encrypted().await.shared().backend_name(), "encrypted");
     }
 }
