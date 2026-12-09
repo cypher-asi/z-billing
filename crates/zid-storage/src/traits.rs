@@ -67,6 +67,44 @@ pub trait Storage: Send + Sync {
         Ok(true)
     }
 
+    /// Move `key` from `expected` to `new` only if the stored value is
+    /// currently `expected` (compared by serialized form). `None` stands for
+    /// "absent" on either side: `None` to `Some` inserts if absent, `Some` to
+    /// `None` deletes if unchanged, `None` to `None` checks absence.
+    ///
+    /// Returns `true` if this call made the change. Implementations backed by
+    /// a shared database must make this atomic so of two racing calls from
+    /// the same state only one succeeds; this default is only atomic for a
+    /// single writer.
+    async fn compare_and_swap_entry<K, V>(
+        &self,
+        cf: &str,
+        key: &K,
+        expected: Option<&V>,
+        new: Option<&V>,
+    ) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + DeserializeOwned + Send + Sync,
+    {
+        let current = self.get::<K, V>(cf, key).await?;
+        let matches = match (&current, expected) {
+            (None, None) => true,
+            (Some(current), Some(expected)) => {
+                serialize_value(current)? == serialize_value(expected)?
+            }
+            _ => false,
+        };
+        if !matches {
+            return Ok(false);
+        }
+        match new {
+            Some(new) => self.put(cf, key, new).await?,
+            None => self.delete(cf, key).await?,
+        }
+        Ok(true)
+    }
+
     /// Delete a key from a column family
     async fn delete<K>(&self, cf: &str, key: &K) -> Result<()>
     where
@@ -93,11 +131,57 @@ pub trait Storage: Send + Sync {
     where
         V: DeserializeOwned;
 
+    /// One page of the entries whose key starts with `prefix` (`&()` for the
+    /// whole column family), resuming after the cursor `after` from the
+    /// previous page.
+    ///
+    /// At most `limit` rows are read per page; a page may hold fewer
+    /// entries than that (rows of a hashed-key family outside the prefix are
+    /// skipped) and still have a `next` cursor. Keep calling with `next`
+    /// until it is `None`. Pages follow the backend's key order: caller-key
+    /// order for plain families, an arbitrary but stable order for hashed
+    /// ones. This default reads the whole prefix and slices it.
+    async fn scan_page<K, V>(
+        &self,
+        cf: &str,
+        prefix: &K,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<ScanPage<V>>
+    where
+        K: Serialize + Send + Sync,
+        V: DeserializeOwned + Send,
+    {
+        let mut entries = self.get_by_prefix::<K, V>(cf, prefix).await?;
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        if let Some(after) = after {
+            entries.retain(|(key, _)| key.as_slice() > after);
+        }
+        let more = entries.len() > limit;
+        entries.truncate(limit);
+        let next = if more {
+            entries.last().map(|(key, _)| key.clone())
+        } else {
+            None
+        };
+        Ok(ScanPage { entries, next })
+    }
+
     /// Create a new batch for atomic operations
     fn batch(&self) -> Box<dyn Batch>;
 
     /// Begin a transaction (for multi-CF atomic operations)
     async fn begin_transaction(&self) -> Result<Box<dyn Batch>>;
+}
+
+/// One page of a scan; see [`Storage::scan_page`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanPage<V> {
+    /// Caller keys (bincode bytes) and values of this page.
+    pub entries: Vec<(Vec<u8>, V)>,
+    /// Cursor to pass as `after` for the next page; `None` once the scan
+    /// is complete.
+    pub next: Option<Vec<u8>>,
 }
 
 /// Batch interface for atomic operations

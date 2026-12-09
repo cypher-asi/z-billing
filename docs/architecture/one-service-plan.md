@@ -474,3 +474,22 @@ Choices made while building, one line each, with the phase that made them.
 - P1: the legacy key-migration checks moved into the `sealed` group, so they
   now run on every backend; only the two-instance migration race stays a
   memory-only test.
+- P4: `STORAGE_BACKEND` values are case-insensitive. The Vercel guard covers
+  RocksDB whether it was selected or inferred (no `DATABASE_URL`), and an
+  explicit `STORAGE_BACKEND` wins over `DATABASE_URL`. `memory` checks
+  `RUN_MODE` itself (`dev`/`development`), so `--generate-key` enables it.
+- P4: `zid-server --migrate` reads only the storage variables (no
+  `SERVICE_MASTER_KEY` needed) and is a no-op with a log line on RocksDB and
+  memory until P3 adds the RocksDB format migration.
+- P4: `ZID_STORAGE=rocksdb ./scripts/prove-local.sh` builds zid-server with
+  default features and runs without any container; it is binary mode only.
+- P2: the byte-level CAS replaced the old `Some`-to-`Some` one in place
+  (`KvBackend::compare_and_swap` now takes `Option`s). The typed layer keeps
+  `Storage::compare_and_swap` for replacements and adds
+  `Storage::compare_and_swap_entry` with `Option`s, plus
+  `Storage::scan_page`, which returns a `ScanPage { entries, next }`. The
+  cursor is the backend's stored key, so hashed-key families page in hash
+  order and a page may hold fewer entries than its limit; callers loop until
+  `next` is `None`. A whole family is paged with the prefix `&()` (empty
+  bincode). The trait has slow but correct defaults, so the legacy
+  `RocksDbStorage` (which overrides the CAS atomically) works until P3.

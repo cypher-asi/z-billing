@@ -13,10 +13,15 @@ use zid_storage::Storage;
 
 // Sub-modules
 mod cleanup;
+mod credential_removal;
+mod credentials;
+#[cfg(test)]
+mod credentials_tests;
 mod email;
 mod email_account;
 #[cfg(test)]
 mod email_account_tests;
+mod email_index;
 mod email_tokens;
 mod identity_creation;
 mod machine;
@@ -26,6 +31,7 @@ mod oauth;
 #[cfg(test)]
 mod oauth_epic_tests;
 mod oauth_helpers;
+mod oauth_index;
 #[cfg(test)]
 mod oauth_mock_provider;
 mod oauth_state;
@@ -34,6 +40,7 @@ mod oauth_test_support;
 #[cfg(test)]
 mod oauth_tests;
 mod password;
+mod sign_in_settings;
 mod wallet;
 mod wallet_nonce;
 
@@ -46,9 +53,9 @@ pub use cleanup::{start_cleanup_task, CleanupStats, DEFAULT_CLEANUP_INTERVAL_SEC
 // Column families, shared with the storage schema so every name used here
 // is one the storage layer accepts.
 pub(crate) use zid_storage::column_families::{
-    CF_AUTH_CREDENTIALS, CF_CHALLENGES, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY,
-    CF_OAUTH_STATES, CF_OPAQUE_LOGIN_STATE, CF_USED_NONCES, CF_WALLET_CREDENTIALS,
-    CF_WALLET_CREDENTIALS_BY_IDENTITY, CF_WALLET_NONCES,
+    CF_AUTH_CREDENTIALS, CF_CHALLENGES, CF_EMAIL_CREDENTIALS_BY_IDENTITY, CF_OAUTH_LINKS,
+    CF_OAUTH_LINKS_BY_IDENTITY, CF_OAUTH_STATES, CF_OPAQUE_LOGIN_STATE, CF_USED_NONCES,
+    CF_WALLET_CREDENTIALS, CF_WALLET_CREDENTIALS_BY_IDENTITY, CF_WALLET_NONCES,
 };
 
 /// OAuth provider configuration
@@ -325,63 +332,28 @@ where
             .await
     }
 
-    async fn revoke_oauth_link(&self, identity_id: Uuid, provider: OAuthProvider) -> Result<()> {
-        self.revoke_oauth_link(identity_id, provider).await
-    }
-
-    async fn revoke_wallet_credential(
+    async fn remove_credential(
         &self,
         identity_id: Uuid,
-        wallet_address: String,
+        credential: &crate::credentials::CredentialRef,
     ) -> Result<()> {
-        self.revoke_wallet_credential(identity_id, wallet_address)
+        self.remove_sign_in_method(identity_id, credential).await
+    }
+
+    async fn set_primary_credential(
+        &self,
+        identity_id: Uuid,
+        credential: &crate::credentials::CredentialRef,
+    ) -> Result<crate::credentials::CredentialRef> {
+        self.set_primary_sign_in_method(identity_id, credential)
             .await
     }
 
     async fn list_credentials(
         &self,
         identity_id: Uuid,
-    ) -> Result<Vec<crate::traits::CredentialInfo>> {
-        info!("Listing credentials for identity {}", identity_id);
-
-        let mut credentials = Vec::new();
-
-        // List OAuth links
-        for provider in [
-            OAuthProvider::Google,
-            OAuthProvider::X,
-            OAuthProvider::EpicGames,
-        ] {
-            let identity_index_key = format!("{}:{}", identity_id, provider.as_str());
-            if let Some(link_id) = self
-                .storage
-                .get::<String, Uuid>(CF_OAUTH_LINKS_BY_IDENTITY, &identity_index_key)
-                .await?
-            {
-                let link_key = format!("{}:{}", provider.as_str(), link_id);
-                if let Some(link) = self
-                    .storage
-                    .get::<String, OAuthLink>(CF_OAUTH_LINKS, &link_key)
-                    .await?
-                {
-                    credentials.push(crate::traits::CredentialInfo {
-                        credential_type: crate::traits::CredentialType::OAuth,
-                        identifier: format!("{:?}", provider),
-                        created_at: link.linked_at,
-                        last_used_at: link.last_auth_at,
-                        revoked: link.revoked,
-                    });
-                }
-            }
-        }
-
-        info!(
-            "Found {} credentials for identity {}",
-            credentials.len(),
-            identity_id
-        );
-
-        Ok(credentials)
+    ) -> Result<Vec<crate::credentials::CredentialInfo>> {
+        self.list_sign_in_methods(identity_id).await
     }
 }
 

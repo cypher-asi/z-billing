@@ -135,18 +135,22 @@ async fn concurrent_refreshes_with_one_token_have_one_winner() {
         let (session_id, machine_id) = (tokens.session_id, identity.1);
         racers.spawn(async move { service.refresh_session(token, session_id, machine_id).await });
     }
-    let (mut successes, mut reuses) = (0, 0);
+    let (mut successes, mut reuses, mut refused) = (0, 0, 0);
     while let Some(result) = racers.join_next().await {
         match result.unwrap() {
             Ok(_) => successes += 1,
             Err(SessionError::RefreshTokenReuse { .. }) => reuses += 1,
+            // A loser that reads the token after an earlier loser revoked
+            // the family is refused without a second reuse report.
+            Err(SessionError::TokenFamilyRevoked) => refused += 1,
             // The winner can find its session already revoked by a loser.
             Err(SessionError::SessionRevoked { .. }) => {}
             Err(other) => panic!("unexpected refresh error: {other:?}"),
         }
     }
     assert!(successes <= 1, "{successes} refreshes succeeded");
-    assert_eq!(reuses, RACERS - 1, "every loser must be treated as reuse");
+    assert!(reuses >= 1, "the first loser must report reuse");
+    assert_eq!(reuses + refused, RACERS - 1, "every loser must be refused");
     assert!(fx.is_revoked(tokens.session_id).await);
 }
 

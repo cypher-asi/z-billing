@@ -7,14 +7,12 @@ use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use zid_methods::{
-    traits::CredentialType, AuthMethods, EmailRegisterFinishRequest, EmailRegisterInitRequest,
-    WalletNoncePurpose,
+    AuthMethods, CredentialRef, CredentialType, EmailRegisterFinishRequest,
+    EmailRegisterInitRequest, WalletNoncePurpose,
 };
 
 use crate::{
-    api::helpers::{
-        format_timestamp_rfc3339, hash_for_log, parse_oauth_provider, require_verified_email,
-    },
+    api::helpers::{format_timestamp_rfc3339, parse_oauth_provider, require_verified_email},
     api::wallet_proof::{issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse},
     error::{map_service_error, ApiError},
     extractors::AuthenticatedUser,
@@ -85,7 +83,7 @@ pub async fn add_email_credential_init(
 
     tracing::info!(
         identity_id = %identity_id,
-        email_hash = %hash_for_log(&req.email),
+        email_pseudonym = %state.log_pseudonyms.email(&req.email),
         "OPAQUE email credential attachment init"
     );
 
@@ -106,7 +104,7 @@ pub async fn add_email_credential_init(
         .map_err(|e| {
             tracing::warn!(
                 identity_id = %identity_id,
-                email_hash = %hash_for_log(&req.email),
+                email_pseudonym = %state.log_pseudonyms.email(&req.email),
                 error = %e,
                 "OPAQUE email credential init failed"
             );
@@ -128,7 +126,7 @@ pub async fn add_email_credential_finish(
 
     tracing::info!(
         identity_id = %identity_id,
-        email_hash = %hash_for_log(&req.email),
+        email_pseudonym = %state.log_pseudonyms.email(&req.email),
         "OPAQUE email credential attachment finish"
     );
 
@@ -151,7 +149,7 @@ pub async fn add_email_credential_finish(
         .map_err(|e| {
             tracing::warn!(
                 identity_id = %identity_id,
-                email_hash = %hash_for_log(&req.email),
+                email_pseudonym = %state.log_pseudonyms.email(&req.email),
                 error = %e,
                 "OPAQUE email credential finish failed"
             );
@@ -224,13 +222,18 @@ pub async fn complete_oauth_link(
 // Credential Listing / Revocation / Wallet
 // ============================================================================
 
+/// One sign-in method in `GET /v1/credentials`.
 #[derive(Debug, Serialize)]
 pub struct CredentialRecord {
+    /// `email`, `oauth` or `wallet`
     pub method_type: String,
+    /// Address (email, wallet) or provider (`google`, `x`, `epic`); the
+    /// DELETE and primary routes take it back as is.
     pub method_id: String,
     pub primary: bool,
     pub verified: bool,
     pub created_at: String,
+    pub last_used_at: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -238,7 +241,7 @@ pub struct CredentialListResponse {
     pub credentials: Vec<CredentialRecord>,
 }
 
-/// GET /v1/credentials
+/// GET /v1/credentials: every email, OAuth and wallet sign-in method.
 pub async fn list_credentials(
     State(state): State<Arc<AppState>>,
     auth: AuthenticatedUser,
@@ -253,19 +256,15 @@ pub async fn list_credentials(
 
     let records = creds
         .into_iter()
-        .map(|c| {
-            let method_type = match c.credential_type {
-                CredentialType::Email => "email",
-                CredentialType::OAuth => "oauth",
-                CredentialType::Wallet => "wallet",
-            };
-            CredentialRecord {
-                method_type: method_type.to_string(),
-                method_id: c.identifier,
-                primary: false,
-                verified: !c.revoked,
-                created_at: format_timestamp_rfc3339(c.created_at).unwrap_or_default(),
-            }
+        .map(|c| CredentialRecord {
+            method_type: c.credential_type.as_str().to_string(),
+            method_id: c.identifier,
+            primary: c.primary,
+            verified: c.verified,
+            created_at: format_timestamp_rfc3339(c.created_at).unwrap_or_default(),
+            last_used_at: c
+                .last_used_at
+                .and_then(|at| format_timestamp_rfc3339(at).ok()),
         })
         .collect();
 
@@ -306,47 +305,105 @@ pub async fn add_wallet_credential(
     }))
 }
 
-/// DELETE /v1/credentials/:method_type/:method_id
+/// The method named by a `/v1/credentials/:method_type/:method_id` path.
+fn credential_from_path(method_type: &str, method_id: &str) -> Result<CredentialRef, ApiError> {
+    let credential_type = CredentialType::parse(method_type).ok_or_else(|| {
+        ApiError::InvalidRequest(format!(
+            "Unknown credential type {method_type}; use email, oauth or wallet"
+        ))
+    })?;
+    if credential_type == CredentialType::OAuth {
+        return Ok(CredentialRef::oauth(parse_oauth_provider(method_id)?));
+    }
+    Ok(CredentialRef {
+        credential_type,
+        identifier: method_id.to_string(),
+    })
+}
+
+/// DELETE /v1/credentials/:method_type/:method_id: remove a sign-in method.
+/// 409 when it is the identity's last one.
 pub async fn revoke_credential(
     State(state): State<Arc<AppState>>,
     auth: AuthenticatedUser,
     Path((method_type, method_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
+    remove_credential(&state, &auth, &method_type, &method_id).await
+}
+
+/// DELETE /v1/credentials/oauth/:provider
+pub async fn remove_oauth_credential(
+    State(state): State<Arc<AppState>>,
+    auth: AuthenticatedUser,
+    Path(provider): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    remove_credential(&state, &auth, "oauth", &provider).await
+}
+
+async fn remove_credential(
+    state: &AppState,
+    auth: &AuthenticatedUser,
+    method_type: &str,
+    method_id: &str,
+) -> Result<StatusCode, ApiError> {
     let identity_id = auth.claims.identity_id()?;
-
-    match method_type.as_str() {
-        "oauth" => {
-            let provider = parse_oauth_provider(&method_id)?;
-            state
-                .auth_service
-                .revoke_oauth_link(identity_id, provider)
-                .await
-                .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-        }
-        "wallet" => {
-            state
-                .auth_service
-                .revoke_wallet_credential(identity_id, method_id)
-                .await
-                .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-        }
-        _ => {
-            return Err(ApiError::InvalidRequest(format!(
-                "Unsupported credential type for revocation: {method_type}"
-            )));
-        }
-    }
-
+    let credential = credential_from_path(method_type, method_id)?;
+    state
+        .auth_service
+        .remove_credential(identity_id, &credential)
+        .await
+        .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize)]
+pub struct PrimaryCredential {
+    pub method_type: String,
+    pub method_id: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetPrimaryResponse {
+    pub message: String,
+    pub primary: PrimaryCredential,
 }
 
 /// PUT /v1/credentials/:method_type/:method_id/primary
 pub async fn set_primary_credential(
-    State(_state): State<Arc<AppState>>,
-    _auth: AuthenticatedUser,
-    Path((_method_type, _method_id)): Path<(String, String)>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(
-        serde_json::json!({ "message": "Primary credential updated" }),
-    ))
+    State(state): State<Arc<AppState>>,
+    auth: AuthenticatedUser,
+    Path((method_type, method_id)): Path<(String, String)>,
+) -> Result<Json<SetPrimaryResponse>, ApiError> {
+    set_primary(&state, &auth, &method_type, &method_id).await
+}
+
+/// PUT /v1/credentials/oauth/:provider/primary
+pub async fn set_primary_oauth_credential(
+    State(state): State<Arc<AppState>>,
+    auth: AuthenticatedUser,
+    Path(provider): Path<String>,
+) -> Result<Json<SetPrimaryResponse>, ApiError> {
+    set_primary(&state, &auth, "oauth", &provider).await
+}
+
+async fn set_primary(
+    state: &AppState,
+    auth: &AuthenticatedUser,
+    method_type: &str,
+    method_id: &str,
+) -> Result<Json<SetPrimaryResponse>, ApiError> {
+    let identity_id = auth.claims.identity_id()?;
+    let credential = credential_from_path(method_type, method_id)?;
+    let primary = state
+        .auth_service
+        .set_primary_credential(identity_id, &credential)
+        .await
+        .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
+    Ok(Json(SetPrimaryResponse {
+        message: "Primary credential updated".to_string(),
+        primary: PrimaryCredential {
+            method_type: primary.credential_type.as_str().to_string(),
+            method_id: primary.identifier,
+        },
+    }))
 }

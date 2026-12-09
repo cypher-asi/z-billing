@@ -105,6 +105,16 @@ path = "integration/managed_key_migration.rs"
 harness = true
 
 [[test]]
+name = "credentials"
+path = "integration/credentials.rs"
+harness = true
+
+[[test]]
+name = "identity_lookup"
+path = "integration/identity_lookup.rs"
+harness = true
+
+[[test]]
 name = "identity_upgrade"
 path = "integration/identity_upgrade.rs"
 harness = true

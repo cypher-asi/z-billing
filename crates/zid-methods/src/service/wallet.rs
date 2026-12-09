@@ -104,44 +104,6 @@ where
         Ok(())
     }
 
-    /// Revoke a wallet credential.
-    ///
-    /// # Returns
-    ///
-    /// `Ok(())` if successful, error if wallet not found or not owned by identity
-    pub(super) async fn revoke_wallet_credential(
-        &self,
-        identity_id: Uuid,
-        wallet_address: String,
-    ) -> Result<()> {
-        info!(
-            "Revoking wallet credential {} for identity {}",
-            wallet_address, identity_id
-        );
-
-        let wallet_address_lower = wallet_address.to_lowercase();
-        let mut credential: WalletCredential = self
-            .storage
-            .get(CF_WALLET_CREDENTIALS, &wallet_address_lower)
-            .await?
-            .ok_or_else(|| AuthMethodsError::Other("Wallet credential not found".to_string()))?;
-
-        if credential.identity_id != identity_id {
-            return Err(AuthMethodsError::Other(
-                "Wallet does not belong to this identity".to_string(),
-            ));
-        }
-
-        credential.revoked = true;
-        credential.revoked_at = Some(current_timestamp());
-        self.storage
-            .put(CF_WALLET_CREDENTIALS, &wallet_address_lower, &credential)
-            .await?;
-
-        info!("Wallet credential revoked for identity {}", identity_id);
-        Ok(())
-    }
-
     /// Log in the identity a proven wallet is linked to. Callers must have
     /// verified ownership of `wallet_address` first.
     async fn authenticate_verified_wallet(
