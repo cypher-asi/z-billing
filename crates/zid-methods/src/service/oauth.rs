@@ -9,13 +9,12 @@
 use crate::{errors::*, oauth::*, types::*};
 use tracing::info;
 use uuid::Uuid;
-use zid_crypto::current_timestamp;
 use zid_identity_core::IdentityCore;
 use zid_policy::{Operation, PolicyEngine, Verdict};
 use zid_storage::Storage;
 
 use super::oauth_state::{state_hash_for_log, OAuthFlow};
-use super::{AuthMethodsService, OAuthProviderConfig, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY};
+use super::{AuthMethodsService, OAuthProviderConfig};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
 where
@@ -116,36 +115,6 @@ where
         info!(identity_id = %identity_id, "OAuth authentication successful");
 
         Ok(self.build_oauth_auth_result(&identity, identity_id, machine_id))
-    }
-
-    /// Revoke an OAuth link for an identity.
-    pub(super) async fn revoke_oauth_link(
-        &self,
-        identity_id: Uuid,
-        provider: OAuthProvider,
-    ) -> Result<()> {
-        info!(identity_id = %identity_id, provider = ?provider, "Revoking OAuth link");
-
-        let identity_index_key = format!("{}:{}", identity_id, provider.as_str());
-        let link_id: Uuid = self
-            .storage
-            .get(CF_OAUTH_LINKS_BY_IDENTITY, &identity_index_key)
-            .await?
-            .ok_or_else(|| AuthMethodsError::Other("OAuth link not found".to_string()))?;
-
-        let link_key = format!("{}:{}", provider.as_str(), link_id);
-        let mut link: OAuthLink = self
-            .storage
-            .get(CF_OAUTH_LINKS, &link_key)
-            .await?
-            .ok_or_else(|| AuthMethodsError::Other("OAuth link not found".to_string()))?;
-
-        link.revoked = true;
-        link.revoked_at = Some(current_timestamp());
-        self.storage.put(CF_OAUTH_LINKS, &link_key, &link).await?;
-
-        info!(identity_id = %identity_id, "OAuth link revoked");
-        Ok(())
     }
 
     /// Consume the state for `flow`, exchange the code and read the account.

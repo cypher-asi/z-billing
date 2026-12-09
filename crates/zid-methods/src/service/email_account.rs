@@ -21,6 +21,7 @@ use zid_policy::PolicyEngine;
 use zid_storage::column_families::{CF_AUTH_LINKS, CF_AUTH_LINKS_BY_METHOD};
 use zid_storage::{traits::BatchExt, Storage};
 
+use super::email_index::stage_attached_email;
 use super::email_tokens::{RedeemableToken, TokenRequest};
 use super::identity_creation::{
     auth_link_key, commit_sign_up, normalize_email, stage_auth_link, SignUpLink,
@@ -184,6 +185,7 @@ where
         };
         let mut batch = self.storage.batch();
         batch.insert(CF_AUTH_CREDENTIALS, &record.email, &credential)?;
+        stage_attached_email(batch.as_mut(), identity_id, &record.email)?;
         let link_key = auth_link_key(identity_id, AuthMethodType::Email);
         if self.storage.exists(CF_AUTH_LINKS, &link_key).await? {
             // The identity keeps its first email link; this address is

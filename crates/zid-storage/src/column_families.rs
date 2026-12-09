@@ -47,7 +47,8 @@ pub const CF_OAUTH_STATES: &str = "oauth_states";
 /// OAuth/OIDC links: (provider, provider_user_id) → OAuthLink
 pub const CF_OAUTH_LINKS: &str = "oauth_links";
 
-/// OAuth/OIDC links by identity: (identity_id, provider) → link_id
+/// OAuth/OIDC links by identity: "{identity_id}:{provider}" →
+/// OAuthIdentityIndex (link id and provider user id)
 pub const CF_OAUTH_LINKS_BY_IDENTITY: &str = "oauth_links_by_identity";
 
 /// Wallet credentials: wallet_address → WalletCredential
@@ -55,6 +56,15 @@ pub const CF_WALLET_CREDENTIALS: &str = "wallet_credentials";
 
 /// Wallet credentials by identity: (identity_id, wallet_address) → ()
 pub const CF_WALLET_CREDENTIALS_BY_IDENTITY: &str = "wallet_credentials_by_identity";
+
+/// Email addresses attached to an identity: (identity_id, entry_id) → email.
+/// The address is only in the sealed value, so the key carries no user
+/// identifier and a prefix scan reads one identity's rows.
+pub const CF_EMAIL_CREDENTIALS_BY_IDENTITY: &str = "email_credentials_by_identity";
+
+/// Sign-in settings of an identity: identity_id → SignInSettings (chosen
+/// primary method and the lease held while a method is being removed)
+pub const CF_SIGN_IN_SETTINGS: &str = "sign_in_settings";
 
 /// Auth method links: (identity_id, method_type) → AuthLinkRecord
 pub const CF_AUTH_LINKS: &str = "auth_links";
@@ -194,6 +204,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_OAUTH_LINKS_BY_IDENTITY,
         CF_WALLET_CREDENTIALS,
         CF_WALLET_CREDENTIALS_BY_IDENTITY,
+        CF_EMAIL_CREDENTIALS_BY_IDENTITY,
+        CF_SIGN_IN_SETTINGS,
         CF_AUTH_LINKS,
         CF_AUTH_LINKS_BY_METHOD,
         CF_PRIMARY_AUTH_METHOD,

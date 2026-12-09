@@ -245,9 +245,16 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/v1/credentials/wallet",
             post(api::credentials::add_wallet_credential),
         )
+        // `oauth/:provider` routes take precedence over the generic
+        // `:method_type/:method_id` ones, so they carry DELETE and PUT too.
         .route(
             "/v1/credentials/oauth/:provider",
-            post(api::credentials::initiate_oauth_link),
+            post(api::credentials::initiate_oauth_link)
+                .delete(api::credentials::remove_oauth_credential),
+        )
+        .route(
+            "/v1/credentials/oauth/:provider/primary",
+            axum::routing::put(api::credentials::set_primary_oauth_credential),
         )
         .route(
             "/v1/credentials/oauth/:provider/callback",
