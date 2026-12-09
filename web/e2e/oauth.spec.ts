@@ -42,15 +42,39 @@ test.beforeEach(async ({ page }) => {
   await isolate(page)
 })
 
-test('an unconfigured provider is reported as not available', async ({ page }) => {
+test('only configured providers are offered', async ({ page }) => {
   const clean = watchConsole(page)
-  await page.goto('/signin')
-  await page.getByRole('button', { name: 'Continue with X' }).click()
-  await expect(page.getByText("Signing in with X isn't available yet.")).toBeVisible()
-  await page.getByRole('button', { name: 'Continue with Epic Games' }).click()
-  await expect(page.getByText("Signing in with Epic Games isn't available yet.")).toBeVisible()
-  await expect(page).toHaveURL(/\/signin$/)
+  for (const path of ['/signin', '/signup']) {
+    await page.goto(path)
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Continue with (X|Epic Games)/ })).toHaveCount(0)
+  }
   clean()
+})
+
+test('with no provider configured, no OAuth section is shown', async ({ page }) => {
+  await page.route('**/v1/auth/oauth/providers', (route) => route.fulfill({ json: { providers: [] } }))
+  const answered = page.waitForResponse('**/v1/auth/oauth/providers')
+  await page.goto('/signin')
+  await answered
+  await expect(page.getByRole('tab', { name: 'Email' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Create an account' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Or continue with' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Continue with/ })).toHaveCount(0)
+  await page.getByRole('link', { name: 'Create an account' }).click()
+  await expect(page.getByRole('button', { name: /Email and password/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Or sign up with/ })).toHaveCount(0)
+})
+
+test('a failed provider list hides OAuth without breaking the page', async ({ page }) => {
+  await page.route('**/v1/auth/oauth/providers', (route) => route.abort())
+  const failed = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/v1/auth/oauth/providers'))
+  await page.goto('/signin')
+  await failed
+  await expect(page.getByRole('tab', { name: 'Email' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Or continue with' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^Continue with/ })).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
 test('Google sign-in returns to the app and signs in', async ({ page }) => {
@@ -99,8 +123,7 @@ test('Google linking runs on the signed-in account', async ({ page }) => {
   await signInAs(page, login)
   await page.getByRole('button', { name: 'Link Google' }).click()
   await expect(page.getByText('Your Google account is linked.')).toBeVisible()
-  await page.getByRole('button', { name: 'Link X' }).click()
-  await expect(page.getByText("Linking your X account isn't available yet.")).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Link (X|Epic Games)$/ })).toHaveCount(0)
 })
 
 test('connected accounts are removed and made primary by provider slug', async ({ page }) => {

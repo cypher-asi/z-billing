@@ -8,8 +8,8 @@
  *
  * The server gets dummy Google client credentials so OAuth flows start for
  * real (state and PKCE verifier from the server); X and Epic Games stay
- * unconfigured. Tests mock only what needs the real provider: its consent
- * page and the code exchange.
+ * unconfigured, so the app offers only Google. Tests mock only what needs
+ * the real provider: its consent page and the code exchange.
  *
  * Email is the server's dev `log` provider: each email, link included, goes
  * to the server log, which is written to SERVER_LOG for the tests to read

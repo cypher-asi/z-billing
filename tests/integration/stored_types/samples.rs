@@ -3,8 +3,8 @@
 use uuid::Uuid;
 use zid_crypto::{Challenge, EntityType, MachineKeyCapabilities, OpaqueLoginState};
 use zid_identity_core::{
-    Identity, IdentityNamespaceMembership, IdentityStatus, IdentityTier, MachineKey, Namespace,
-    NamespaceRole,
+    Identity, IdentityNamespaceMembership, IdentityStatus, IdentityTier, IdentityUpgradeRecord,
+    MachineKey, Namespace, NamespaceRole,
 };
 use zid_methods::oauth::{OAuthLink, OAuthProvider, OAuthPurpose, OAuthState};
 use zid_methods::{AuthLinkRecord, AuthMethodType, EmailCredential, WalletCredential, WalletType};
@@ -28,6 +28,20 @@ pub fn identity(identity_id: Uuid) -> Identity {
         updated_at: NOW + 10,
         frozen_at: Some(NOW + 10),
         frozen_reason: Some(FROZEN_REASON.to_string()),
+    }
+}
+
+pub fn upgrade_record(identity_id: Uuid) -> IdentityUpgradeRecord {
+    IdentityUpgradeRecord {
+        identity_id,
+        previous_public_key: vec![0xB1; 2592],
+        new_public_key: vec![0xB2; 2592],
+        neural_key_commitment: [0xB3; 32],
+        handover_signature: vec![0xB4; 4627],
+        new_key_signature: vec![0xB5; 4627],
+        machine_id: Uuid::new_v4(),
+        authenticated_at: NOW,
+        upgraded_at: NOW + 5,
     }
 }
 

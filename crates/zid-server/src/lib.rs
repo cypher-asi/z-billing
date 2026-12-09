@@ -15,6 +15,7 @@ mod log_privacy;
 mod middleware;
 mod opaque_setup;
 mod request_context;
+mod service_keys;
 mod validation;
 mod wallet_auth_config;
 
@@ -160,6 +161,11 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route(
             "/v1/auth/login/wallet",
             post(api::auth_wallet::login_wallet),
+        )
+        // Static, so it takes precedence over `oauth/:provider`.
+        .route(
+            "/v1/auth/oauth/providers",
+            get(api::oauth_providers::list_oauth_providers),
         )
         .route("/v1/auth/oauth/:provider", get(api::auth::oauth_initiate))
         .route(

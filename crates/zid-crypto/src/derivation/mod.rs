@@ -7,7 +7,7 @@
 mod identity;
 mod session;
 
-pub use identity::{derive_identity_signing_keypair, derive_managed_identity_signing_keypair};
+pub use identity::derive_identity_signing_keypair;
 pub use session::derive_jwt_signing_seed;
 
 use crate::errors::*;

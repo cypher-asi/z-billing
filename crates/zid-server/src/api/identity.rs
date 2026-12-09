@@ -49,7 +49,11 @@ pub struct MachineKeyRequest {
 
 impl MachineKeyRequest {
     /// Build the machine record this request describes.
-    fn to_machine_key(&self, identity_id: Uuid, created_at: u64) -> Result<MachineKey, ApiError> {
+    pub(crate) fn to_machine_key(
+        &self,
+        identity_id: Uuid,
+        created_at: u64,
+    ) -> Result<MachineKey, ApiError> {
         Ok(MachineKey {
             machine_id: self.machine_id,
             identity_id,

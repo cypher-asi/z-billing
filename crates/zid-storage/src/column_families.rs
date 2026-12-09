@@ -8,6 +8,14 @@
 /// Identity records: identity_id → Identity
 pub const CF_IDENTITIES: &str = "identities";
 
+/// Server-held signing keys of managed identities: identity_id →
+/// ManagedIdentityKey (random seed, sealed again under the managed-key wrap key)
+pub const CF_MANAGED_IDENTITY_KEYS: &str = "managed_identity_keys";
+
+/// Completed managed-to-self-custody upgrades: identity_id →
+/// IdentityUpgradeRecord (written once; its insert makes an upgrade exclusive)
+pub const CF_IDENTITY_UPGRADES: &str = "identity_upgrades";
+
 /// Machine keys: machine_id → MachineKey
 pub const CF_MACHINE_KEYS: &str = "machine_keys";
 
@@ -178,6 +186,8 @@ pub fn is_known_column_family(cf: &str) -> bool {
 pub fn all_column_families() -> Vec<&'static str> {
     vec![
         CF_IDENTITIES,
+        CF_MANAGED_IDENTITY_KEYS,
+        CF_IDENTITY_UPGRADES,
         CF_MACHINE_KEYS,
         CF_MACHINE_KEYS_BY_IDENTITY,
         CF_MACHINE_KEYS_BY_NAMESPACE,

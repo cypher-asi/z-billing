@@ -18,7 +18,7 @@ pub enum IdentityStatus {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum IdentityTier {
-    /// Managed identity: Server-derived keys from service master key.
+    /// Managed identity: random signing key held (sealed) by the server.
     /// Created via OAuth, email+password, or wallet signature.
     /// Limited capabilities until upgraded.
     #[default]
@@ -84,6 +84,32 @@ pub struct MachineKey {
     pub device_platform: String,
     pub revoked: bool,
     pub revoked_at: Option<u64>,
+}
+
+/// Record of a completed managed-to-self-custody upgrade, keyed by identity.
+///
+/// It is the custody handover: the server-held managed key signed the
+/// upgrade message naming the new key, and the new key signed it too. It is
+/// inserted once, in the same batch that switches the identity's key, so an
+/// identity is upgraded at most once.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdentityUpgradeRecord {
+    pub identity_id: Uuid,
+    /// The managed identity signing public key that was replaced
+    pub previous_public_key: Vec<u8>,
+    /// The self-custody identity signing public key now in control
+    pub new_public_key: Vec<u8>,
+    /// BLAKE3 commitment to the client's Neural Key
+    pub neural_key_commitment: [u8; 32],
+    /// Signature of the upgrade message by the managed (previous) key
+    pub handover_signature: Vec<u8>,
+    /// Signature of the upgrade message by the new key
+    pub new_key_signature: Vec<u8>,
+    /// First self-custody machine, enrolled with the upgrade
+    pub machine_id: Uuid,
+    /// Unix seconds of the sign-in the upgrade was authorized by
+    pub authenticated_at: u64,
+    pub upgraded_at: u64,
 }
 
 /// Namespace record

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { Heading, Text } from '@cypher-asi/zui'
 import { Layout } from '@/components/Layout'
-import { OAuthButtons } from '@/components/OAuthButtons'
+import { OAuthSection } from '@/components/OAuthSection'
 import { PageTitle } from '@/components/PageTitle'
 import { useSession } from '@/session/useSession'
 import { EmailSignUp } from './EmailSignUp'
@@ -42,12 +42,7 @@ export function SignUp() {
               <p>zid manages your keys; you sign in by signing a message with your browser wallet.</p>
             </button>
           </div>
-          <section className="divided" aria-labelledby="oauth-title">
-            <Text as="h2" id="oauth-title" variant="muted" size="sm" weight="medium">
-              Or sign up with an account you already have
-            </Text>
-            <OAuthButtons purpose="signin" />
-          </section>
+          <OAuthSection title="Or sign up with an account you already have" />
           <Text variant="muted" size="sm">
             Already have an account? <Link to="/signin">Sign in</Link>
           </Text>

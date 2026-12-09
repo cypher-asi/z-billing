@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { OAUTH_PROVIDERS, type OAuthProvider } from '@/api/oauth'
+import type { OAuthProvider } from '@/api/oauth'
 import { beginOAuth, isProviderUnavailable, unavailableMessage } from '@/flows/oauth'
 import { providerName } from '@/lib/format'
 import { useAction } from '@/lib/hooks'
+import { useOAuthProviders } from '@/lib/useOAuthProviders'
 import { useSession } from '@/session/useSession'
 import { ActionError } from './ActionError'
 import { Alert } from './Alert'
@@ -14,8 +15,12 @@ interface OAuthButtonsProps {
   returnTo?: string
 }
 
-/** One button per OAuth provider; each leaves for the provider. */
+/**
+ * One button per provider the server has configured; each leaves for the
+ * provider. Renders nothing while loading or when none is configured.
+ */
 export function OAuthButtons({ purpose, returnTo = '/account' }: OAuthButtonsProps) {
+  const providers = useOAuthProviders()
   const { call } = useSession()
   const { busy, error, errorCode, setError, run } = useAction()
   const [pending, setPending] = useState<OAuthProvider | null>(null)
@@ -36,12 +41,13 @@ export function OAuthButtons({ purpose, returnTo = '/account' }: OAuthButtonsPro
     setPending(null)
   }
 
+  if (!providers || providers.length === 0) return null
   return (
     <div className="stack">
       {unavailable && <Alert kind="info">{unavailable}</Alert>}
       <ActionError error={error} code={errorCode} />
       <div className="oauth-buttons">
-        {OAUTH_PROVIDERS.map((provider) => (
+        {providers.map((provider) => (
           <Button key={provider} variant="secondary" busy={busy && pending === provider} disabled={busy} onClick={() => start(provider)}>
             {purpose === 'link' ? `Link ${providerName(provider)}` : `Continue with ${providerName(provider)}`}
           </Button>
