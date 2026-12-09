@@ -45,6 +45,28 @@ pub trait Storage: Send + Sync {
         Ok(true)
     }
 
+    /// Replace the value under `key` with `new` only if the stored value is
+    /// currently `expected` (compared by serialized form).
+    ///
+    /// Returns `true` if this call stored `new`; `false` if the key is absent
+    /// or holds anything else. Implementations backed by a shared database
+    /// must make this atomic so of two racing swaps from the same value only
+    /// one succeeds; this default is only atomic for a single writer.
+    async fn compare_and_swap<K, V>(&self, cf: &str, key: &K, expected: &V, new: &V) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + DeserializeOwned + Send + Sync,
+    {
+        let Some(current) = self.get::<K, V>(cf, key).await? else {
+            return Ok(false);
+        };
+        if serialize_value(&current)? != serialize_value(expected)? {
+            return Ok(false);
+        }
+        self.put(cf, key, new).await?;
+        Ok(true)
+    }
+
     /// Delete a key from a column family
     async fn delete<K>(&self, cf: &str, key: &K) -> Result<()>
     where
