@@ -20,8 +20,9 @@
 //! ## Encrypted storage design
 //!
 //! Neon encrypts data at rest and the connection uses TLS (`verify-full`
-//! for every non-loopback host). On top of that, the application encrypts
-//! records before they leave the process:
+//! for every non-loopback host, unless the operator names a private local
+//! host as plaintext, see [`PlaintextHost`]). On top of that, the
+//! application encrypts records before they leave the process:
 //!
 //! - **Keys.** Everything derives from the 32-byte `SERVICE_MASTER_KEY` with
 //!   HKDF-SHA256 (fixed salt `zid-storage:hkdf-salt:v1`):
@@ -72,7 +73,7 @@ pub mod traits;
 
 pub use any::AnyStorage;
 pub use backend::memory::MemoryBackend;
-pub use backend::postgres::{migrate, PostgresBackend, PostgresConfig};
+pub use backend::postgres::{migrate, PlaintextHost, PostgresBackend, PostgresConfig};
 pub use backend::{BatchOp, KvBackend};
 pub use cipher::{KeyId, StorageCipher};
 pub use column_families::*;
