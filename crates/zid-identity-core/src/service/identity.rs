@@ -9,8 +9,8 @@ use zid_crypto::{
 };
 use zid_policy::PolicyEngine;
 use zid_storage::{
-    traits::BatchExt, Storage, CF_IDENTITIES, CF_IDENTITY_NAMESPACE_MEMBERSHIPS, CF_MACHINE_KEYS,
-    CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES, CF_NAMESPACES_BY_IDENTITY,
+    traits::BatchExt, Storage, StorageError, CF_IDENTITIES, CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
+    CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY, CF_NAMESPACES, CF_NAMESPACES_BY_IDENTITY,
 };
 
 use super::IdentityCoreService;
@@ -227,6 +227,12 @@ where
         (identity, namespace, membership)
     }
 
+    /// Write every record of a new identity in one batch of inserts: if any
+    /// key is taken (identity, personal namespace, machine or an index row)
+    /// the whole batch fails and nothing is written. The creation signature
+    /// is checked against a key from the same request, so it proves nothing
+    /// about an existing identity; insert-only is what stops a request from
+    /// overwriting someone else's identity or machine.
     async fn persist_identity_batch(
         &self,
         identity: &Identity,
@@ -236,11 +242,11 @@ where
     ) -> Result<()> {
         let mut batch = self.storage.batch();
 
-        batch.put(CF_IDENTITIES, &identity.identity_id, identity)?;
-        batch.put(CF_NAMESPACES, &namespace.namespace_id, namespace)?;
+        batch.insert(CF_IDENTITIES, &identity.identity_id, identity)?;
+        batch.insert(CF_NAMESPACES, &namespace.namespace_id, namespace)?;
 
         let membership_key = (identity.identity_id, namespace.namespace_id);
-        batch.put(
+        batch.insert(
             CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
             &membership_key,
             membership,
@@ -248,14 +254,50 @@ where
 
         // Add namespaces-by-identity index for efficient list_namespaces queries
         let ns_index_key = (identity.identity_id, namespace.namespace_id);
-        batch.put(CF_NAMESPACES_BY_IDENTITY, &ns_index_key, &())?;
+        batch.insert(CF_NAMESPACES_BY_IDENTITY, &ns_index_key, &())?;
 
-        batch.put(CF_MACHINE_KEYS, &machine_key.machine_id, machine_key)?;
+        batch.insert(CF_MACHINE_KEYS, &machine_key.machine_id, machine_key)?;
 
         let index_key = (identity.identity_id, machine_key.machine_id);
-        batch.put(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
+        batch.insert(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
 
-        batch.commit().await?;
-        Ok(())
+        match batch.commit().await {
+            Ok(()) => Ok(()),
+            Err(StorageError::AlreadyExists) => {
+                Err(self.creation_conflict(identity, machine_key).await)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Why the creation batch found a key taken.
+    async fn creation_conflict(
+        &self,
+        identity: &Identity,
+        machine_key: &MachineKey,
+    ) -> IdentityCoreError {
+        match self.find_creation_conflict(identity, machine_key).await {
+            Ok(conflict) | Err(conflict) => conflict,
+        }
+    }
+
+    async fn find_creation_conflict(
+        &self,
+        identity: &Identity,
+        machine_key: &MachineKey,
+    ) -> Result<IdentityCoreError> {
+        let identity_id = identity.identity_id;
+        let machine_id = machine_key.machine_id;
+        if self.storage.exists(CF_IDENTITIES, &identity_id).await? {
+            return Ok(IdentityCoreError::IdentityAlreadyExists(identity_id));
+        }
+        if self.storage.exists(CF_MACHINE_KEYS, &machine_id).await? {
+            return Ok(IdentityCoreError::MachineAlreadyExists(machine_id));
+        }
+        if self.storage.exists(CF_NAMESPACES, &identity_id).await? {
+            return Ok(IdentityCoreError::NamespaceAlreadyExists(identity_id));
+        }
+        // A stale index row: still a conflict, still nothing written.
+        Ok(StorageError::AlreadyExists.into())
     }
 }
