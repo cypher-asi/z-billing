@@ -63,6 +63,14 @@ Production deploys upload a finished build (`vercel deploy --prebuilt`) instead 
 - `scripts/build-vercel-prebuilt.sh` writes fixed project settings to `.vercel/project.json` (no framework, repository root, every build setting from `vercel.json`, placeholder IDs) and runs `vercel build --prod` with no Vercel token, no project link and no `vercel pull`. The function reads its settings (`DATABASE_URL` and the rest) at runtime, so no production environment variables are pulled onto the runner. It then copies the binary `@vercel/rust` references through `filePathMap` into `.vercel/output/functions/api/billing.func/executable`, so the upload is self-contained and does not depend on `.vercelignore` (which excludes `target/`). It fails unless the output targets production, routes `/.*` to `/api/billing`, holds an x86-64 ELF executable, has no static files besides `.gitkeep`, and needs no glibc newer than 2.34.
 - `scripts/test-vercel-bridge.py .vercel/output/functions/api/billing.func/executable` runs the bridge smoke test against the exact bytes that would ship.
 
+**Which commit is deployed.** `GET /health` reports the commit the running build was made from, next to its existing fields: `{"status":"ok","service":"z-billing","version":"0.1.0","commit":"<40-character SHA>"}`. `scripts/build-vercel-prebuilt.sh` compiles it in from `ZPAY_GIT_COMMIT` (default: the checked-out commit, so in CI the commit under test) and fails if the built executable does not contain it. Vercel does not run the build and does not need to expose its system variables; `VERCEL_GIT_COMMIT_SHA` is only a runtime fallback. Local `cargo` builds report `null`. Only a full hex SHA is ever reported, and a commit of this public repository is not a secret. To see what production serves:
+
+```sh
+curl -s https://zpay.zero.tech/health
+```
+
+`scripts/check-vercel-health.sh` prints the same commit after each release.
+
 **glibc.** For local (prebuilt) builds `@vercel/rust` cross-compiles with `cargo zigbuild`, linking against zig's glibc stubs instead of the build host's glibc. Vercel builds Rust functions natively on Amazon Linux 2023 (glibc 2.34, per [the build image docs](https://vercel.com/docs/builds/build-image)), so its runtime runs binaries that need glibc 2.34; that is the limit the build script enforces. Recorded on an Ubuntu 24.04 host (glibc 2.39):
 
 | Binary | Newest glibc symbol | In `amazonlinux:2023` (glibc 2.34) |
