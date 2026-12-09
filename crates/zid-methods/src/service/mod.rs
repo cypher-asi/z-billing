@@ -20,7 +20,11 @@ mod machine;
 #[cfg(test)]
 mod machine_tests;
 mod oauth;
+#[cfg(test)]
+mod oauth_epic_tests;
 mod oauth_helpers;
+#[cfg(test)]
+mod oauth_mock_provider;
 mod oauth_state;
 #[cfg(test)]
 mod oauth_test_support;

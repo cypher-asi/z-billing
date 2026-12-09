@@ -198,9 +198,13 @@ where
             });
         }
 
-        let user_info = OAuthClient::new()
-            .get_user_info(config, &tokens.access_token)
-            .await?;
+        let user_info = if provider == OAuthProvider::EpicGames {
+            OAuthClient::new().get_epic_account(config, tokens).await?
+        } else {
+            OAuthClient::new()
+                .get_user_info(config, &tokens.access_token)
+                .await?
+        };
         Ok(OAuthProfile {
             provider_user_id: user_info.id,
             email: user_info.email,
@@ -251,7 +255,7 @@ where
             OAuthProvider::EpicGames => OAuthConfig::epic_games(id, secret, redirect),
         };
         #[cfg(test)]
-        self.apply_test_oauth_endpoints(&mut config);
+        self.apply_test_oauth_endpoints(provider, &mut config);
         Ok(config)
     }
 }

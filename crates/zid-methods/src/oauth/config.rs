@@ -1,5 +1,12 @@
 //! OAuth provider configuration.
 
+/// Epic Account Services authorization page.
+pub(crate) const EPIC_AUTH_URL: &str = "https://www.epicgames.com/id/authorize";
+/// Epic token endpoint; v1 is deprecated in favour of v2.
+pub(crate) const EPIC_TOKEN_URL: &str = "https://api.epicgames.dev/epic/oauth/v2/token";
+/// Epic account lookup; takes one or more `accountId` query parameters.
+pub(crate) const EPIC_ACCOUNTS_URL: &str = "https://api.epicgames.dev/epic/id/v2/accounts";
+
 /// OAuth configuration for a provider
 #[derive(Debug, Clone)]
 pub struct OAuthConfig {
@@ -64,13 +71,17 @@ impl OAuthConfig {
     }
 
     /// Create Epic Games OAuth configuration
+    ///
+    /// Epic has no user-info endpoint keyed by the token alone: the account
+    /// is read from `user_info_url` with the `accountId` the token response
+    /// names (see `OAuthClient::get_epic_account`).
     pub fn epic_games(client_id: String, client_secret: String, redirect_uri: String) -> Self {
         Self {
             client_id,
             client_secret,
-            auth_url: "https://www.epicgames.com/id/authorize".to_string(),
-            token_url: "https://api.epicgames.dev/epic/oauth/v1/token".to_string(),
-            user_info_url: "https://api.epicgames.dev/epic/id/v1/accounts".to_string(),
+            auth_url: EPIC_AUTH_URL.to_string(),
+            token_url: EPIC_TOKEN_URL.to_string(),
+            user_info_url: EPIC_ACCOUNTS_URL.to_string(),
             redirect_uri,
             scopes: vec!["basic_profile".to_string()],
             token_auth: TokenEndpointAuth::ClientSecretBasic,
