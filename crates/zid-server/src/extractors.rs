@@ -201,6 +201,8 @@ impl FromRequestParts<Arc<AppState>> for AdminUser {
 /// an API key of a registered, unrevoked integration service.
 pub struct IntegrationClient {
     pub service: zid_integrations::IntegrationService,
+    /// The presented key, kept so a long-lived stream can recheck it.
+    pub(crate) api_key: String,
 }
 
 #[async_trait]
@@ -222,16 +224,17 @@ impl FromRequestParts<Arc<AppState>> for IntegrationClient {
             .get("Authorization")
             .and_then(|h| h.to_str().ok())
             .and_then(|h| h.strip_prefix("Bearer "))
-            .ok_or(ApiError::Unauthorized)?;
+            .ok_or(ApiError::Unauthorized)?
+            .to_string();
         let service = state
             .integrations_service
-            .authenticate_api_key(api_key)
+            .authenticate_api_key(&api_key)
             .await
             .map_err(|e| {
                 tracing::warn!(error = %e, "Integration API key refused");
                 ApiError::Unauthorized
             })?;
-        Ok(IntegrationClient { service })
+        Ok(IntegrationClient { service, api_key })
     }
 }
 

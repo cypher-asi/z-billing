@@ -103,8 +103,20 @@ impl<S: Storage + 'static> IntegrationsService<S> {
     /// Deliver due outbox rows until none is due, `budget` has passed or
     /// `max` rows were attempted.
     pub async fn drain_webhooks(&self, budget: Duration, max: usize) -> Result<DrainReport> {
+        self.drain_webhooks_at(current_timestamp(), budget, max)
+            .await
+    }
+
+    /// [`Self::drain_webhooks`] with the clock read once at `now` (Unix
+    /// seconds). Every attempt of this drain is signed with `now`, at most
+    /// `budget` before it is sent, well inside the receivers' tolerance.
+    pub(crate) async fn drain_webhooks_at(
+        &self,
+        now: u64,
+        budget: Duration,
+        max: usize,
+    ) -> Result<DrainReport> {
         let deadline = Instant::now() + budget;
-        let now = current_timestamp();
         let mut report = DrainReport::default();
         let mut attempted = 0;
         let mut after: Option<Vec<u8>> = None;
@@ -162,8 +174,8 @@ impl<S: Storage + 'static> IntegrationsService<S> {
             .filter(|config| config.enabled);
         let status = match &config {
             Some(config) => {
-                match deliver_webhook(&entry.event, config, self.allow_http_loopback_webhooks).await
-                {
+                let allow_loopback = self.allow_http_loopback_webhooks;
+                match deliver_webhook(&entry.event, config, allow_loopback, now).await {
                     Ok(status) => status,
                     // The target is forbidden: retrying cannot help.
                     Err(error @ Error::InvalidWebhookUrl(_)) => {

@@ -167,9 +167,13 @@ pub struct RegisterIntegrationRequest {
     /// `events:machine_revoked`, `events:session_revoked`,
     /// `events:identity_frozen`, `auth:introspect`
     pub scopes: Vec<String>,
-    /// Namespaces whose events the service receives; empty means all.
+    /// Namespaces whose events the service receives; required (non-empty)
+    /// unless `all_namespaces` is true.
     #[serde(default)]
     pub namespace_filter: Vec<Uuid>,
+    /// Grant every namespace instead of a list (default false).
+    #[serde(default)]
+    pub all_namespaces: bool,
     pub webhook: Option<WebhookRequest>,
 }
 
@@ -190,6 +194,7 @@ pub async fn register_integration(
     let request = CoreRegisterServiceRequest {
         service_name: req.service_name,
         namespace_filter: req.namespace_filter,
+        all_namespaces: req.all_namespaces,
         scopes: parse_scopes(&req.scopes)?,
         webhook_config: req.webhook.map(WebhookRequest::into_config).transpose()?,
     };
