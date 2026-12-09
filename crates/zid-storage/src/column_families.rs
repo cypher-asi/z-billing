@@ -12,6 +12,10 @@ pub const CF_IDENTITIES: &str = "identities";
 /// ManagedIdentityKey (random seed, sealed again under the managed-key wrap key)
 pub const CF_MANAGED_IDENTITY_KEYS: &str = "managed_identity_keys";
 
+/// Completed managed-to-self-custody upgrades: identity_id →
+/// IdentityUpgradeRecord (written once; its insert makes an upgrade exclusive)
+pub const CF_IDENTITY_UPGRADES: &str = "identity_upgrades";
+
 /// Machine keys: machine_id → MachineKey
 pub const CF_MACHINE_KEYS: &str = "machine_keys";
 
@@ -107,8 +111,26 @@ pub const CF_SIGNING_KEYS: &str = "signing_keys";
 /// Integration services: service_id → IntegrationService
 pub const CF_INTEGRATION_SERVICES: &str = "integration_services";
 
-/// Integration services by cert: cert_fingerprint → service_id
+/// Integration services by cert: cert_fingerprint → service_id. No longer
+/// written or read (integrations authenticate with API keys); the cleanup
+/// cron empties it.
 pub const CF_INTEGRATION_SERVICES_BY_CERT: &str = "integration_services_by_cert";
+
+/// Integration API keys: SHA-256(secret) → ApiKeyRecord (key hashed again
+/// with the lookup key, see [`HASHED_KEY_COLUMN_FAMILIES`]; the secret itself
+/// is never stored)
+pub const CF_INTEGRATION_API_KEYS: &str = "integration_api_keys";
+
+/// API keys of a service: (service_id, key_id) → SHA-256(secret)
+pub const CF_INTEGRATION_API_KEYS_BY_SERVICE: &str = "integration_api_keys_by_service";
+
+/// Last event sequence per namespace: namespace_id → u64 (advanced by
+/// compare-and-swap, so every instance agrees on the order)
+pub const CF_EVENT_SEQUENCES: &str = "event_sequences";
+
+/// Webhook outbox: (due_at BE, service_id, event_id) → OutboxEntry, drained
+/// by the `/cron/webhooks` job in due order
+pub const CF_WEBHOOK_OUTBOX: &str = "webhook_outbox";
 
 /// Revocation events: (namespace_id, sequence) → RevocationEvent
 pub const CF_REVOCATION_EVENTS: &str = "revocation_events";
@@ -142,6 +164,15 @@ pub const CF_EMAIL_TOKENS: &str = "email_tokens";
 /// replaces the older one, which then no longer redeems.
 pub const CF_EMAIL_TOKENS_BY_ADDRESS: &str = "email_tokens_by_address";
 
+/// Email/password login attempts without success, shared by every server
+/// instance: "email:{address}" | "identity:{uuid}" | "unknown:{address}"
+/// → LoginAttempts (removed 24 h after the last attempt)
+pub const CF_LOGIN_ATTEMPTS: &str = "login_attempts";
+
+/// Per-client-IP request windows of anonymous endpoints that write rows:
+/// "{endpoint class}:{ip}" → IpWindow (removed once the window ends)
+pub const CF_IP_RATE_LIMITS: &str = "ip_rate_limits";
+
 /// Completed storage data migrations: migration name → completed_at (unix secs)
 pub const CF_STORAGE_MIGRATIONS: &str = "storage_migrations";
 
@@ -156,10 +187,13 @@ pub const HASHED_KEY_COLUMN_FAMILIES: &[&str] = &[
     CF_AUTH_CREDENTIALS,
     CF_AUTH_LINKS_BY_METHOD,
     CF_EMAIL_TOKENS_BY_ADDRESS,
+    CF_INTEGRATION_API_KEYS,
     CF_OAUTH_LINKS,
     CF_WALLET_CREDENTIALS,
     CF_WALLET_CREDENTIALS_BY_IDENTITY,
     CF_RATE_LIMITS,
+    CF_LOGIN_ATTEMPTS,
+    CF_IP_RATE_LIMITS,
 ];
 
 /// Hashed-key column families that once stored plain keys.
@@ -183,6 +217,7 @@ pub fn all_column_families() -> Vec<&'static str> {
     vec![
         CF_IDENTITIES,
         CF_MANAGED_IDENTITY_KEYS,
+        CF_IDENTITY_UPGRADES,
         CF_MACHINE_KEYS,
         CF_MACHINE_KEYS_BY_IDENTITY,
         CF_MACHINE_KEYS_BY_NAMESPACE,
@@ -213,6 +248,10 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_SIGNING_KEYS,
         CF_INTEGRATION_SERVICES,
         CF_INTEGRATION_SERVICES_BY_CERT,
+        CF_INTEGRATION_API_KEYS,
+        CF_INTEGRATION_API_KEYS_BY_SERVICE,
+        CF_EVENT_SEQUENCES,
+        CF_WEBHOOK_OUTBOX,
         CF_REVOCATION_EVENTS,
         CF_PROCESSED_EVENT_IDS,
         CF_WEBHOOK_DELIVERY_LOG,
@@ -222,6 +261,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_OPAQUE_LOGIN_STATE,
         CF_EMAIL_TOKENS,
         CF_EMAIL_TOKENS_BY_ADDRESS,
+        CF_LOGIN_ATTEMPTS,
+        CF_IP_RATE_LIMITS,
         CF_STORAGE_MIGRATIONS,
     ]
 }

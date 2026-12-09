@@ -20,21 +20,9 @@ pub enum Error {
     #[error("Service has been revoked")]
     ServiceRevoked,
 
-    /// Client certificate expired
-    #[error("Client certificate expired")]
-    CertificateExpired,
-
-    /// Invalid certificate fingerprint
-    #[error("Invalid certificate fingerprint")]
-    InvalidCertificateFingerprint,
-
-    /// Certificate validation failed
-    #[error("Certificate validation failed: {0}")]
-    CertificateValidationFailed(String),
-
-    /// Service already registered
-    #[error("Service already registered with this certificate")]
-    ServiceAlreadyRegistered,
+    /// API key unknown, malformed or expired
+    #[error("Invalid API key")]
+    InvalidApiKey,
 
     /// No webhook configured
     #[error("No webhook configured for service")]

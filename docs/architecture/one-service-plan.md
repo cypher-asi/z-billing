@@ -508,3 +508,63 @@ Choices made while building, one line each, with the phase that made them.
 - P3: the migration runs when the server opens the directory, not in
   `--migrate`, because it needs `SERVICE_MASTER_KEY` (desktop:
   `server_master.key`).
+- P5: paged cleanup is one helper, `zid_storage::sweep`, used by every
+  family. A run stopped by the budget (`CLEANUP_BUDGET_SECS`, default 50)
+  reports `complete: false`; the next run starts from the beginning again
+  (no stored cursor), which is enough because removed rows are gone. The
+  `/cron/cleanup` schedule stays hourly as already deployed; the rotation
+  cron runs daily at 03:30 UTC.
+- P5: signing keys live in a `KeyRing` reloaded every 60 s and on a kid
+  newer than the current key (at most once a second, so made-up kids cannot
+  force storage scans). A key's validity comes from epochs alone: the
+  newest non-retired key signs; an older one verifies until its successor
+  is `access_token_ttl + 120 s` old, and is then removed by cleanup. The
+  legacy `Rotating` status and `expires_at` are ignored. New keys are stored
+  under `epoch:{n:020}` with `put_if_absent`, so racing instances store one
+  key per epoch; rows keyed by `key_id` from earlier releases still load.
+- P5: used (rotated) refresh tokens are kept until they expire, revoked ones
+  for `REVOKED_TOKEN_RETENTION_SECS` after `revoked_at`. Wallet nonces and
+  email tokens are still read whole (short-lived, small), to stay out of the
+  files the email work owns. Without `CRON_SECRET` the in-process loop runs
+  both cron jobs every 5 minutes.
+- P6: API keys are stored under `SHA-256(key)` in `integration_api_keys`
+  (a hashed-key family, so the stored key is `HMAC(lookup key, SHA-256)`;
+  the sealed value holds only the SHA-256, never the secret), with a
+  per-service index `integration_api_keys_by_service` for rotation. A
+  rotation caps the old keys' lifetime at `min(grace_seconds, 24 h)`;
+  registering a service issues its first key in the same call.
+- P6: `IntegrationService.client_cert_fingerprint` stays in the stored
+  record (all zeros for new services) so existing rows keep decoding;
+  `integration_services_by_cert` is no longer read or written and the
+  cleanup cron empties it. Admin settings live in
+  `DeploymentConfig.admin`; a bad UUID in `ADMIN_IDENTITY_IDS` fails
+  startup. Admin sign-in age is measured from the session's creation (a
+  refresh does not renew it).
+- P6: the proof's admin suite needs a fresh identity id the server trusts:
+  `prove-local.sh` generates one, sets it in `ADMIN_IDENTITY_IDS` and passes
+  it as `ZID_PROVE_ADMIN_IDENTITY_ID`; the suite registers it, then runs
+  every admin route (it disables and re-enables the email suite's managed
+  identity and forces one signing-key rotation). Without the variable it
+  only checks that admin routes refuse a normal session.
+- P7: the outbox is its own family, `webhook_outbox` keyed
+  `(due_at BE, service_id, event_id)`, and `webhook_delivery_log` keeps the
+  last outcome per `(service_id, event_id)` as before. A drain claims a row
+  by compare-and-swap that sets a 120 s lease, so concurrent drains never
+  deliver a row twice and a drain that dies mid-delivery is retried after
+  the lease (at-least-once; receivers dedupe on `X-ZeroAuth-Event-Id`).
+  The outcome (remove, or re-queue at the backoff time) is one batch.
+- P7: per-namespace sequences moved from memory to `event_sequences`,
+  advanced by compare-and-swap, so every instance numbers events the same
+  way. Polling and the stream therefore take a `namespace` parameter;
+  services with an empty namespace filter name the namespace they read.
+  The stream polls storage every 2 s and closes after `SSE_MAX_SECONDS`
+  with a `retry` hint.
+- P7: session events carry no namespace; the bridge reads it from the
+  stored session, falling back to the identity's personal namespace.
+  `TokenFamilyRevoked` and `AllSessionsRevoked` map to `SessionRevoked`.
+- P7: webhooks must be `https://`; `WEBHOOK_ALLOW_HTTP_LOOPBACK=true`
+  (refused on Vercel) also accepts `http://` loopback URLs, which
+  `prove-local.sh` uses for its sink. The proof revokes a session (not a
+  machine) to raise the event: it needs no second device.
+- P7: without `CRON_SECRET` the in-process loop drains webhooks every
+  minute; cleanup and rotation stay at five minutes.

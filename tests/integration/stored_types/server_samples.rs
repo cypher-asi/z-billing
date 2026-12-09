@@ -2,8 +2,8 @@
 
 use uuid::Uuid;
 use zid_integrations::{
-    DeliveryStatus, EventType, IntegrationService, RevocationEvent, Scope, WebhookConfig,
-    WebhookDeliveryLog,
+    ApiKeyRecord, DeliveryStatus, EventType, IntegrationService, RevocationEvent, Scope,
+    WebhookConfig, WebhookDeliveryLog,
 };
 use zid_policy::{LimitState, ReputationRecord};
 use zid_sessions::{sha256, JwtSigningKey, KeyStatus, RefreshTokenRecord, Session};
@@ -84,6 +84,15 @@ pub fn integration_service(service_id: Uuid) -> IntegrationService {
         last_used_at: Some(NOW + 3),
         revoked: false,
         revoked_at: None,
+    }
+}
+
+pub fn api_key_record(service_id: Uuid) -> ApiKeyRecord {
+    ApiKeyRecord {
+        service_id,
+        key_id: Uuid::new_v4(),
+        created_at: NOW,
+        expires_at: Some(NOW + 3600),
     }
 }
 

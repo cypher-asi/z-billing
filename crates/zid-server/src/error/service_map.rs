@@ -19,6 +19,8 @@ const CONFLICT: &str = "The request conflicts with the current state";
 const OAUTH_STATE: &str = "OAuth state is invalid, expired or already used; start again";
 const OAUTH_UNVERIFIED: &str = "OAuth sign-in could not be verified; start again";
 const POLICY_DENIED: &str = "This operation is not allowed by policy";
+/// `Retry-After` for limits that do not say when they reset.
+const DEFAULT_RETRY_AFTER_SECS: u64 = 60;
 const REFRESH_REUSE: &str =
     "Refresh token reuse detected. All tokens in this family have been revoked.";
 
@@ -93,7 +95,12 @@ fn auth_flow(error: &AuthMethodsError) -> Option<ApiError> {
         E::IdentityFrozen { .. } => Some(ApiError::IdentityFrozen),
         E::InvalidCredentials => Some(ApiError::Unauthorized),
         E::MachineIdRequired { .. } => invalid("Machine ID required"),
-        E::RateLimitExceeded => Some(ApiError::RateLimited),
+        E::RateLimitExceeded => Some(ApiError::RateLimited {
+            retry_after_secs: DEFAULT_RETRY_AFTER_SECS,
+        }),
+        E::TooManyLoginAttempts { retry_after_secs } => Some(ApiError::RateLimited {
+            retry_after_secs: *retry_after_secs,
+        }),
         E::OpaqueLoginStateNotFound(_) => not_found("Login state not found or expired"),
         E::CredentialNotFound => not_found("Credential not found"),
         _ => None,
@@ -206,6 +213,13 @@ fn identity_state(error: &IdentityCoreError) -> Option<ApiError> {
         E::NotFrozen(_) => conflict("Identity is not frozen"),
         E::InvalidMachinePublicKey => invalid("Invalid machine public key"),
         E::SelfSovereignRequired(_) => invalid("This operation requires a self-sovereign identity"),
+        E::AlreadySelfSovereign(_) => Some(ApiError::AlreadySelfSovereign),
+        E::ReauthenticationRequired { max_age_secs } => Some(ApiError::ReauthRequired {
+            max_age_secs: *max_age_secs,
+        }),
+        E::InvalidUpgradeRequest(_) => {
+            invalid("The upgrade machine must be in the personal namespace and have AUTHENTICATE")
+        }
         E::MachineAlreadyExists(_) => conflict("Machine already exists"),
         E::MachineNotFound(_) => not_found("Machine not found"),
         E::AlreadyRevoked(_) => conflict("Machine is already revoked"),
@@ -286,7 +300,9 @@ fn policy(error: &PolicyError) -> Option<ApiError> {
         E::PolicyDenied(reason) => Some(policy_refusal(reason)),
         E::IdentityFrozen(_) => Some(ApiError::IdentityFrozen),
         E::MachineRevoked => Some(ApiError::MachineRevoked),
-        E::RateLimitExceeded(_) => Some(ApiError::RateLimited),
+        E::RateLimitExceeded(_) => Some(ApiError::RateLimited {
+            retry_after_secs: DEFAULT_RETRY_AFTER_SECS,
+        }),
         E::InsufficientCapabilities(_) => forbidden("Insufficient machine capabilities"),
         E::ApprovalRequired { .. } => forbidden("Approval required"),
         _ => None,

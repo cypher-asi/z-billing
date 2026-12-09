@@ -100,6 +100,11 @@ path = "integration/email_account.rs"
 harness = true
 
 [[test]]
+name = "login_limits"
+path = "integration/login_limits.rs"
+harness = true
+
+[[test]]
 name = "managed_key_migration"
 path = "integration/managed_key_migration.rs"
 harness = true
@@ -117,4 +122,9 @@ harness = true
 [[test]]
 name = "identity_lookup"
 path = "integration/identity_lookup.rs"
+harness = true
+
+[[test]]
+name = "identity_upgrade"
+path = "integration/identity_upgrade.rs"
 harness = true

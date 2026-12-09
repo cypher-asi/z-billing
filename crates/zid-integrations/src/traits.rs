@@ -2,28 +2,10 @@
 
 use crate::types::*;
 use crate::Result;
-use tokio_stream::Stream;
 use uuid::Uuid;
 
 /// Integrations & Events subsystem trait
 pub trait Integrations: Send + Sync {
-    /// Authenticate integration service with mTLS
-    ///
-    /// # Arguments
-    /// * `client_cert` - Client certificate from mTLS handshake
-    ///
-    /// # Returns
-    /// * Authenticated IntegrationService
-    ///
-    /// # Errors
-    /// * `UnknownService` - Certificate fingerprint not registered
-    /// * `ServiceRevoked` - Service has been revoked
-    /// * `CertificateExpired` - Certificate is expired
-    fn authenticate_service(
-        &self,
-        client_cert: Certificate,
-    ) -> impl std::future::Future<Output = Result<IntegrationService>> + Send;
-
     /// Register new integration service
     ///
     /// # Arguments
@@ -32,8 +14,10 @@ pub trait Integrations: Send + Sync {
     /// # Returns
     /// * Service ID
     ///
+    /// The service authenticates with API keys issued by
+    /// `IntegrationsService::issue_api_key`.
+    ///
     /// # Errors
-    /// * `ServiceAlreadyRegistered` - Certificate already registered
     /// * `InvalidNamespaceFilter` - Invalid namespace filter
     fn register_service(
         &self,
@@ -63,24 +47,6 @@ pub trait Integrations: Send + Sync {
         &self,
         event: RevocationEvent,
     ) -> impl std::future::Future<Output = Result<()>> + Send;
-
-    /// Stream events via SSE (backfill + live)
-    ///
-    /// # Arguments
-    /// * `service_id` - Service ID
-    /// * `last_sequence` - Last sequence number seen (0 for all events)
-    ///
-    /// # Returns
-    /// * Stream of RevocationEvents
-    ///
-    /// # Errors
-    /// * `UnknownService` - Service not found
-    /// * `ServiceRevoked` - Service has been revoked
-    fn stream_events(
-        &self,
-        service_id: Uuid,
-        last_sequence: u64,
-    ) -> impl std::future::Future<Output = Result<impl Stream<Item = RevocationEvent> + Send>> + Send;
 
     /// Update webhook configuration
     ///

@@ -12,7 +12,9 @@ pub struct IntegrationService {
     /// Human-readable service name
     pub service_name: String,
 
-    /// SHA-256 fingerprint of client certificate
+    /// Fingerprint of the client certificate services were once registered
+    /// with. Unused since API keys replaced client certificates; kept so
+    /// stored records keep their layout. All zeros for new services.
     pub client_cert_fingerprint: [u8; 32],
 
     /// Namespace filter (empty = all namespaces)
@@ -190,9 +192,6 @@ pub struct RegisterServiceRequest {
     /// Service name
     pub service_name: String,
 
-    /// Client certificate fingerprint
-    pub client_cert_fingerprint: [u8; 32],
-
     /// Namespace filter (empty = all)
     pub namespace_filter: Vec<Uuid>,
 
@@ -203,25 +202,35 @@ pub struct RegisterServiceRequest {
     pub webhook_config: Option<WebhookConfig>,
 }
 
-/// Certificate structure (simplified for now)
-#[derive(Debug, Clone)]
-pub struct Certificate {
-    /// DER-encoded certificate bytes
-    pub der_bytes: Vec<u8>,
-
-    /// Not-after timestamp (Unix seconds)
-    pub not_after: u64,
-
-    /// Not-before timestamp (Unix seconds)
-    pub not_before: u64,
+/// A stored integration API key, keyed by the SHA-256 of its secret. The
+/// secret itself is shown once, when issued, and never stored.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiKeyRecord {
+    /// Service the key authenticates.
+    pub service_id: Uuid,
+    /// Key id, the second half of the per-service index key.
+    pub key_id: Uuid,
+    /// Issue time (Unix seconds).
+    pub created_at: u64,
+    /// End of validity (Unix seconds); set when the key is rotated out.
+    pub expires_at: Option<u64>,
 }
 
-impl Certificate {
-    /// Get certificate fingerprint (SHA-256)
-    pub fn fingerprint(&self) -> [u8; 32] {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(&self.der_bytes);
-        hasher.finalize().into()
-    }
+/// A webhook delivery waiting in the outbox, keyed by
+/// `(due_at BE, service_id, event_id)` so the drain reads due rows first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OutboxEntry {
+    /// When the next attempt is due (Unix seconds); also the key's first part.
+    pub due_at: u64,
+    /// Receiving service.
+    pub service_id: Uuid,
+    /// The event to deliver.
+    pub event: RevocationEvent,
+    /// Attempts made so far.
+    pub attempt: u32,
+    /// When the entry was first queued (Unix seconds).
+    pub first_queued_at: u64,
+    /// A drain claimed the entry and is delivering it until then; another
+    /// drain may take it over afterwards (the first one crashed).
+    pub lease_until: Option<u64>,
 }

@@ -1,5 +1,5 @@
-//! `GET /cron/cleanup`, the endpoint Vercel Cron calls in place of the
-//! in-process cleanup loop.
+//! `GET /cron/cleanup` and `GET /cron/rotate-signing-key`, the endpoints
+//! Vercel Cron calls in place of the in-process maintenance loop.
 //!
 //! One test per binary: it sets `CRON_SECRET`, which is process-global.
 
@@ -20,8 +20,13 @@ async fn start_server() -> Result<(String, tempfile::TempDir), Box<dyn std::erro
     Ok((base, data_dir))
 }
 
-async fn get_cleanup(http: &Client, base: &str, token: Option<&str>) -> (StatusCode, Value) {
-    let mut request = http.get(format!("{base}/cron/cleanup"));
+async fn get_cron(
+    http: &Client,
+    base: &str,
+    route: &str,
+    token: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut request = http.get(format!("{base}/cron/{route}"));
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }
@@ -31,23 +36,45 @@ async fn get_cleanup(http: &Client, base: &str, token: Option<&str>) -> (StatusC
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn cron_cleanup_requires_configured_secret() -> TestResult {
+async fn cron_routes_require_the_configured_secret_and_run() -> TestResult {
     let (base, _data_dir) = start_server().await?;
     let http = Client::new();
 
     std::env::remove_var(zid_server::CRON_SECRET_ENV);
-    let (status, _) = get_cleanup(&http, &base, Some(SECRET)).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "unset secret must refuse");
+    for route in ["cleanup", "rotate-signing-key", "webhooks"] {
+        let (status, _) = get_cron(&http, &base, route, Some(SECRET)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{route}: unset secret");
+    }
 
     std::env::set_var(zid_server::CRON_SECRET_ENV, SECRET);
-    let (status, _) = get_cleanup(&http, &base, None).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "missing header");
-    let (status, _) = get_cleanup(&http, &base, Some("wrong")).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "wrong secret");
+    for route in ["cleanup", "rotate-signing-key", "webhooks"] {
+        let (status, _) = get_cron(&http, &base, route, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{route}: missing header");
+        let (status, _) = get_cron(&http, &base, route, Some("wrong")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{route}: wrong secret");
+    }
 
-    // Only authorization is asserted here: the run itself depends on the
-    // storage backend, which registers OPAQUE login state separately.
-    let (status, _) = get_cleanup(&http, &base, Some(SECRET)).await;
-    assert_ne!(status, StatusCode::UNAUTHORIZED, "correct secret");
+    let (status, body) = get_cron(&http, &base, "cleanup", Some(SECRET)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["complete"], Value::Bool(true), "{body}");
+    for family in [
+        "nonces_removed",
+        "sessions_removed",
+        "refresh_tokens_removed",
+        "signing_keys_removed",
+        "webhook_logs_removed",
+        "events_removed",
+    ] {
+        assert!(body[family].is_u64(), "{family} missing: {body}");
+    }
+
+    let (status, body) = get_cron(&http, &base, "webhooks", Some(SECRET)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["complete"], Value::Bool(true), "{body}");
+
+    // A fresh signing key is not due, so the daily trigger is a no-op.
+    let (status, body) = get_cron(&http, &base, "rotate-signing-key", Some(SECRET)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rotated"], Value::Bool(false), "{body}");
     Ok(())
 }

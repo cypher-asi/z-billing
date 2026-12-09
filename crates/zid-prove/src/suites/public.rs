@@ -27,7 +27,7 @@ pub async fn run(ctx: &mut Ctx) {
     cron(ctx).await;
     let integrations = integrations(ctx).await;
     ctx.report
-        .check("POST /v1/integrations/register state", integrations);
+        .check("Integrations are registered by admins only", integrations);
 }
 
 async fn health(ctx: &Ctx) -> Result<String> {
@@ -107,27 +107,47 @@ async fn cron(ctx: &mut Ctx) {
         "GET /cron/cleanup with CRON_SECRET runs cleanup",
         authorized,
     );
+    let rotation = rotate_signing_key(ctx, &secret).await;
+    ctx.report.check(
+        "GET /cron/rotate-signing-key with CRON_SECRET checks the key age",
+        rotation,
+    );
 }
 
-/// Integrations are off on Vercel (INTEGRATIONS_ENABLED=false): expect 404.
-/// The body is valid but carries no client certificate, so an enabled
-/// server refuses it too and nothing is registered either way.
+/// The daily rotation trigger: refused without the secret, then answers
+/// whether it rotated (normally not: the key is younger than the period).
+async fn rotate_signing_key(ctx: &Ctx, secret: &str) -> Result<String> {
+    ctx.api
+        .get("/cron/rotate-signing-key", Some("not-the-secret"))
+        .await?
+        .expect_error(401)?;
+    let body = ctx
+        .api
+        .get("/cron/rotate-signing-key", Some(secret))
+        .await?
+        .expect(200)?;
+    Ok(format!("answer: {}", short(&body)))
+}
+
+/// Integration services are registered by admins and authenticate with API
+/// keys; self-registration by client certificate no longer exists, and the
+/// admin routes need a session.
 async fn integrations(ctx: &Ctx) -> Result<String> {
-    let body = json!({
-        "service_name": ctx.label(),
-        "scopes": [],
-        "namespace_filters": [],
-    });
+    let body = json!({ "service_name": ctx.label(), "scopes": [] });
     let reply = ctx
         .api
         .post("/v1/integrations/register", None, &body)
         .await?;
-    match reply.status {
-        404 => Ok("disabled on this deployment (INTEGRATIONS_ENABLED=false)".to_string()),
-        400 => Ok(format!(
-            "enabled; refused without a client certificate ({})",
-            reply.error_code()
-        )),
-        other => bail!("unexpected HTTP {other}: {}", short(&reply.body)),
+    if !matches!(reply.status, 404 | 405) {
+        bail!(
+            "self-registration answered HTTP {}: {}",
+            reply.status,
+            short(&reply.body)
+        );
     }
+    ctx.api
+        .post("/v1/admin/integrations", None, &body)
+        .await?
+        .expect_error(401)?;
+    Ok("no self-registration; admin route needs a session (401)".to_string())
 }

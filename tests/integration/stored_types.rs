@@ -52,6 +52,7 @@ const SKIPPED: &[&str] = &[
 const COVERED: &[&str] = &[
     CF_IDENTITIES,
     CF_MANAGED_IDENTITY_KEYS,
+    CF_IDENTITY_UPGRADES,
     CF_MACHINE_KEYS,
     CF_MACHINE_KEYS_BY_IDENTITY,
     CF_NAMESPACES,
@@ -78,6 +79,10 @@ const COVERED: &[&str] = &[
     CF_SIGNING_KEYS,
     CF_INTEGRATION_SERVICES,
     CF_INTEGRATION_SERVICES_BY_CERT,
+    CF_INTEGRATION_API_KEYS,
+    CF_INTEGRATION_API_KEYS_BY_SERVICE,
+    CF_EVENT_SEQUENCES,
+    CF_WEBHOOK_OUTBOX,
     CF_REVOCATION_EVENTS,
     CF_PROCESSED_EVENT_IDS,
     CF_WEBHOOK_DELIVERY_LOG,
@@ -87,6 +92,8 @@ const COVERED: &[&str] = &[
     CF_OPAQUE_LOGIN_STATE,
     CF_EMAIL_TOKENS,
     CF_EMAIL_TOKENS_BY_ADDRESS,
+    CF_LOGIN_ATTEMPTS,
+    CF_IP_RATE_LIMITS,
     CF_STORAGE_MIGRATIONS,
 ];
 
@@ -118,6 +125,16 @@ async fn identity_core_records() {
     let marker = managed_key.sealed_seed.clone();
     db.round_trip(cf, &identity_id, &managed_key, Write::PutIfAbsent, &marker)
         .await;
+    let upgrade = upgrade_record(identity_id);
+    let marker = upgrade.handover_signature.clone();
+    db.round_trip(
+        CF_IDENTITY_UPGRADES,
+        &identity_id,
+        &upgrade,
+        Write::Batch,
+        &marker,
+    )
+    .await;
     let ns = namespace(namespace_id, identity_id);
     let marker = NAMESPACE_NAME.as_bytes();
     db.round_trip(CF_NAMESPACES, &namespace_id, &ns, Write::Batch, marker)
@@ -400,6 +417,25 @@ async fn integration_records() {
     let fingerprint = service.client_cert_fingerprint;
     db.round_trip(cf, &fingerprint, service_id.as_bytes(), Write::Put, b"")
         .await;
+    let key_hash = [0xA7u8; 32];
+    let api_key = api_key_record(service_id);
+    db.round_trip(
+        CF_INTEGRATION_API_KEYS,
+        &key_hash,
+        &api_key,
+        Write::Put,
+        b"",
+    )
+    .await;
+    let index_key = (service_id, api_key.key_id);
+    db.round_trip(
+        CF_INTEGRATION_API_KEYS_BY_SERVICE,
+        &index_key,
+        &key_hash,
+        Write::Put,
+        b"",
+    )
+    .await;
 
     let namespace_id = Uuid::new_v4();
     let event = revocation_event(namespace_id, 7);
@@ -413,6 +449,20 @@ async fn integration_records() {
         .await
         .expect("get");
     assert_eq!(read, Some(event.clone()));
+
+    db.round_trip(CF_EVENT_SEQUENCES, &namespace_id, &7u64, Write::Put, b"")
+        .await;
+    let outbox = zid_integrations::OutboxEntry {
+        due_at: NOW,
+        service_id,
+        event: event.clone(),
+        attempt: 2,
+        first_queued_at: NOW - 60,
+        lease_until: Some(NOW + 120),
+    };
+    let outbox_key = (NOW.to_be_bytes(), service_id, event.event_id);
+    db.round_trip(CF_WEBHOOK_OUTBOX, &outbox_key, &outbox, Write::Put, reason)
+        .await;
 
     let mut processed = service_id.as_bytes().to_vec();
     processed.extend_from_slice(event.event_id.as_bytes());
@@ -457,6 +507,33 @@ async fn policy_and_server_records() {
     let blob: Vec<u8> = (0..=255u8).cycle().take(400).collect();
     let cf = CF_OPAQUE_SERVER_SETUP;
     db.round_trip(cf, &setup_key, &blob, Write::PutIfAbsent, b"")
+        .await;
+}
+
+/// Login attempts and per-IP windows, first written with `put_if_absent`.
+#[tokio::test]
+async fn login_and_ip_limit_records() {
+    let db = Db::new().await;
+    let email = "limited@example.com";
+    let attempts = zid_policy::LoginAttempts {
+        attempts: 6,
+        last_attempt_at: 1_750_000_000,
+        locked_until: 1_750_000_060,
+    };
+    let key = format!("email:{email}");
+    let (cf, write) = (CF_LOGIN_ATTEMPTS, Write::PutIfAbsent);
+    db.round_trip(cf, &key, &attempts, write, email.as_bytes())
+        .await;
+
+    let client_ip = "203.0.113.78";
+    let window = zid_policy::IpWindow {
+        window_start: 1_750_000_000,
+        window_secs: 300,
+        requests: 3,
+    };
+    let key = format!("email_login:{client_ip}");
+    let (cf, write) = (CF_IP_RATE_LIMITS, Write::PutIfAbsent);
+    db.round_trip(cf, &key, &window, write, client_ip.as_bytes())
         .await;
 }
 

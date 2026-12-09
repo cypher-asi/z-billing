@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Text } from '@cypher-asi/zui'
+import { Alert } from '@/components/Alert'
 import { ButtonLink } from '@/components/ButtonLink'
 import { Layout } from '@/components/Layout'
-import { OAuthButtons } from '@/components/OAuthButtons'
+import { OAuthSection } from '@/components/OAuthSection'
 import { PageTitle } from '@/components/PageTitle'
 import { Tabs, type TabItem } from '@/components/Tabs'
 import { loadVault, vaultSummary } from '@/session/storage'
@@ -27,17 +28,25 @@ export function SignIn() {
   const [vault] = useState(() => loadVault())
   const summary = vaultSummary(vault)
   const [tab, setTab] = useState<Tab>(summary ? 'device' : 'email')
-  const from = (location.state as { from?: string } | null)?.from ?? '/account'
+  const navState = location.state as { from?: string; reauth?: boolean } | null
+  const from = navState?.from ?? '/account'
+  // Re-authentication (e.g. before an upgrade): a signed-in visitor stays.
+  const reauth = navState?.reauth === true
 
   // Only an already signed-in visitor is sent on; a sign-in made here
   // navigates itself (wallet sign-up goes to the welcome page instead).
-  const [signedInOnArrival] = useState(() => session !== null)
+  const [signedInOnArrival] = useState(() => session !== null && !reauth)
   if (signedInOnArrival) return <Navigate to={from} replace />
   const done = () => navigate(from, { replace: true })
 
   return (
     <Layout narrow>
-      <PageTitle>Sign in</PageTitle>
+      <PageTitle>{reauth ? 'Sign in again' : 'Sign in'}</PageTitle>
+      {reauth && (
+        <Alert kind="info">
+          To confirm it is you, sign in again with any of your sign-in methods. Then you have 5 minutes to finish.
+        </Alert>
+      )}
       <Tabs label="Sign-in method" tabs={TABS} selected={tab} onSelect={setTab}>
         {tab === 'email' && <EmailSignInForm onSignedIn={done} />}
         {tab === 'wallet' && <WalletSignInForm onSignedIn={done} />}
@@ -71,12 +80,7 @@ function NoDeviceKeys() {
 function OtherWays({ from, showRecover }: { from: string; showRecover: boolean }) {
   return (
     <>
-      <section className="divided" aria-labelledby="oauth-title">
-        <Text as="h2" id="oauth-title" variant="muted" size="sm" weight="medium">
-          Or continue with
-        </Text>
-        <OAuthButtons purpose="signin" returnTo={from} />
-      </section>
+      <OAuthSection title="Or continue with" returnTo={from} />
       <Text variant="muted" size="sm">
         New to zid? <Link to="/signup">Create an account</Link>
         {showRecover && (

@@ -1,368 +1,173 @@
+//! Endpoints for integration services, authenticated by API key
+//! ([`IntegrationClient`]). Services are registered and their keys issued by
+//! admins (`crate::api::admin`).
+//!
+//! Decision D4 of the one-service plan: polling
+//! (`GET /v1/integrations/events`) is the contract; the SSE stream is a
+//! convenience over the same stored-event query. It polls storage, so it
+//! works on any instance, and closes after `SSE_MAX_SECONDS` (default 240,
+//! below the Vercel function limit) with a `retry` hint; clients reconnect
+//! with `Last-Event-ID`.
+
 use axum::{
-    extract::State,
+    extract::Query,
     http::HeaderMap,
-    response::{
-        sse::{Event, KeepAlive, Sse},
-        Json,
-    },
+    response::sse::{Event, KeepAlive, Sse},
+    Json,
 };
 use futures::stream::Stream;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::sync::Arc;
-use tokio_stream::StreamExt;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
-use zid_crypto::blake3_hash;
-use zid_integrations::{
-    Integrations, RegisterServiceRequest as CoreRegisterServiceRequest, WebhookConfig,
-};
+use zid_integrations::{IntegrationService, RevocationEvent};
 
-use crate::validation::{
-    ensure_max_len, ensure_optional_max_len, MAX_NAME_LENGTH, MAX_OAUTH_FIELD_LENGTH,
-};
-use crate::{deployment::DeploymentConfig, error::ApiError, state::AppState};
+use crate::{error::ApiError, extractors::IntegrationClient, state::AppState};
 
-// ============================================================================
-// Deployment switch
-// ============================================================================
+/// Events per poll when the caller names no limit.
+const DEFAULT_LIMIT: usize = 100;
+/// How often the stream polls storage for new events.
+const STREAM_POLL: Duration = Duration::from_secs(2);
+/// Default of `SSE_MAX_SECONDS`.
+const DEFAULT_SSE_MAX_SECONDS: u64 = 240;
+/// Reconnect delay suggested to stream clients.
+const RECONNECT_HINT: Duration = Duration::from_secs(1);
 
-/// Refuse integrations requests where their header-based client-cert auth
-/// cannot be trusted (on Vercel by default; see `crate::deployment`).
-fn ensure_integrations_enabled(deployment: &DeploymentConfig) -> Result<(), ApiError> {
-    if deployment.integrations_enabled {
-        Ok(())
-    } else {
-        Err(ApiError::NotFound(
-            "Integrations are disabled on this deployment (INTEGRATIONS_ENABLED=false)".to_string(),
-        ))
-    }
-}
-
-// ============================================================================
-// Authentication Helper
-// ============================================================================
-
-/// Extract and validate mTLS client certificate
-///
-/// This function implements mTLS certificate validation for service authentication.
-///
-/// **Infrastructure Requirements:**
-/// - Reverse proxy (nginx/haproxy) must be configured for mTLS
-/// - Client certificate must be passed in X-Client-Cert header (PEM format)
-/// - Or X-Client-Cert-Fingerprint header (SHA256, hex-encoded)
-///
-/// **Security Notes:**
-/// - The reverse proxy MUST validate the certificate chain
-/// - The reverse proxy MUST only accept certificates signed by trusted CA
-/// - Never trust the certificate from the request body - only from headers set by proxy
-async fn extract_and_validate_client_cert(headers: &HeaderMap) -> Result<[u8; 32], ApiError> {
-    // Try to get pre-computed fingerprint from reverse proxy
-    if let Some(fingerprint_header) = headers.get("X-Client-Cert-Fingerprint") {
-        let fingerprint_hex = fingerprint_header.to_str().map_err(|_| {
-            ApiError::InvalidRequest("Invalid certificate fingerprint header".to_string())
-        })?;
-
-        let fingerprint_bytes = hex::decode(fingerprint_hex).map_err(|_| {
-            ApiError::InvalidRequest("Invalid certificate fingerprint encoding".to_string())
-        })?;
-
-        if fingerprint_bytes.len() != 32 {
-            return Err(ApiError::InvalidRequest(
-                "Certificate fingerprint must be 32 bytes (SHA256)".to_string(),
-            ));
-        }
-
-        let mut fingerprint = [0u8; 32];
-        fingerprint.copy_from_slice(&fingerprint_bytes);
-
-        tracing::info!(
-            fingerprint = hex::encode(fingerprint),
-            "Client certificate validated via fingerprint header"
-        );
-
-        return Ok(fingerprint);
-    }
-
-    // Try to extract and hash the full certificate
-    if let Some(cert_header) = headers.get("X-Client-Cert") {
-        let cert_pem = cert_header
-            .to_str()
-            .map_err(|_| ApiError::InvalidRequest("Invalid certificate header".to_string()))?;
-
-        // Parse PEM certificate
-        // Note: In production, use a proper X.509 parser like x509-parser or rustls
-        // For now, we hash the PEM content as a fingerprint
-        let cert_bytes = cert_pem.as_bytes();
-
-        // Compute SHA256 fingerprint using BLAKE3 for consistency
-        // In production, use proper X.509 DER encoding and SHA256
-        let fingerprint = blake3_hash(cert_bytes);
-
-        tracing::info!(
-            fingerprint = hex::encode(fingerprint),
-            "Client certificate validated and fingerprint computed"
-        );
-
-        return Ok(fingerprint);
-    }
-
-    // No client certificate found
-    Err(ApiError::InvalidRequest(
-        "mTLS client certificate required. Set X-Client-Cert or X-Client-Cert-Fingerprint header."
-            .to_string(),
-    ))
-}
-
-/// Authenticate service by verifying it's registered and not revoked
-async fn authenticate_service(state: &AppState, service_id: Uuid) -> Result<(), ApiError> {
-    if service_id.is_nil() {
-        return Err(ApiError::InvalidRequest("Invalid service ID".to_string()));
-    }
-
-    // Check if service is registered and not revoked in storage
-    let service = state
-        .integrations_service
-        .get_service(service_id)
-        .await
-        .map_err(|e| {
-            tracing::warn!(service_id = %service_id, error = %e, "Service not found");
-            ApiError::Unauthorized
-        })?;
-
-    if service.revoked {
-        tracing::warn!(service_id = %service_id, "Service is revoked");
-        return Err(ApiError::Unauthorized);
-    }
-
-    Ok(())
-}
-
-// ============================================================================
-// Request/Response Types
-// ============================================================================
-
+/// Query of `GET /v1/integrations/events`.
 #[derive(Debug, Deserialize)]
-pub struct RegisterServiceRequest {
-    pub service_name: String,
-    /// Scopes requested by service for authorization
-    pub scopes: Vec<String>,
-    pub namespace_filters: Vec<Uuid>,
-    pub webhook_url: Option<String>,
-    pub webhook_secret: Option<String>,
+pub struct EventsQuery {
+    /// Namespace whose events to read (sequences are per namespace).
+    pub namespace: Uuid,
+    /// Return events with a sequence above this (default 0: from the start).
+    #[serde(default)]
+    pub after: u64,
+    /// At most this many events (default 100, max 500).
+    pub limit: Option<usize>,
 }
 
+/// A page of events.
 #[derive(Debug, Serialize)]
-pub struct RegisterServiceResponse {
-    pub service_id: Uuid,
-    pub registered_at: String,
+pub struct EventsPage {
+    pub events: Vec<RevocationEvent>,
+    /// Pass as `after` to continue.
+    pub next_after: u64,
 }
 
-// ============================================================================
-// Handlers
-// ============================================================================
-
-/// POST /v1/integrations/register
-///
-/// **Security:** This endpoint REQUIRES mTLS client certificate authentication.
-/// The certificate is extracted from request headers set by the reverse proxy.
-/// Never trust certificate fingerprints from the request body.
-pub async fn register_service(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<RegisterServiceRequest>,
-) -> Result<Json<RegisterServiceResponse>, ApiError> {
-    ensure_integrations_enabled(&state.config.deployment)?;
-    ensure_max_len("service_name", &req.service_name, MAX_NAME_LENGTH)?;
-    ensure_optional_max_len(
-        "webhook_url",
-        req.webhook_url.as_deref(),
-        MAX_OAUTH_FIELD_LENGTH,
-    )?;
-
-    // SECURITY: Extract and validate client certificate from mTLS connection
-    // This prevents attackers from providing arbitrary fingerprints in the request body
-    let cert_fingerprint = extract_and_validate_client_cert(&headers).await?;
-
-    tracing::info!(
-        service_name = %req.service_name,
-        cert_fingerprint = hex::encode(cert_fingerprint),
-        "Service registration request with validated mTLS certificate"
-    );
-
-    // Parse scopes from request
-    let scopes = parse_scopes(&req.scopes)?;
-
-    // Create webhook config if provided
-    let webhook_config = if let (Some(webhook_url), Some(webhook_secret)) =
-        (req.webhook_url, req.webhook_secret)
-    {
-        let secret_bytes = hex::decode(&webhook_secret)
-            .map_err(|_| ApiError::InvalidRequest("Invalid webhook secret encoding".to_string()))?;
-        if secret_bytes.len() != 32 {
-            return Err(ApiError::InvalidRequest(
-                "Webhook secret must be 32 bytes".to_string(),
-            ));
-        }
-        let mut secret = [0u8; 32];
-        secret.copy_from_slice(&secret_bytes);
-
-        Some(WebhookConfig {
-            url: webhook_url,
-            secret,
-            enabled: true,
-        })
-    } else {
-        None
-    };
-
-    // Create registration request
-    let register_request = CoreRegisterServiceRequest {
-        service_name: req.service_name,
-        client_cert_fingerprint: cert_fingerprint,
-        namespace_filter: req.namespace_filters,
-        scopes,
-        webhook_config,
-    };
-
-    // Register service
-    let service_id = state
+/// GET /v1/integrations/events: stored events of a namespace after a
+/// sequence, filtered by the service's namespace filter and scopes.
+pub async fn poll_events(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    client: IntegrationClient,
+    Query(query): Query<EventsQuery>,
+) -> Result<Json<EventsPage>, ApiError> {
+    let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+    let events = state
         .integrations_service
-        .register_service(register_request)
+        .events_after(&client.service, query.namespace, query.after, limit)
         .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
-
-    Ok(Json(RegisterServiceResponse {
-        service_id,
-        registered_at: chrono::Utc::now().to_rfc3339(),
-    }))
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("reading events: {e}")))?;
+    let next_after = events.last().map_or(query.after, |event| event.sequence);
+    Ok(Json(EventsPage { events, next_after }))
 }
 
-/// GET /v1/events/stream
-///
-/// Subscribe to real-time revocation events via Server-Sent Events (SSE).
-///
-/// **Security:** This endpoint REQUIRES mTLS client certificate authentication.
-///
-/// Query parameters:
-/// - `service_id`: UUID of the registered service
-/// - `last_sequence`: (optional) Last sequence number received (for backfill)
-pub async fn event_stream(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    axum::extract::Query(params): axum::extract::Query<EventStreamParams>,
-) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    ensure_integrations_enabled(&state.config.deployment)?;
-
-    // SECURITY: Validate mTLS client certificate
-    let cert_fingerprint = extract_and_validate_client_cert(&headers).await?;
-
-    // Authenticate service (verify registration and revocation status)
-    authenticate_service(&state, params.service_id).await?;
-
-    // Get service and verify certificate fingerprint matches
-    let service = state
-        .integrations_service
-        .get_service(params.service_id)
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
-
-    // Verify certificate fingerprint matches registered service
-    if service.client_cert_fingerprint != cert_fingerprint {
-        tracing::warn!(
-            service_id = %params.service_id,
-            expected_fp = hex::encode(service.client_cert_fingerprint),
-            provided_fp = hex::encode(cert_fingerprint),
-            "Certificate fingerprint mismatch"
-        );
-        return Err(ApiError::Unauthorized);
-    }
-
-    // Create a channel for events
-    // In a real implementation, this would connect to the integrations service's
-    // SSE stream. For now, we create a placeholder stream that demonstrates the API.
-    let (tx, rx) = tokio::sync::mpsc::channel(100);
-
-    // Spawn a task to forward events (in production, this would subscribe to the service)
-    // For now, just keep the channel open
-    tokio::spawn(async move {
-        // Keep sender alive but don't send anything yet
-        // In production: subscribe to integrations_service.stream_events() and forward
-        let _tx = tx;
-        tokio::time::sleep(tokio::time::Duration::from_secs(3600)).await;
-    });
-
-    // Convert channel receiver to SSE Event stream
-    let stream = tokio_stream::wrappers::ReceiverStream::new(rx).map(
-        |revocation_event: zid_integrations::RevocationEvent| {
-            // Convert to JSON
-            let event_json =
-                serde_json::to_string(&revocation_event).unwrap_or_else(|_| "{}".to_string());
-
-            // Create SSE event with proper metadata
-            Ok(Event::default()
-                .id(revocation_event.sequence.to_string())
-                .event(revocation_event.event_type.event_name())
-                .data(event_json))
-        },
-    );
-
-    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
-}
-
+/// Query of `GET /v1/events/stream`.
 #[derive(Debug, Deserialize)]
-pub struct EventStreamParams {
-    pub service_id: Uuid,
-    #[allow(dead_code)] // Reserved for resume/backfill support.
-    pub last_sequence: Option<u64>,
+pub struct StreamQuery {
+    pub namespace: Uuid,
+    /// Start after this sequence; `Last-Event-ID` takes precedence.
+    #[serde(default)]
+    pub after: u64,
 }
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-/// Parse scope strings to Scope enum
-fn parse_scopes(scope_strings: &[String]) -> Result<Vec<zid_integrations::Scope>, ApiError> {
-    use zid_integrations::Scope;
-
-    let mut scopes = Vec::new();
-    for scope_str in scope_strings {
-        let scope = match scope_str.as_str() {
-            "events:machine_revoked" => Scope::EventsMachineRevoked,
-            "events:session_revoked" => Scope::EventsSessionRevoked,
-            "events:identity_frozen" => Scope::EventsIdentityFrozen,
-            _ => return Err(ApiError::InvalidRequest(format!(
-                "Invalid scope: {}. Valid scopes: events:machine_revoked, events:session_revoked, events:identity_frozen",
-                scope_str
-            ))),
-        };
-        scopes.push(scope);
-    }
-
-    if scopes.is_empty() {
-        return Err(ApiError::InvalidRequest(
-            "At least one scope must be specified".to_string(),
-        ));
-    }
-
-    Ok(scopes)
+/// GET /v1/events/stream: Server-Sent Events of a namespace, resumable with
+/// `Last-Event-ID` (the sequence), closed after `SSE_MAX_SECONDS`.
+pub async fn event_stream(
+    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
+    client: IntegrationClient,
+    headers: HeaderMap,
+    Query(query): Query<StreamQuery>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let after = headers
+        .get("Last-Event-ID")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(query.after);
+    tracing::info!(service_id = %client.service.service_id, namespace = %query.namespace, after, "Event stream opened");
+    let stream = StreamState {
+        state,
+        service: client.service,
+        namespace: query.namespace,
+        after,
+        deadline: Instant::now() + Duration::from_secs(sse_max_seconds()),
+        queue: VecDeque::new(),
+        done: false,
+    };
+    Sse::new(futures::stream::unfold(stream, next_event)).keep_alive(KeepAlive::default())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{http::StatusCode, response::IntoResponse};
+fn sse_max_seconds() -> u64 {
+    std::env::var("SSE_MAX_SECONDS")
+        .ok()
+        .and_then(|raw| raw.trim().parse().ok())
+        .unwrap_or(DEFAULT_SSE_MAX_SECONDS)
+}
 
-    #[test]
-    fn disabled_integrations_return_not_found() {
-        let disabled = DeploymentConfig {
-            integrations_enabled: false,
-            client_ip_header: None,
-        };
-        let response = ensure_integrations_enabled(&disabled)
-            .expect_err("disabled must refuse")
-            .into_response();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+struct StreamState {
+    state: Arc<AppState>,
+    service: IntegrationService,
+    namespace: Uuid,
+    after: u64,
+    deadline: Instant,
+    queue: VecDeque<RevocationEvent>,
+    done: bool,
+}
 
-        assert!(ensure_integrations_enabled(&DeploymentConfig::self_hosted()).is_ok());
+fn to_sse(event: &RevocationEvent) -> Event {
+    let data = serde_json::to_string(event).unwrap_or_else(|_| "{}".to_string());
+    Event::default()
+        .id(event.sequence.to_string())
+        .event(event.event_type.event_name())
+        .data(data)
+}
+
+/// The last message of a stream: reconnect (with `Last-Event-ID`) soon.
+fn closing() -> Event {
+    Event::default()
+        .retry(RECONNECT_HINT)
+        .comment("stream closed; reconnect with Last-Event-ID")
+}
+
+/// Next message: a queued event, else poll storage until one arrives or the
+/// stream's time is up.
+async fn next_event(mut st: StreamState) -> Option<(Result<Event, Infallible>, StreamState)> {
+    loop {
+        if let Some(event) = st.queue.pop_front() {
+            st.after = event.sequence;
+            return Some((Ok(to_sse(&event)), st));
+        }
+        if st.done {
+            return None;
+        }
+        let now = Instant::now();
+        if now >= st.deadline {
+            st.done = true;
+            return Some((Ok(closing()), st));
+        }
+        let read = st
+            .state
+            .integrations_service
+            .events_after(&st.service, st.namespace, st.after, DEFAULT_LIMIT)
+            .await;
+        match read {
+            Ok(events) if !events.is_empty() => st.queue.extend(events),
+            Ok(_) => tokio::time::sleep(STREAM_POLL.min(st.deadline - now)).await,
+            Err(error) => {
+                tracing::warn!(%error, "Event stream read failed; closing");
+                st.done = true;
+                return Some((Ok(closing()), st));
+            }
+        }
     }
 }

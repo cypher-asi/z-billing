@@ -29,6 +29,18 @@ pub enum IdentityCoreError {
     #[error("Identity {0} is not self-sovereign")]
     SelfSovereignRequired(Uuid),
 
+    /// The identity is already self-sovereign, so there is nothing to upgrade
+    #[error("Identity {0} is already self-sovereign")]
+    AlreadySelfSovereign(Uuid),
+
+    /// The caller did not sign in recently enough for this operation
+    #[error("Sign in again: this needs a sign-in from the last {max_age_secs} seconds")]
+    ReauthenticationRequired { max_age_secs: u64 },
+
+    /// An upgrade request that can never succeed as sent
+    #[error("Invalid upgrade request: {0}")]
+    InvalidUpgradeRequest(String),
+
     /// Recovery request timestamp is outside the accepted window
     #[error("Recovery request expired or not yet valid")]
     RecoveryRequestExpired,

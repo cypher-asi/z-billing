@@ -111,31 +111,10 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         // Step 3: Get kid
         let kid = header.kid.ok_or(SessionError::MissingKeyId)?;
 
-        // Step 4: Lookup signing key
-        let keys = self.signing_keys.read().await;
-        let signing_key = keys
-            .get(&kid)
-            .ok_or_else(|| SessionError::UnknownKeyId(kid.clone()))?;
+        // Step 4: Lookup the signing key; it must still be valid
+        let public_key = self.verification_key(&kid).await?;
 
-        // Step 5: Check key status
-        let can_verify = match signing_key.status {
-            KeyStatus::Active => true,
-            KeyStatus::Rotating => {
-                let now = current_timestamp();
-                let rotation_started = signing_key.expires_at.unwrap_or(now);
-                now < rotation_started + 3600
-            }
-            KeyStatus::Retired => false,
-        };
-
-        if !can_verify {
-            return Err(SessionError::KeyRetired {
-                kid,
-                retired_at: signing_key.expires_at,
-            });
-        }
-
-        // Step 6: Configure strict validation
+        // Step 5: Configure strict validation
         let mut validation = Validation::new(Algorithm::EdDSA);
         validation.set_issuer(&[&self.issuer]);
         validation.set_audience(&self.default_audience);
@@ -143,8 +122,8 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         validation.validate_exp = true;
         validation.validate_nbf = true;
 
-        // Step 7: Verify signature
-        let public_key_b64 = base64_url_encode(&signing_key.public_key);
+        // Step 6: Verify signature
+        let public_key_b64 = base64_url_encode(&public_key);
         let decoding_key = DecodingKey::from_ed_components(&public_key_b64)
             .map_err(|e| SessionError::Other(format!("Failed to create decoding key: {}", e)))?;
         let token_data = decode::<TokenClaims>(token, &decoding_key, &validation)?;
@@ -180,11 +159,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
     }
 
     async fn sign_jwt_with_key(&self, claims: &TokenClaims) -> Result<String> {
-        let current_kid = self.current_key_id.read().await.clone();
-        let keys = self.signing_keys.read().await;
-        let signing_key = keys
-            .get(&current_kid)
-            .ok_or_else(|| SessionError::Other("No active signing key".to_string()))?;
+        let (current_kid, signing_key) = self.current_signing_key().await?;
 
         let mut header = Header::new(Algorithm::EdDSA);
         header.kid = Some(current_kid);
