@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { TextArea } from '@/components/TextArea'
@@ -27,9 +28,9 @@ export function CheckCodeForm({ identityId, onChecked }: CheckCodeFormProps) {
 
   return (
     <form onSubmit={submit} noValidate>
-      <p className="muted">
+      <Text variant="muted">
         On the new browser, open zid, choose Sign in → “Add this browser to my account”, and paste its code here.
-      </p>
+      </Text>
       {error && <Alert kind="error">{error}</Alert>}
       <TextArea label="Device code" value={code} onChange={(e) => setCode(e.target.value)} rows={3} />
       <Button type="submit" busy={busy} disabled={!code.trim()}>

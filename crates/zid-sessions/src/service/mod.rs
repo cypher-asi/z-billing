@@ -30,7 +30,9 @@ pub struct SessionService<S: Storage, I: IdentityCore, E: EventPublisher> {
     pub(super) refresh_token_ttl: u64, // seconds
     pub(super) signing_keys: Arc<RwLock<HashMap<String, JwtSigningKey>>>,
     pub(super) current_key_id: Arc<RwLock<String>>,
-    pub(super) service_master_key: Zeroizing<[u8; 32]>,
+    /// Token-signing purpose key: derives JWT seeds and seals their private
+    /// keys. Never the service master key itself.
+    pub(super) token_signing_key: Zeroizing<[u8; 32]>,
 }
 
 impl<S: Storage, I: IdentityCore, E: EventPublisher> Drop for SessionService<S, I, E> {
@@ -44,7 +46,7 @@ impl<S: Storage, I: IdentityCore> SessionService<S, I, NoOpEventPublisher> {
     pub fn new(
         storage: Arc<S>,
         identity_core: Arc<I>,
-        service_master_key: [u8; 32],
+        token_signing_key: [u8; 32],
         issuer: String,
         default_audience: Vec<String>,
     ) -> Self {
@@ -52,7 +54,7 @@ impl<S: Storage, I: IdentityCore> SessionService<S, I, NoOpEventPublisher> {
             storage,
             identity_core,
             Arc::new(NoOpEventPublisher),
-            service_master_key,
+            token_signing_key,
             issuer,
             default_audience,
             900,     // Default: 15 minutes for access token
@@ -68,7 +70,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         storage: Arc<S>,
         identity_core: Arc<I>,
         event_publisher: Arc<E>,
-        service_master_key: [u8; 32],
+        token_signing_key: [u8; 32],
         issuer: String,
         default_audience: Vec<String>,
         access_token_ttl: u64,
@@ -84,7 +86,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             refresh_token_ttl,
             signing_keys: Arc::new(RwLock::new(HashMap::new())),
             current_key_id: Arc::new(RwLock::new(String::new())),
-            service_master_key: Zeroizing::new(service_master_key),
+            token_signing_key: Zeroizing::new(token_signing_key),
         }
     }
 
@@ -96,7 +98,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         if existing_keys.is_empty() {
             // Generate initial signing key
             let key = self.generate_signing_key(0).await?;
-            let kid = format!("key_epoch_{}", key.epoch);
+            let kid = keys::key_id_for_epoch(key.epoch);
 
             // Store in database
             self.store_signing_key(&key).await?;
@@ -108,22 +110,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             let mut current_key = self.current_key_id.write().await;
             *current_key = kid;
         } else {
-            // Load existing keys
-            let mut keys = self.signing_keys.write().await;
-            let mut current_kid = String::new();
-
-            for key in existing_keys {
-                let kid = format!("key_epoch_{}", key.epoch);
-                if key.status == KeyStatus::Active {
-                    current_kid = kid.clone();
-                }
-                keys.insert(kid, key);
-            }
-
-            if !current_kid.is_empty() {
-                let mut current_key = self.current_key_id.write().await;
-                *current_key = current_kid;
-            }
+            self.load_existing_keys(existing_keys).await?;
         }
 
         Ok(())

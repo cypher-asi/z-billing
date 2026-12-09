@@ -18,7 +18,7 @@ pub enum IdentityStatus {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum IdentityTier {
-    /// Managed identity: Server-derived keys from service master key.
+    /// Managed identity: random signing key held (sealed) by the server.
     /// Created via OAuth, email+password, or wallet signature.
     /// Limited capabilities until upgraded.
     #[default]

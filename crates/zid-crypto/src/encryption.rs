@@ -70,19 +70,20 @@ pub fn decrypt(
 
 /// Encrypt JWT signing key private key
 ///
-/// Uses service master key to derive encryption key, with AAD including key_id and epoch
+/// The encryption key is derived from the token-signing purpose key (never
+/// the service master key itself), with AAD including key_id and epoch.
 pub fn encrypt_jwt_signing_key(
-    service_master_key: &[u8; 32],
+    token_signing_key: &[u8; 32],
     private_key: &[u8; 32],
     nonce: &[u8; NONCE_SIZE],
     key_id: &[u8; 16],
     epoch: u64,
 ) -> Result<Vec<u8>> {
-    // Derive encryption key from service master key
+    // Derive encryption key from the token-signing key
     // Domain: "cypher:auth:jwt-key-encryption:v1"
     // Note: Using big-endian (network byte order) for all binary protocol data
     let mut ikm = Vec::with_capacity(32 + 16 + 8);
-    ikm.extend_from_slice(service_master_key);
+    ikm.extend_from_slice(token_signing_key);
     ikm.extend_from_slice(key_id);
     ikm.extend_from_slice(&epoch.to_be_bytes());
 
@@ -99,16 +100,16 @@ pub fn encrypt_jwt_signing_key(
 
 /// Decrypt JWT signing key private key
 pub fn decrypt_jwt_signing_key(
-    service_master_key: &[u8; 32],
+    token_signing_key: &[u8; 32],
     ciphertext: &[u8],
     nonce: &[u8; NONCE_SIZE],
     key_id: &[u8; 16],
     epoch: u64,
 ) -> Result<Vec<u8>> {
-    // Derive encryption key from service master key (same as encryption)
+    // Derive encryption key from the token-signing key (same as encryption)
     // Note: Using big-endian (network byte order) for all binary protocol data
     let mut ikm = Vec::with_capacity(32 + 16 + 8);
-    ikm.extend_from_slice(service_master_key);
+    ikm.extend_from_slice(token_signing_key);
     ikm.extend_from_slice(key_id);
     ikm.extend_from_slice(&epoch.to_be_bytes());
 

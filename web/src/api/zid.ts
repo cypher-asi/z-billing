@@ -121,3 +121,6 @@ export const addEmailFinish = (call: Authed, email: string, registrationUpload: 
 
 export const removeCredential = (call: Authed, methodType: string, methodId: string) =>
   call<null>(`/v1/credentials/${enc(methodType)}/${enc(methodId)}`, { method: 'DELETE' })
+
+export const setPrimaryCredential = (call: Authed, methodType: string, methodId: string) =>
+  call<{ message: string }>(`/v1/credentials/${enc(methodType)}/${enc(methodId)}/primary`, { method: 'PUT' })

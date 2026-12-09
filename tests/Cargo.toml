@@ -105,6 +105,11 @@ path = "integration/login_limits.rs"
 harness = true
 
 [[test]]
+name = "managed_key_migration"
+path = "integration/managed_key_migration.rs"
+harness = true
+
+[[test]]
 name = "http_hardening"
 path = "integration/http_hardening.rs"
 harness = true

@@ -1,6 +1,10 @@
+import { Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { AsyncView } from '@/components/AsyncView'
+import { Badge } from '@/components/Badge'
 import { Button } from '@/components/Button'
+import { ItemList, ItemRow } from '@/components/ItemList'
+import { Section } from '@/components/Section'
 import type { Machine } from '@/api/types'
 import { revokeMachine } from '@/api/zid'
 import { formatDate } from '@/lib/format'
@@ -24,38 +28,40 @@ export function DeviceList({ state, reload }: DeviceListProps) {
   }
 
   return (
-    <section className="card" aria-labelledby="devices-title">
-      <h2 id="devices-title">Devices</h2>
+    <Section title="Devices">
       {error && <Alert kind="error">{error}</Alert>}
       <AsyncView state={state} onRetry={reload}>
         {(machines) =>
           machines.length === 0 ? (
-            <p className="muted">No devices.</p>
+            <Text variant="muted">No devices.</Text>
           ) : (
-            <ul className="list">
+            <ItemList>
               {machines.map((m) => (
-                <li key={m.machine_id}>
-                  <div>
-                    <div className="row">
-                      <strong>{m.device_name}</strong>
-                      {m.machine_id === session?.machineId && <span className="badge badge-accent">This session</span>}
-                      {m.revoked && <span className="badge badge-danger">Removed</span>}
-                    </div>
-                    <div className="muted small">
-                      {m.device_platform} · added {formatDate(m.created_at)} · last used {formatDate(m.last_used_at)}
-                    </div>
+                <ItemRow
+                  key={m.machine_id}
+                  actions={
+                    !m.revoked &&
+                    m.machine_id !== session?.machineId && (
+                      <Button variant="danger" size="sm" busy={busy} onClick={() => remove(m)}>
+                        Remove
+                      </Button>
+                    )
+                  }
+                >
+                  <div className="row">
+                    <strong>{m.device_name}</strong>
+                    {m.machine_id === session?.machineId && <Badge tone="accent">This session</Badge>}
+                    {m.revoked && <Badge tone="danger">Removed</Badge>}
                   </div>
-                  {!m.revoked && m.machine_id !== session?.machineId && (
-                    <Button variant="danger" busy={busy} onClick={() => remove(m)}>
-                      Remove
-                    </Button>
-                  )}
-                </li>
+                  <Text as="div" variant="muted" size="sm">
+                    {m.device_platform} · added {formatDate(m.created_at)} · last used {formatDate(m.last_used_at)}
+                  </Text>
+                </ItemRow>
               ))}
-            </ul>
+            </ItemList>
           )
         }
       </AsyncView>
-    </section>
+    </Section>
   )
 }

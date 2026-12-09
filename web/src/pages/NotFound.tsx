@@ -1,14 +1,16 @@
-import { Link } from 'react-router-dom'
+import { Text } from '@cypher-asi/zui'
+import { ButtonLink } from '@/components/ButtonLink'
 import { Layout } from '@/components/Layout'
+import { PageTitle } from '@/components/PageTitle'
 
 export function NotFound() {
   return (
     <Layout narrow>
-      <h1>Page not found</h1>
-      <p className="muted">There is nothing at this address.</p>
-      <Link to="/" className="btn btn-secondary">
+      <PageTitle>Page not found</PageTitle>
+      <Text variant="muted">There is nothing at this address.</Text>
+      <ButtonLink to="/" variant="secondary">
         Go home
-      </Link>
+      </ButtonLink>
     </Layout>
   )
 }

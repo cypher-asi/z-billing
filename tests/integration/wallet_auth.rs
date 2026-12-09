@@ -44,13 +44,12 @@ async fn instance(url: &str) -> Instance {
         .expect("postgres storage");
     let storage = Arc::new(storage);
     let policy = Arc::new(PolicyEngineImpl::new(storage.clone()));
-    let identity = Arc::new(IdentityCoreService::new(
-        policy.clone(),
-        Arc::new(NoEvents),
-        storage.clone(),
-    ));
+    let identity = Arc::new(
+        IdentityCoreService::new(policy.clone(), Arc::new(NoEvents), storage.clone())
+            .with_managed_keys(zid_identity_core::ManagedKeyring::new(1, [0x4d; 32])),
+    );
     let setup = Arc::new(zid_crypto::generate_server_setup());
-    AuthMethodsService::new(identity, policy, storage, [3u8; 32], setup)
+    AuthMethodsService::new(identity, policy, storage, setup)
 }
 
 /// Two instances on one fresh database.

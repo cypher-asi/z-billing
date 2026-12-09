@@ -51,6 +51,7 @@ const SKIPPED: &[&str] = &[
 /// Column families round-tripped by the tests below.
 const COVERED: &[&str] = &[
     CF_IDENTITIES,
+    CF_MANAGED_IDENTITY_KEYS,
     CF_MACHINE_KEYS,
     CF_MACHINE_KEYS_BY_IDENTITY,
     CF_NAMESPACES,
@@ -112,6 +113,12 @@ async fn identity_core_records() {
     let ident = identity(identity_id);
     let marker = FROZEN_REASON.as_bytes();
     db.round_trip(CF_IDENTITIES, &identity_id, &ident, Write::Batch, marker)
+        .await;
+    let ring = zid_identity_core::ManagedKeyring::new(1, [0x4d; 32]);
+    let (managed_key, _) = ring.generate(identity_id, 1).unwrap();
+    let cf = CF_MANAGED_IDENTITY_KEYS;
+    let marker = managed_key.sealed_seed.clone();
+    db.round_trip(cf, &identity_id, &managed_key, Write::PutIfAbsent, &marker)
         .await;
     let ns = namespace(namespace_id, identity_id);
     let marker = NAMESPACE_NAME.as_bytes();

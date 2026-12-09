@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate } from 'react-router-dom'
+import { Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { DeviceSetupFields } from '@/components/DeviceSetupFields'
 import { Field } from '@/components/Field'
 import { Layout } from '@/components/Layout'
+import { PageTitle } from '@/components/PageTitle'
 import type { PreparedEnrollment } from '@/crypto/types'
 import { prepareJoin } from '@/flows/account'
 import { useAction } from '@/lib/hooks'
@@ -45,11 +47,11 @@ export function Join() {
   return (
     <Layout narrow>
       <form onSubmit={submit} noValidate>
-        <h1>Add this browser to your account</h1>
-        <p className="muted">
+        <PageTitle>Add this browser to your account</PageTitle>
+        <Text variant="muted">
           For accounts that keep their own keys. This browser makes its own key; another of your devices approves it.
           Your account ID is on the Account page of a signed-in device.
-        </p>
+        </Text>
         {error && <Alert kind="error">{error}</Alert>}
         <Field label="Account ID" required value={identityId} onChange={(e) => setIdentityId(e.target.value)} spellCheck={false} autoComplete="off" />
         <DeviceSetupFields setup={setup} />
