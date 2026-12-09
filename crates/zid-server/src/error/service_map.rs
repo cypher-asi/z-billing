@@ -268,6 +268,11 @@ fn namespace(error: &IdentityCoreError) -> Option<ApiError> {
         E::MemberNotFound { .. } => not_found("Member not found"),
         E::NamespaceHasMembers(_) => conflict("Namespace still has members"),
         E::NamespaceNotActive(_) => conflict("Namespace is not active"),
+        E::PersonalNamespace(_) => {
+            conflict("A personal namespace cannot be deleted or deactivated")
+        }
+        E::InviteNotFound { .. } => not_found("Invite not found"),
+        E::ConcurrentUpdate { .. } => conflict("The record changed during the update; try again"),
         _ => None,
     }
 }

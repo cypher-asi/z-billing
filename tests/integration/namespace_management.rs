@@ -154,6 +154,48 @@ async fn send_authenticated_request(
     Ok(body)
 }
 
+/// Create a namespace; its ID is chosen by the server.
+async fn create_namespace(token: &str, name: &str) -> Result<Uuid, Box<dyn std::error::Error>> {
+    let response = send_authenticated_request(
+        reqwest::Method::POST,
+        "/v1/namespaces",
+        Some(&json!({ "name": name })),
+        token,
+    )
+    .await?;
+    let id = response["namespace_id"].as_str().ok_or("no namespace_id")?;
+    Ok(Uuid::parse_str(id)?)
+}
+
+/// Invite `member_id` as `role` and accept the invite with its own token;
+/// returns the membership.
+async fn invite_and_accept(
+    owner_token: &str,
+    namespace_id: Uuid,
+    member_id: Uuid,
+    member_token: &str,
+    role: &str,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let invite = send_authenticated_request(
+        reqwest::Method::POST,
+        &format!("/v1/namespaces/{}/members", namespace_id),
+        Some(&json!({ "identity_id": member_id, "role": role })),
+        owner_token,
+    )
+    .await?;
+    assert_eq!(
+        invite["identity_id"].as_str(),
+        Some(member_id.to_string().as_str())
+    );
+    send_authenticated_request(
+        reqwest::Method::POST,
+        &format!("/v1/namespaces/{}/invites/accept", namespace_id),
+        None,
+        member_token,
+    )
+    .await
+}
+
 #[tokio::test]
 #[ignore] // Run with: cargo test --test namespace_management -- --ignored
 async fn test_namespace_creation_flow() -> Result<(), Box<dyn std::error::Error>> {
@@ -168,12 +210,8 @@ async fn test_namespace_creation_flow() -> Result<(), Box<dyn std::error::Error>
     let (identity_id, token) = create_identity_and_login().await?;
     println!("✓ Created identity: {}", identity_id);
 
-    // Create a new namespace
-    let namespace_id = Uuid::new_v4();
-    let create_request = json!({
-        "namespace_id": namespace_id,
-        "name": "Test Namespace"
-    });
+    // Create a new namespace; the server picks its ID
+    let create_request = json!({ "name": "Test Namespace" });
 
     let response = send_authenticated_request(
         reqwest::Method::POST,
@@ -186,9 +224,9 @@ async fn test_namespace_creation_flow() -> Result<(), Box<dyn std::error::Error>
     println!("✓ Created namespace:");
     println!("{}\n", serde_json::to_string_pretty(&response)?);
 
-    assert_eq!(
+    assert_ne!(
         response["namespace_id"].as_str().unwrap(),
-        namespace_id.to_string()
+        identity_id.to_string()
     );
     assert_eq!(response["name"].as_str().unwrap(), "Test Namespace");
     assert_eq!(
@@ -225,47 +263,29 @@ async fn test_add_and_remove_member_flow() -> Result<(), Box<dyn std::error::Err
     println!("✓ Created owner: {}", owner_id);
 
     // Create member
-    let (member_id, _member_token) = create_identity_and_login().await?;
+    let (member_id, member_token) = create_identity_and_login().await?;
     println!("✓ Created member: {}", member_id);
 
-    // Create namespace
-    let namespace_id = Uuid::new_v4();
-    let create_request = json!({
-        "namespace_id": namespace_id,
-        "name": "Team Namespace"
-    });
-
-    send_authenticated_request(
-        reqwest::Method::POST,
-        "/v1/namespaces",
-        Some(&create_request),
-        &owner_token,
-    )
-    .await?;
+    let namespace_id = create_namespace(&owner_token, "Team Namespace").await?;
     println!("✓ Created namespace: {}", namespace_id);
 
-    // Add member
-    let add_member_request = json!({
-        "identity_id": member_id,
-        "role": "member"
-    });
-
-    let add_response = send_authenticated_request(
-        reqwest::Method::POST,
-        &format!("/v1/namespaces/{}/members", namespace_id),
-        Some(&add_member_request),
+    // Invite the member; it joins only once it accepts
+    let joined = invite_and_accept(
         &owner_token,
+        namespace_id,
+        member_id,
+        &member_token,
+        "member",
     )
     .await?;
-
-    println!("✓ Added member:");
-    println!("{}\n", serde_json::to_string_pretty(&add_response)?);
+    println!("✓ Member accepted the invite:");
+    println!("{}\n", serde_json::to_string_pretty(&joined)?);
 
     assert_eq!(
-        add_response["identity_id"].as_str().unwrap(),
+        joined["identity_id"].as_str().unwrap(),
         member_id.to_string()
     );
-    assert_eq!(add_response["role"].as_str().unwrap(), "member");
+    assert_eq!(joined["role"].as_str().unwrap(), "member");
 
     // List members
     let members_response = send_authenticated_request(
@@ -347,32 +367,13 @@ async fn test_namespace_role_permissions() -> Result<(), Box<dyn std::error::Err
     // Create potential new member
     let (new_member_id, _) = create_identity_and_login().await?;
 
-    // Create namespace
-    let namespace_id = Uuid::new_v4();
-    let create_request = json!({
-        "namespace_id": namespace_id,
-        "name": "Permission Test NS"
-    });
-
-    send_authenticated_request(
-        reqwest::Method::POST,
-        "/v1/namespaces",
-        Some(&create_request),
+    let namespace_id = create_namespace(&owner_token, "Permission Test NS").await?;
+    invite_and_accept(
         &owner_token,
-    )
-    .await?;
-
-    // Add member as regular member
-    let add_member_request = json!({
-        "identity_id": member_id,
-        "role": "member"
-    });
-
-    send_authenticated_request(
-        reqwest::Method::POST,
-        &format!("/v1/namespaces/{}/members", namespace_id),
-        Some(&add_member_request),
-        &owner_token,
+        namespace_id,
+        member_id,
+        &member_token,
+        "member",
     )
     .await?;
 
@@ -442,20 +443,7 @@ async fn test_namespace_deactivation_flow() -> Result<(), Box<dyn std::error::Er
 
     let (_owner_id, owner_token) = create_identity_and_login().await?;
 
-    // Create namespace
-    let namespace_id = Uuid::new_v4();
-    let create_request = json!({
-        "namespace_id": namespace_id,
-        "name": "Deactivation Test NS"
-    });
-
-    send_authenticated_request(
-        reqwest::Method::POST,
-        "/v1/namespaces",
-        Some(&create_request),
-        &owner_token,
-    )
-    .await?;
+    let namespace_id = create_namespace(&owner_token, "Deactivation Test NS").await?;
     println!("✓ Created namespace");
 
     // Deactivate namespace

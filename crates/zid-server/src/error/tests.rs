@@ -352,3 +352,38 @@ async fn upgrade_refusals_have_their_own_codes() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(!message.contains("secret detail"));
 }
+
+/// Low 9 and 13: refused personal-namespace changes and lost races are
+/// conflicts, a void or missing invite is not found.
+#[tokio::test]
+async fn namespace_invite_and_race_errors_map_to_client_errors() {
+    let id = Uuid::nil();
+    let cases = [
+        (
+            IdentityCoreError::PersonalNamespace(id),
+            StatusCode::CONFLICT,
+        ),
+        (
+            IdentityCoreError::ConcurrentUpdate {
+                what: "identity",
+                id,
+            },
+            StatusCode::CONFLICT,
+        ),
+        (
+            IdentityCoreError::InviteNotFound {
+                identity_id: id,
+                namespace_id: id,
+            },
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            IdentityCoreError::NamespaceNotFound(id),
+            StatusCode::NOT_FOUND,
+        ),
+    ];
+    for (error, expected) in cases {
+        let label = format!("{error:?}");
+        assert_eq!(answer(map(error)).await.0, expected, "{label}");
+    }
+}

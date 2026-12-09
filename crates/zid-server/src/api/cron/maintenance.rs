@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use zid_crypto::current_timestamp;
 use zid_integrations::IntegrationsCleanupStats;
 use zid_sessions::SessionCleanupStats;
+use zid_storage::sweep::SweepReport;
 
 use crate::{error::ApiError, state::AppState};
 
@@ -92,6 +93,7 @@ pub struct CleanupResponse {
     webhook_logs_removed: usize,
     events_removed: usize,
     processed_event_ids_removed: usize,
+    namespace_invites_removed: usize,
     /// `false` when the budget ran out; the next run continues.
     complete: bool,
     duration_ms: u64,
@@ -102,6 +104,7 @@ impl CleanupResponse {
         methods: zid_methods::CleanupStats,
         sessions: SessionCleanupStats,
         integrations: IntegrationsCleanupStats,
+        invites: SweepReport,
         started: Instant,
     ) -> Self {
         Self {
@@ -118,7 +121,11 @@ impl CleanupResponse {
             webhook_logs_removed: integrations.webhook_logs_removed,
             events_removed: integrations.events_removed,
             processed_event_ids_removed: integrations.processed_event_ids_removed,
-            complete: methods.complete && sessions.complete && integrations.complete,
+            namespace_invites_removed: invites.removed,
+            complete: methods.complete
+                && sessions.complete
+                && integrations.complete
+                && invites.complete,
             duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         }
     }
@@ -161,7 +168,12 @@ pub async fn run_cleanup(
         .cleanup_expired(now, deadline, settings.event_retention_secs)
         .await
         .map_err(|e| internal("cleanup of events", e))?;
-    let response = CleanupResponse::new(methods, sessions, integrations, started);
+    let invites = state
+        .identity_service
+        .cleanup_expired_namespace_invites(now, deadline)
+        .await
+        .map_err(|e| internal("cleanup of namespace invites", e))?;
+    let response = CleanupResponse::new(methods, sessions, integrations, invites, started);
     tracing::info!(?response, "Cleanup run finished");
     Ok(response)
 }

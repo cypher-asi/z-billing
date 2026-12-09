@@ -6,12 +6,18 @@ mod machine;
 mod managed;
 mod managed_key_store;
 mod namespace;
+mod namespace_invites;
+mod namespace_members;
 mod recovery;
 mod revocation;
 mod upgrade;
 
 #[cfg(test)]
 mod identity_tests;
+#[cfg(test)]
+mod namespace_invite_tests;
+#[cfg(test)]
+mod namespace_member_tests;
 #[cfg(test)]
 mod namespace_tests;
 #[cfg(test)]
@@ -22,6 +28,7 @@ mod test_support;
 // Re-export managed identity types
 pub use managed::{CreateManagedIdentityRequest, CreateManagedIdentityResponse};
 pub use managed_key_store::ManagedKeyMigrationReport;
+pub use namespace_invites::NAMESPACE_INVITE_TTL_SECS;
 
 // Re-export upgrade ceremony types
 pub use upgrade::{
@@ -294,18 +301,22 @@ where
         self.recover_identity_internal(request).await
     }
 
-    async fn create_namespace(
-        &self,
-        namespace_id: Uuid,
-        name: String,
-        owner_identity_id: Uuid,
-    ) -> Result<Namespace> {
-        self.create_namespace_internal(namespace_id, name, owner_identity_id)
+    async fn create_namespace(&self, name: String, owner_identity_id: Uuid) -> Result<Namespace> {
+        self.create_namespace_internal(name, owner_identity_id)
             .await
     }
 
     async fn get_namespace(&self, namespace_id: Uuid) -> Result<Namespace> {
         self.get_namespace_internal(namespace_id).await
+    }
+
+    async fn get_namespace_as_member(
+        &self,
+        namespace_id: Uuid,
+        requester_id: Uuid,
+    ) -> Result<Namespace> {
+        self.get_namespace_as_member_internal(namespace_id, requester_id)
+            .await
     }
 
     async fn get_namespace_membership(
@@ -363,14 +374,35 @@ where
             .await
     }
 
-    async fn add_namespace_member(
+    async fn invite_namespace_member(
         &self,
         namespace_id: Uuid,
         identity_id: Uuid,
         role: NamespaceRole,
         requester_id: Uuid,
+    ) -> Result<NamespaceInvite> {
+        self.invite_namespace_member_internal(namespace_id, identity_id, role, requester_id)
+            .await
+    }
+
+    async fn list_namespace_invites(
+        &self,
+        identity_id: Uuid,
+    ) -> Result<Vec<(NamespaceInvite, Namespace)>> {
+        self.list_namespace_invites_internal(identity_id).await
+    }
+
+    async fn accept_namespace_invite(
+        &self,
+        namespace_id: Uuid,
+        identity_id: Uuid,
     ) -> Result<IdentityNamespaceMembership> {
-        self.add_namespace_member_internal(namespace_id, identity_id, role, requester_id)
+        self.accept_namespace_invite_internal(namespace_id, identity_id)
+            .await
+    }
+
+    async fn decline_namespace_invite(&self, namespace_id: Uuid, identity_id: Uuid) -> Result<()> {
+        self.decline_namespace_invite_internal(namespace_id, identity_id)
             .await
     }
 

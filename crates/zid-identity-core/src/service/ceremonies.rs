@@ -24,8 +24,7 @@ use uuid::Uuid;
 use zid_crypto::SignaturePurpose;
 use zid_policy::PolicyEngine;
 use zid_storage::{
-    traits::BatchExt, Storage, CF_IDENTITIES, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY,
-    CF_USED_NONCES,
+    traits::BatchExt, Storage, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY, CF_USED_NONCES,
 };
 
 use super::{EventPublisher, IdentityCoreService, APPROVAL_EXPIRY_SECS};
@@ -142,15 +141,14 @@ where
 
     async fn persist_unfreeze(&self, identity: Identity) -> Result<()> {
         let identity_id = identity.identity_id;
-        let mut updated_identity = identity;
-        updated_identity.status = IdentityStatus::Active;
-        updated_identity.frozen_at = None;
-        updated_identity.frozen_reason = None;
-        updated_identity.updated_at = current_timestamp();
-
-        self.storage
-            .put(CF_IDENTITIES, &identity_id, &updated_identity)
-            .await?;
+        let updated = Identity {
+            status: IdentityStatus::Active,
+            frozen_at: None,
+            frozen_reason: None,
+            updated_at: current_timestamp(),
+            ..identity.clone()
+        };
+        self.swap_identity(&identity, &updated).await?;
 
         info!("Identity unfrozen: {}", identity_id);
         Ok(())
@@ -198,15 +196,15 @@ where
         identity: Identity,
         reason: &FreezeReason,
     ) -> Result<()> {
-        let mut updated_identity = identity;
-        updated_identity.status = IdentityStatus::Frozen;
-        updated_identity.frozen_at = Some(current_timestamp());
-        updated_identity.frozen_reason = Some(reason.to_string());
-        updated_identity.updated_at = current_timestamp();
-
-        self.storage
-            .put(CF_IDENTITIES, &identity_id, &updated_identity)
-            .await?;
+        let now = current_timestamp();
+        let updated = Identity {
+            status: IdentityStatus::Frozen,
+            frozen_at: Some(now),
+            frozen_reason: Some(reason.to_string()),
+            updated_at: now,
+            ..identity.clone()
+        };
+        self.swap_identity(&identity, &updated).await?;
 
         let sequence = self.next_event_sequence(identity_id).await?;
         self.event_publisher
@@ -252,6 +250,10 @@ where
         Ok(())
     }
 
+    /// Swap the identity to its new key (against the record read at the
+    /// start, so a freeze or disable since then makes the rotation fail),
+    /// then write the machines in one batch. A batch failure puts the old
+    /// key back.
     async fn execute_rotation_batch(
         &self,
         identity: Identity,
@@ -260,17 +262,43 @@ where
         new_machines: Vec<MachineKey>,
         active_machines: Vec<MachineKey>,
     ) -> Result<()> {
+        let updated = Identity {
+            identity_signing_public_key: new_identity_signing_public_key,
+            updated_at: current_timestamp(),
+            ..identity.clone()
+        };
+        self.swap_identity(&identity, &updated).await?;
+        if let Err(error) = self
+            .commit_rotated_machines(identity_id, new_machines, active_machines)
+            .await
+        {
+            self.revert_identity(&updated, &identity).await;
+            return Err(error);
+        }
+        info!("Neural key rotated for identity: {}", identity_id);
+        Ok(())
+    }
+
+    /// Put `previous` back after a failed write that followed the swap to
+    /// `updated`. If the record changed again meanwhile it is left alone.
+    pub(super) async fn revert_identity(&self, updated: &Identity, previous: &Identity) {
+        if let Err(error) = self.swap_identity(updated, previous).await {
+            tracing::error!(
+                identity_id = %previous.identity_id,
+                %error,
+                "Could not revert identity after a failed write"
+            );
+        }
+    }
+
+    /// Revoke the old machines and insert the new ones in one batch.
+    async fn commit_rotated_machines(
+        &self,
+        identity_id: Uuid,
+        new_machines: Vec<MachineKey>,
+        active_machines: Vec<MachineKey>,
+    ) -> Result<()> {
         let mut batch = self.storage.batch();
-
-        let mut updated_identity = identity;
-        updated_identity.identity_signing_public_key = new_identity_signing_public_key;
-        updated_identity.updated_at = current_timestamp();
-        batch.put(
-            CF_IDENTITIES,
-            &updated_identity.identity_id,
-            &updated_identity,
-        )?;
-
         for machine in active_machines {
             let mut revoked_machine = machine;
             revoked_machine.revoked = true;
@@ -291,8 +319,6 @@ where
         }
 
         batch.commit().await?;
-
-        info!("Neural key rotated for identity: {}", identity_id);
         Ok(())
     }
 }

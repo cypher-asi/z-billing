@@ -114,16 +114,22 @@ pub trait IdentityCore: Send + Sync {
     /// machine and revokes every other machine; returns the new machine ID.
     async fn recover_identity(&self, request: RecoveryRequest) -> Result<Uuid>;
 
-    /// Create a namespace
-    async fn create_namespace(
+    /// Create a namespace owned by `owner_identity_id`, under a fresh ID
+    /// chosen by the service.
+    async fn create_namespace(&self, name: String, owner_identity_id: Uuid) -> Result<Namespace>;
+
+    /// Get namespace by ID (no access check; deleted namespaces are not
+    /// found)
+    async fn get_namespace(&self, namespace_id: Uuid) -> Result<Namespace>;
+
+    /// Get a namespace as `requester_id` may see it: `NamespaceNotFound`
+    /// unless the requester is a member (and, for an inactive namespace,
+    /// its owner)
+    async fn get_namespace_as_member(
         &self,
         namespace_id: Uuid,
-        name: String,
-        owner_identity_id: Uuid,
+        requester_id: Uuid,
     ) -> Result<Namespace>;
-
-    /// Get namespace by ID
-    async fn get_namespace(&self, namespace_id: Uuid) -> Result<Namespace>;
 
     /// Get namespace membership
     async fn get_namespace_membership(
@@ -167,14 +173,31 @@ pub trait IdentityCore: Send + Sync {
         requester_id: Uuid,
     ) -> Result<Vec<IdentityNamespaceMembership>>;
 
-    /// Add a member to a namespace
-    async fn add_namespace_member(
+    /// Invite an identity to a namespace; it becomes a member only once it
+    /// accepts. Answers the same whether or not the identity exists.
+    async fn invite_namespace_member(
         &self,
         namespace_id: Uuid,
         identity_id: Uuid,
         role: NamespaceRole,
         requester_id: Uuid,
+    ) -> Result<NamespaceInvite>;
+
+    /// Pending, unexpired invites of an identity, each with its namespace
+    async fn list_namespace_invites(
+        &self,
+        identity_id: Uuid,
+    ) -> Result<Vec<(NamespaceInvite, Namespace)>>;
+
+    /// Accept an identity's own invite, creating its membership
+    async fn accept_namespace_invite(
+        &self,
+        namespace_id: Uuid,
+        identity_id: Uuid,
     ) -> Result<IdentityNamespaceMembership>;
+
+    /// Decline an identity's own invite
+    async fn decline_namespace_invite(&self, namespace_id: Uuid, identity_id: Uuid) -> Result<()>;
 
     /// Update a member's role in a namespace
     async fn update_namespace_member(

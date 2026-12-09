@@ -255,3 +255,32 @@ fn approval_window_is_bounded_both_ways() {
         );
     }
 }
+
+/// L13: a freeze landing between a rotation's read and its commit
+/// survives; the rotation fails and changes neither key nor machines.
+#[tokio::test]
+async fn freeze_between_read_and_commit_survives_the_rotation() {
+    let service = service();
+    let (identity_id, _) = identity(&service).await;
+    let device = add_device(&service, identity_id).await;
+    let stale = service.get_identity(identity_id).await.unwrap();
+    freeze(&service, identity_id, &device, current_timestamp()).await;
+    let active = service.list_active_machines(identity_id).await.unwrap();
+
+    let result = service
+        .execute_rotation_batch(stale.clone(), identity_id, vec![7; 32], Vec::new(), active)
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(IdentityCoreError::ConcurrentUpdate { id, .. }) if id == identity_id
+    ));
+    let identity = service.get_identity(identity_id).await.unwrap();
+    assert_eq!(identity.status, IdentityStatus::Frozen);
+    assert_eq!(
+        identity.identity_signing_public_key,
+        stale.identity_signing_public_key
+    );
+    let machine = service.get_machine_key(device.machine_id).await.unwrap();
+    assert!(!machine.revoked);
+}

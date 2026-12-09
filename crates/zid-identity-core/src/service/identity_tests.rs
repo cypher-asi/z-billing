@@ -102,6 +102,7 @@ on_each_backend!(recreating_an_identity_is_refused_and_changes_nothing);
 on_each_backend!(reusing_a_machine_id_is_refused_and_changes_nothing);
 on_each_backend!(reusing_a_namespace_id_is_refused_and_changes_nothing);
 on_each_backend!(enrolling_a_taken_machine_id_is_refused_and_changes_nothing);
+on_each_backend!(a_stale_status_change_does_not_overwrite_a_freeze);
 
 async fn creation_writes_every_record(fixture: Fixture) {
     let (request, _) = fixture.identity().await;
@@ -180,12 +181,12 @@ async fn reusing_a_machine_id_is_refused_and_changes_nothing(fixture: Fixture) {
 /// identity must not take the ID of someone's existing namespace.
 async fn reusing_a_namespace_id_is_refused_and_changes_nothing(fixture: Fixture) {
     let (owner, _) = fixture.identity().await;
-    let namespace_id = Uuid::new_v4();
-    fixture
+    let namespace_id = fixture
         .service
-        .create_namespace(namespace_id, "team".to_string(), owner.identity_id)
+        .create_namespace("team".to_string(), owner.identity_id)
         .await
-        .unwrap();
+        .unwrap()
+        .namespace_id;
     let before = fixture.snapshot().await;
 
     let (request, _) = test_support::create_identity_request_for(namespace_id, Uuid::new_v4());
@@ -233,4 +234,31 @@ fn enrollment_signature(key: &IdentitySigningKey, machine: &MachineKey) -> Vec<u
         machine.created_at,
     );
     sign_as_identity(key, SignaturePurpose::MachineEnrollment, &message).unwrap()
+}
+
+/// L13: a status change computed from a record read before a concurrent
+/// freeze fails instead of overwriting the freeze.
+async fn a_stale_status_change_does_not_overwrite_a_freeze(fixture: Fixture) {
+    let (request, _) = fixture.identity().await;
+    let id = request.identity_id;
+    let service = &fixture.service;
+    let stale = service.get_identity(id).await.unwrap();
+    let frozen = Identity {
+        status: IdentityStatus::Frozen,
+        ..stale.clone()
+    };
+    service.swap_identity(&stale, &frozen).await.unwrap();
+
+    let disabled = Identity {
+        status: IdentityStatus::Disabled,
+        ..stale.clone()
+    };
+    let result = service.swap_identity(&stale, &disabled).await;
+
+    assert!(matches!(
+        result,
+        Err(IdentityCoreError::ConcurrentUpdate { id: i, .. }) if i == id
+    ));
+    let identity = service.get_identity(id).await.unwrap();
+    assert_eq!(identity.status, IdentityStatus::Frozen);
 }

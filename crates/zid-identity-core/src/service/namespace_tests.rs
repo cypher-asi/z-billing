@@ -1,251 +1,288 @@
-//! Tests for namespace operations.
+//! Tests for namespace CRUD and member management (Low 9a, 9c, 9d).
 
 use super::*;
 use crate::traits::mocks::MockEventPublisher;
 use std::sync::Arc;
 use uuid::Uuid;
 use zid_policy::PolicyEngineImpl;
-use zid_storage::EncryptedStorage;
+use zid_storage::{EncryptedStorage, CF_NAMESPACES};
 
-// Helper to create a test service
-fn create_test_service(
-) -> IdentityCoreService<PolicyEngineImpl<EncryptedStorage>, MockEventPublisher, EncryptedStorage> {
+pub(super) type Service =
+    IdentityCoreService<PolicyEngineImpl<EncryptedStorage>, MockEventPublisher, EncryptedStorage>;
+
+pub(super) fn create_test_service() -> Service {
     let storage = Arc::new(EncryptedStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
-    let events = Arc::new(MockEventPublisher);
-    IdentityCoreService::new(policy, events, storage)
+    IdentityCoreService::new(policy, Arc::new(MockEventPublisher), storage)
 }
 
-// Helper to create a test identity
-async fn create_test_identity(
-    service: &IdentityCoreService<
-        PolicyEngineImpl<EncryptedStorage>,
-        MockEventPublisher,
-        EncryptedStorage,
-    >,
-) -> Uuid {
+pub(super) async fn create_test_identity(service: &Service) -> Uuid {
     let request = super::test_support::create_identity_request();
     let identity_id = request.identity_id;
     service.create_identity_internal(request).await.unwrap();
     identity_id
 }
 
-// ========================================================================
-// Namespace CRUD Tests
-// ========================================================================
-
-#[tokio::test]
-async fn test_create_namespace_success() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    let namespace = service
-        .create_namespace_internal(namespace_id, "Test Namespace".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    assert_eq!(namespace.namespace_id, namespace_id);
-    assert_eq!(namespace.name, "Test Namespace");
-    assert_eq!(namespace.owner_identity_id, owner_id);
-    assert!(namespace.active);
-}
-
-#[tokio::test]
-async fn test_create_namespace_duplicate_fails() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
+/// A new namespace owned by `owner`; returns its ID.
+pub(super) async fn create_ns(service: &Service, owner: Uuid) -> Uuid {
     service
-        .create_namespace_internal(namespace_id, "Namespace 1".to_string(), owner_id)
+        .create_namespace_internal("Test".to_string(), owner)
         .await
-        .unwrap();
-
-    let result = service
-        .create_namespace_internal(namespace_id, "Namespace 2".to_string(), owner_id)
-        .await;
-
-    assert!(matches!(
-        result,
-        Err(IdentityCoreError::NamespaceAlreadyExists(_))
-    ));
+        .unwrap()
+        .namespace_id
 }
 
+/// Invite `identity_id` with `role` on behalf of `inviter` and accept.
+pub(super) async fn join(
+    service: &Service,
+    namespace_id: Uuid,
+    identity_id: Uuid,
+    role: NamespaceRole,
+    inviter: Uuid,
+) {
+    service
+        .invite_namespace_member_internal(namespace_id, identity_id, role, inviter)
+        .await
+        .unwrap();
+    service
+        .accept_namespace_invite_internal(namespace_id, identity_id)
+        .await
+        .unwrap();
+}
+
+fn is_not_found(result: &Result<impl std::fmt::Debug>, namespace_id: Uuid) -> bool {
+    matches!(result, Err(IdentityCoreError::NamespaceNotFound(id)) if *id == namespace_id)
+}
+
+// ========================================================================
+// Namespace CRUD
+// ========================================================================
+
 #[tokio::test]
-async fn test_list_namespaces_returns_all_memberships() {
+async fn create_picks_a_fresh_id_and_makes_the_owner_a_member() {
     let service = create_test_service();
     let owner_id = create_test_identity(&service).await;
 
-    // The personal namespace should be queryable by ID
-    let personal_ns = service.get_namespace_internal(owner_id).await.unwrap();
-    assert_eq!(personal_ns.namespace_id, owner_id);
-
-    // Create two additional namespaces
-    let ns1 = Uuid::new_v4();
-    let ns2 = Uuid::new_v4();
-    let created_ns1 = service
-        .create_namespace_internal(ns1, "NS1".to_string(), owner_id)
+    let first = service
+        .create_namespace_internal("Team".to_string(), owner_id)
         .await
         .unwrap();
-    assert_eq!(created_ns1.namespace_id, ns1);
-
-    let created_ns2 = service
-        .create_namespace_internal(ns2, "NS2".to_string(), owner_id)
+    let second = service
+        .create_namespace_internal("Team".to_string(), owner_id)
         .await
         .unwrap();
-    assert_eq!(created_ns2.namespace_id, ns2);
 
-    // Verify we can get each namespace individually
-    let fetched_ns1 = service.get_namespace_internal(ns1).await.unwrap();
-    assert_eq!(fetched_ns1.name, "NS1");
-
-    // Directly verify the index was written by checking with exact key
-    let index_key = (owner_id, ns1);
-    let index_exists: Option<()> = service
-        .storage
-        .get(zid_storage::CF_NAMESPACES_BY_IDENTITY, &index_key)
+    assert_ne!(first.namespace_id, second.namespace_id);
+    assert_ne!(first.namespace_id, owner_id);
+    assert_eq!(first.owner_identity_id, owner_id);
+    assert!(first.active);
+    let membership = service
+        .get_namespace_membership_internal(owner_id, first.namespace_id)
         .await
+        .unwrap()
         .unwrap();
-    assert!(index_exists.is_some(), "Index entry for ns1 should exist");
+    assert_eq!(membership.role, NamespaceRole::Owner);
+}
+
+#[tokio::test]
+async fn list_namespaces_returns_personal_and_created() {
+    let service = create_test_service();
+    let owner_id = create_test_identity(&service).await;
+    create_ns(&service, owner_id).await;
+    create_ns(&service, owner_id).await;
 
     let namespaces = service.list_namespaces_internal(owner_id).await.unwrap();
 
-    // Should have personal namespace + 2 created
     assert_eq!(namespaces.len(), 3);
+    assert!(namespaces.iter().any(|ns| ns.namespace_id == owner_id));
 }
 
 #[tokio::test]
-async fn test_update_namespace_as_owner_success() {
+async fn only_the_owner_renames() {
     let service = create_test_service();
     let owner_id = create_test_identity(&service).await;
+    let admin_id = create_test_identity(&service).await;
+    let namespace_id = create_ns(&service, owner_id).await;
+    join(
+        &service,
+        namespace_id,
+        admin_id,
+        NamespaceRole::Admin,
+        owner_id,
+    )
+    .await;
 
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Old Name".to_string(), owner_id)
+    let renamed = service
+        .update_namespace_internal(namespace_id, "New".to_string(), owner_id)
         .await
         .unwrap();
-
-    let updated = service
-        .update_namespace_internal(namespace_id, "New Name".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    assert_eq!(updated.name, "New Name");
-}
-
-#[tokio::test]
-async fn test_update_namespace_as_non_owner_fails() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let member_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    // Add member as Admin
-    service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Admin, owner_id)
-        .await
-        .unwrap();
-
-    // Admin tries to update namespace
-    let result = service
-        .update_namespace_internal(namespace_id, "New Name".to_string(), member_id)
+    let by_admin = service
+        .update_namespace_internal(namespace_id, "Mine".to_string(), admin_id)
         .await;
 
+    assert_eq!(renamed.name, "New");
     assert!(matches!(
-        result,
+        by_admin,
         Err(IdentityCoreError::InsufficientPermissions { .. })
     ));
 }
 
 #[tokio::test]
-async fn test_deactivate_namespace_success() {
+async fn deactivate_and_reactivate() {
     let service = create_test_service();
     let owner_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
+    let namespace_id = create_ns(&service, owner_id).await;
 
     service
         .deactivate_namespace_internal(namespace_id, owner_id)
         .await
         .unwrap();
-
-    let namespace = service.get_namespace_internal(namespace_id).await.unwrap();
-    assert!(!namespace.active);
-}
-
-#[tokio::test]
-async fn test_reactivate_namespace_success() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-    service
-        .deactivate_namespace_internal(namespace_id, owner_id)
-        .await
-        .unwrap();
+    assert!(
+        !service
+            .get_namespace_internal(namespace_id)
+            .await
+            .unwrap()
+            .active
+    );
 
     service
         .reactivate_namespace_internal(namespace_id, owner_id)
         .await
         .unwrap();
-
-    let namespace = service.get_namespace_internal(namespace_id).await.unwrap();
-    assert!(namespace.active);
+    assert!(
+        service
+            .get_namespace_internal(namespace_id)
+            .await
+            .unwrap()
+            .active
+    );
 }
 
+/// 9a: a non-member gets the same answer for a namespace that exists and
+/// one that does not, whatever it tries.
 #[tokio::test]
-async fn test_delete_namespace_empty_success() {
+async fn non_member_cannot_tell_a_namespace_exists() {
     let service = create_test_service();
     let owner_id = create_test_identity(&service).await;
+    let outsider = create_test_identity(&service).await;
+    let existing = create_ns(&service, owner_id).await;
+    let missing = Uuid::new_v4();
 
-    let namespace_id = Uuid::new_v4();
+    for ns in [existing, missing] {
+        let s = &service;
+        assert!(is_not_found(
+            &s.get_namespace_as_member_internal(ns, outsider).await,
+            ns
+        ));
+        assert!(is_not_found(
+            &s.update_namespace_internal(ns, "x".into(), outsider).await,
+            ns
+        ));
+        assert!(is_not_found(
+            &s.deactivate_namespace_internal(ns, outsider).await,
+            ns
+        ));
+        assert!(is_not_found(
+            &s.reactivate_namespace_internal(ns, outsider).await,
+            ns
+        ));
+        assert!(is_not_found(
+            &s.delete_namespace_internal(ns, outsider).await,
+            ns
+        ));
+        assert!(is_not_found(
+            &s.list_namespace_members_internal(ns, outsider).await,
+            ns
+        ));
+    }
+}
+
+/// 9a: an inactive namespace is invisible to members other than its owner.
+#[tokio::test]
+async fn inactive_namespace_is_only_visible_to_its_owner() {
+    let service = create_test_service();
+    let owner_id = create_test_identity(&service).await;
+    let member_id = create_test_identity(&service).await;
+    let namespace_id = create_ns(&service, owner_id).await;
+    join(
+        &service,
+        namespace_id,
+        member_id,
+        NamespaceRole::Member,
+        owner_id,
+    )
+    .await;
     service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
+        .deactivate_namespace_internal(namespace_id, owner_id)
         .await
         .unwrap();
+
+    let member_view = service
+        .get_namespace_as_member_internal(namespace_id, member_id)
+        .await;
+    let member_list = service.list_namespaces_internal(member_id).await.unwrap();
+    let owner_members = service
+        .list_namespace_members_internal(namespace_id, owner_id)
+        .await;
+
+    assert!(is_not_found(&member_view, namespace_id));
+    assert!(member_list.iter().all(|ns| ns.namespace_id != namespace_id));
+    assert!(matches!(
+        owner_members,
+        Err(IdentityCoreError::NamespaceNotActive(_))
+    ));
+}
+
+/// 9d: delete leaves a tombstone; the namespace is gone for everyone and
+/// its ID can never be taken again, not even as a personal namespace.
+#[tokio::test]
+async fn deleted_namespace_leaves_a_tombstone_and_its_id_is_never_reused() {
+    let service = create_test_service();
+    let owner_id = create_test_identity(&service).await;
+    let namespace_id = create_ns(&service, owner_id).await;
 
     service
         .delete_namespace_internal(namespace_id, owner_id)
         .await
         .unwrap();
 
-    let result = service.get_namespace_internal(namespace_id).await;
+    let stored: Namespace = service
+        .storage
+        .get(CF_NAMESPACES, &namespace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(stored.is_deleted() && !stored.active);
+    assert!(is_not_found(
+        &service.get_namespace_internal(namespace_id).await,
+        namespace_id
+    ));
+    let listed = service.list_namespaces_internal(owner_id).await.unwrap();
+    assert!(listed.iter().all(|ns| ns.namespace_id != namespace_id));
+
+    let (request, _) =
+        super::test_support::create_identity_request_for(namespace_id, Uuid::new_v4());
+    let reuse = service.create_identity_internal(request).await;
     assert!(matches!(
-        result,
-        Err(IdentityCoreError::NamespaceNotFound(_))
+        reuse,
+        Err(IdentityCoreError::NamespaceAlreadyExists(id)) if id == namespace_id
     ));
 }
 
 #[tokio::test]
-async fn test_delete_namespace_with_members_fails() {
+async fn delete_with_members_is_refused_and_keeps_the_namespace_active() {
     let service = create_test_service();
     let owner_id = create_test_identity(&service).await;
     let member_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Member, owner_id)
-        .await
-        .unwrap();
+    let namespace_id = create_ns(&service, owner_id).await;
+    join(
+        &service,
+        namespace_id,
+        member_id,
+        NamespaceRole::Member,
+        owner_id,
+    )
+    .await;
 
     let result = service
         .delete_namespace_internal(namespace_id, owner_id)
@@ -255,322 +292,28 @@ async fn test_delete_namespace_with_members_fails() {
         result,
         Err(IdentityCoreError::NamespaceHasMembers(_))
     ));
+    assert!(
+        service
+            .get_namespace_internal(namespace_id)
+            .await
+            .unwrap()
+            .active
+    );
 }
 
-// ========================================================================
-// Membership Management Tests
-// ========================================================================
-
+/// 9d: the personal namespace can be neither deleted nor deactivated.
 #[tokio::test]
-async fn test_add_member_as_owner_success() {
+async fn personal_namespace_cannot_be_deleted_or_deactivated() {
     let service = create_test_service();
     let owner_id = create_test_identity(&service).await;
-    let member_id = create_test_identity(&service).await;
 
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    let membership = service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Member, owner_id)
-        .await
-        .unwrap();
-
-    assert_eq!(membership.identity_id, member_id);
-    assert_eq!(membership.namespace_id, namespace_id);
-    assert_eq!(membership.role, NamespaceRole::Member);
-}
-
-#[tokio::test]
-async fn test_add_member_as_admin_success() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let admin_id = create_test_identity(&service).await;
-    let member_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    // Add admin
-    service
-        .add_namespace_member_internal(namespace_id, admin_id, NamespaceRole::Admin, owner_id)
-        .await
-        .unwrap();
-
-    // Admin adds member
-    let membership = service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Member, admin_id)
-        .await
-        .unwrap();
-
-    assert_eq!(membership.role, NamespaceRole::Member);
-}
-
-#[tokio::test]
-async fn test_add_member_as_member_fails() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let member1_id = create_test_identity(&service).await;
-    let member2_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    service
-        .add_namespace_member_internal(namespace_id, member1_id, NamespaceRole::Member, owner_id)
-        .await
-        .unwrap();
-
-    // Member tries to add another member
-    let result = service
-        .add_namespace_member_internal(namespace_id, member2_id, NamespaceRole::Member, member1_id)
+    let delete = service.delete_namespace_internal(owner_id, owner_id).await;
+    let deactivate = service
+        .deactivate_namespace_internal(owner_id, owner_id)
         .await;
 
-    assert!(matches!(
-        result,
-        Err(IdentityCoreError::InsufficientPermissions { .. })
-    ));
-}
-
-#[tokio::test]
-async fn test_add_member_already_exists_fails() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let member_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Member, owner_id)
-        .await
-        .unwrap();
-
-    let result = service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Admin, owner_id)
-        .await;
-
-    assert!(matches!(
-        result,
-        Err(IdentityCoreError::MemberAlreadyExists { .. })
-    ));
-}
-
-#[tokio::test]
-async fn test_update_member_role_success() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let member_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Member, owner_id)
-        .await
-        .unwrap();
-
-    let updated = service
-        .update_namespace_member_internal(namespace_id, member_id, NamespaceRole::Admin, owner_id)
-        .await
-        .unwrap();
-
-    assert_eq!(updated.role, NamespaceRole::Admin);
-}
-
-#[tokio::test]
-async fn test_update_member_cannot_demote_owner() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    let result = service
-        .update_namespace_member_internal(namespace_id, owner_id, NamespaceRole::Admin, owner_id)
-        .await;
-
-    assert!(matches!(result, Err(IdentityCoreError::CannotRemoveOwner)));
-}
-
-#[tokio::test]
-async fn test_remove_member_success() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let member_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Member, owner_id)
-        .await
-        .unwrap();
-
-    service
-        .remove_namespace_member_internal(namespace_id, member_id, owner_id)
-        .await
-        .unwrap();
-
-    let membership = service
-        .get_namespace_membership_internal(member_id, namespace_id)
-        .await
-        .unwrap();
-    assert!(membership.is_none());
-}
-
-#[tokio::test]
-async fn test_remove_owner_fails() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    let result = service
-        .remove_namespace_member_internal(namespace_id, owner_id, owner_id)
-        .await;
-
-    assert!(matches!(result, Err(IdentityCoreError::CannotRemoveOwner)));
-}
-
-#[tokio::test]
-async fn test_admin_cannot_remove_admin() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let admin1_id = create_test_identity(&service).await;
-    let admin2_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    service
-        .add_namespace_member_internal(namespace_id, admin1_id, NamespaceRole::Admin, owner_id)
-        .await
-        .unwrap();
-    service
-        .add_namespace_member_internal(namespace_id, admin2_id, NamespaceRole::Admin, owner_id)
-        .await
-        .unwrap();
-
-    let result = service
-        .remove_namespace_member_internal(namespace_id, admin2_id, admin1_id)
-        .await;
-
-    assert!(matches!(
-        result,
-        Err(IdentityCoreError::InsufficientPermissions { .. })
-    ));
-}
-
-#[tokio::test]
-async fn test_member_can_self_remove() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let member_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Member, owner_id)
-        .await
-        .unwrap();
-
-    // Member removes themselves
-    service
-        .remove_namespace_member_internal(namespace_id, member_id, member_id)
-        .await
-        .unwrap();
-
-    let membership = service
-        .get_namespace_membership_internal(member_id, namespace_id)
-        .await
-        .unwrap();
-    assert!(membership.is_none());
-}
-
-#[tokio::test]
-async fn test_operations_on_inactive_namespace_fail() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let member_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-    service
-        .deactivate_namespace_internal(namespace_id, owner_id)
-        .await
-        .unwrap();
-
-    // Try to add member to inactive namespace
-    let result = service
-        .add_namespace_member_internal(namespace_id, member_id, NamespaceRole::Member, owner_id)
-        .await;
-
-    assert!(matches!(
-        result,
-        Err(IdentityCoreError::NamespaceNotActive(_))
-    ));
-}
-
-#[tokio::test]
-async fn test_admin_cannot_add_admin() {
-    let service = create_test_service();
-    let owner_id = create_test_identity(&service).await;
-    let admin_id = create_test_identity(&service).await;
-    let new_admin_id = create_test_identity(&service).await;
-
-    let namespace_id = Uuid::new_v4();
-    service
-        .create_namespace_internal(namespace_id, "Test".to_string(), owner_id)
-        .await
-        .unwrap();
-
-    service
-        .add_namespace_member_internal(namespace_id, admin_id, NamespaceRole::Admin, owner_id)
-        .await
-        .unwrap();
-
-    // Admin tries to add another admin
-    let result = service
-        .add_namespace_member_internal(namespace_id, new_admin_id, NamespaceRole::Admin, admin_id)
-        .await;
-
-    assert!(matches!(
-        result,
-        Err(IdentityCoreError::InsufficientPermissions { .. })
-    ));
+    assert!(matches!(delete, Err(IdentityCoreError::PersonalNamespace(id)) if id == owner_id));
+    assert!(matches!(deactivate, Err(IdentityCoreError::PersonalNamespace(id)) if id == owner_id));
+    let personal = service.get_namespace_internal(owner_id).await.unwrap();
+    assert!(personal.active && !personal.is_deleted());
 }
