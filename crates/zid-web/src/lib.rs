@@ -23,6 +23,7 @@ pub mod enrollment;
 pub mod error;
 pub mod identity;
 pub mod opaque;
+pub mod upgrade;
 pub mod vault;
 
 pub use error::{Result, WebError};
