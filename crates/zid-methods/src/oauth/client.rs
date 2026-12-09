@@ -264,7 +264,7 @@ mod tests {
         let config = local_config(&base);
 
         let token = OAuthClient::new()
-            .exchange_code(&config, "code-1")
+            .exchange_code(&config, "code-1", "verifier-1")
             .await
             .unwrap();
 
@@ -274,6 +274,7 @@ mod tests {
         assert!(request.starts_with("POST /token "));
         assert!(request.contains("grant_type=authorization_code"));
         assert!(request.contains("code=code-1"));
+        assert!(request.contains("code_verifier=verifier-1"));
         assert!(request.contains("client_secret=test_secret"));
     }
 
