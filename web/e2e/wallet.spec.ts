@@ -94,7 +94,7 @@ test('linking explains an unverified email (403 EMAIL_NOT_VERIFIED)', async ({ p
   await page.route('**/v1/credentials/oauth/google', (route) => route.fulfill(notVerified))
   const wallet = new TestWallet()
   await installWallet(page, () => wallet)
-  await signInAs(page, login)
+  await signInAs(page, login, '/account', true)
   await page.getByRole('button', { name: 'Link Ethereum wallet' }).click()
   await expect(page.getByText('Verify your email address first')).toBeVisible()
   await page.getByRole('button', { name: 'Link Google' }).click()
