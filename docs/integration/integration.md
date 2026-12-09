@@ -133,7 +133,7 @@ Before using identity and authentication features, initialize the services:
 
 ```rust
 use std::sync::Arc;
-use zid_storage::RocksDbStorage;
+use zid_storage::{EncryptedStorage, StorageCipher};
 use zid_policy::PolicyEngineImpl;
 use zid_identity_core::{IdentityCoreService, EventPublisher};
 use zid_methods::{AuthMethodsService, OAuthConfigs, OAuthProviderConfig};
@@ -154,7 +154,9 @@ impl EventPublisher for MyEventPublisher {
 
 async fn setup_services() -> Result<Services, Box<dyn std::error::Error>> {
     // 1. Initialize storage
-    let storage = Arc::new(RocksDbStorage::open("./data/zid")?);
+    // (EncryptedStorage::postgres for a hosted server; see zid_storage docs)
+    let cipher = StorageCipher::from_master_key(&load_or_generate_master_key())?;
+    let storage = Arc::new(EncryptedStorage::rocksdb("./data/zid", cipher).await?);
     
     // 2. Initialize policy engine
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
@@ -209,9 +211,9 @@ async fn setup_services() -> Result<Services, Box<dyn std::error::Error>> {
 }
 
 struct Services {
-    storage: Arc<RocksDbStorage>,
-    policy: Arc<PolicyEngineImpl<RocksDbStorage>>,
-    identity_core: Arc<IdentityCoreService<PolicyEngineImpl<RocksDbStorage>, MyEventPublisher, RocksDbStorage>>,
+    storage: Arc<EncryptedStorage>,
+    policy: Arc<PolicyEngineImpl<EncryptedStorage>>,
+    identity_core: Arc<IdentityCoreService<PolicyEngineImpl<EncryptedStorage>, MyEventPublisher, EncryptedStorage>>,
     auth_methods: Arc<AuthMethodsService</* ... */>>,
     sessions: Arc<SessionService</* ... */>>,
 }
