@@ -17,6 +17,7 @@
 
 use crate::types::*;
 use crate::webhook::{calculate_retry_delay, deliver_webhook, should_abandon_webhook};
+use crate::webhook_target::check_webhook_url;
 use crate::{Error, Result};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -53,19 +54,13 @@ pub struct DrainReport {
     pub complete: bool,
 }
 
-/// Refuse webhook URLs other than `https://`, except `http://` to a
-/// loopback host when `allow_http_loopback` (local proofs).
+/// Refuse webhook URLs other than `https://` to a public host, except
+/// `http(s)://` to a loopback host when `allow_http_loopback` (local
+/// proofs). IP literals in private, loopback, link-local, ULA or metadata
+/// ranges and private host names are refused; names are resolved and
+/// checked again at every delivery.
 pub fn validate_webhook_url(url: &str, allow_http_loopback: bool) -> Result<()> {
-    let parsed = reqwest::Url::parse(url)
-        .map_err(|e| Error::InvalidWebhookUrl(format!("not a URL: {e}")))?;
-    let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    match parsed.scheme() {
-        "https" => Ok(()),
-        "http" if allow_http_loopback && loopback => Ok(()),
-        _ => Err(Error::InvalidWebhookUrl(
-            "Webhook URL must use HTTPS".to_string(),
-        )),
-    }
+    check_webhook_url(url, allow_http_loopback).map(|_| ())
 }
 
 impl<S: Storage + 'static> IntegrationsService<S> {
@@ -166,13 +161,21 @@ impl<S: Storage + 'static> IntegrationsService<S> {
             .and_then(|service| service.webhook_config)
             .filter(|config| config.enabled);
         let status = match &config {
-            Some(config) => match deliver_webhook(&entry.event, config).await {
-                Ok(status) => status,
-                Err(error) => {
-                    tracing::warn!(service_id = %entry.service_id, %error, "Webhook delivery failed");
-                    DeliveryStatus::ServerError
+            Some(config) => {
+                match deliver_webhook(&entry.event, config, self.allow_http_loopback_webhooks).await
+                {
+                    Ok(status) => status,
+                    // The target is forbidden: retrying cannot help.
+                    Err(error @ Error::InvalidWebhookUrl(_)) => {
+                        tracing::warn!(service_id = %entry.service_id, %error, "Webhook target refused");
+                        DeliveryStatus::ClientError
+                    }
+                    Err(error) => {
+                        tracing::warn!(service_id = %entry.service_id, %error, "Webhook delivery failed");
+                        DeliveryStatus::ServerError
+                    }
                 }
-            },
+            }
             None => DeliveryStatus::Abandoned,
         };
         let final_status = match status {
