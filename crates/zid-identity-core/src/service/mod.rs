@@ -6,6 +6,7 @@ mod machine;
 mod managed;
 mod namespace;
 mod recovery;
+mod revocation;
 mod upgrade;
 
 #[cfg(test)]
@@ -223,12 +224,20 @@ where
         &self,
         machine_id: Uuid,
         requested_by: Uuid,
+        acting_machine_id: Uuid,
         reason: String,
         ip_address: String,
         user_agent: String,
     ) -> Result<()> {
-        self.revoke_machine_key_internal(machine_id, requested_by, reason, ip_address, user_agent)
-            .await
+        self.revoke_machine_key_internal(
+            machine_id,
+            requested_by,
+            acting_machine_id,
+            reason,
+            ip_address,
+            user_agent,
+        )
+        .await
     }
 
     async fn rotate_neural_key(&self, request: RotationRequest) -> Result<()> {
@@ -339,6 +348,26 @@ where
         self.remove_namespace_member_internal(namespace_id, identity_id, requester_id)
             .await
     }
+}
+
+/// Turns a policy decision into the service result. A refusal is the
+/// caller's error (the API answers 4xx), never an internal one; a frozen
+/// identity keeps its own error so clients can tell it apart.
+pub(super) fn ensure_policy_allows(
+    decision: &zid_policy::PolicyDecision,
+    identity_id: Uuid,
+) -> Result<()> {
+    if decision.verdict == zid_policy::Verdict::Allow {
+        return Ok(());
+    }
+    if decision
+        .audit_tags
+        .iter()
+        .any(|tag| tag == "identity_frozen")
+    {
+        return Err(IdentityCoreError::IdentityFrozen(identity_id));
+    }
+    Err(IdentityCoreError::PolicyDenied(decision.reason.clone()))
 }
 
 #[cfg(test)]

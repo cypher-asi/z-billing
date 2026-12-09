@@ -299,6 +299,7 @@ async fn test_revoked_machine_blocks_session_creation() {
         .revoke_machine_key(
             machine_id,
             identity_id,
+            machine_id,
             "Test revocation".to_string(),
             "127.0.0.1".to_string(),
             "test".to_string(),
@@ -345,6 +346,7 @@ async fn test_revoked_machine_session_ends() {
         .revoke_machine_key(
             machine_id,
             identity_id,
+            machine_id,
             "Lost device".to_string(),
             "127.0.0.1".to_string(),
             "test".to_string(),

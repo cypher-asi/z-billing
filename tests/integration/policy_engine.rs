@@ -216,7 +216,7 @@ async fn test_policy_blocks_insufficient_capabilities() {
     let (_storage, policy, _service) = create_test_infrastructure().await;
 
     // Try to enroll a machine with only AUTHENTICATE capability
-    // (EnrollMachine requires AUTHENTICATE | SIGN | ENROLL)
+    // (EnrollMachine requires AUTHENTICATE | SIGN)
     let context = PolicyContext {
         identity_id: Uuid::new_v4(),
         machine_id: Some(Uuid::new_v4()),
@@ -231,7 +231,7 @@ async fn test_policy_blocks_insufficient_capabilities() {
         recent_failed_attempts: 0,
         identity_status: Some(PolicyIdentityStatus::Active),
         machine_revoked: Some(false),
-        machine_capabilities: Some(capabilities::AUTHENTICATE), // Missing SIGN and ENROLL
+        machine_capabilities: Some(capabilities::AUTHENTICATE), // Missing SIGN
         namespace_active: Some(true),
     };
 
@@ -259,9 +259,7 @@ async fn test_policy_allows_sufficient_capabilities() {
         recent_failed_attempts: 0,
         identity_status: Some(PolicyIdentityStatus::Active),
         machine_revoked: Some(false),
-        machine_capabilities: Some(
-            capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::ENROLL,
-        ),
+        machine_capabilities: Some(capabilities::AUTHENTICATE | capabilities::SIGN),
         namespace_active: Some(true),
     };
 
@@ -440,9 +438,7 @@ async fn test_approvals_required_for_critical_operations() {
         recent_failed_attempts: 0,
         identity_status: Some(PolicyIdentityStatus::Active),
         machine_revoked: Some(false),
-        machine_capabilities: Some(
-            capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::APPROVE,
-        ),
+        machine_capabilities: Some(capabilities::AUTHENTICATE | capabilities::SIGN),
         namespace_active: Some(true),
     };
 

@@ -184,6 +184,9 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
             zid_methods::AuthMethodsError::OAuthLinkRevoked => {
                 return ApiError::Forbidden(auth_err.to_string());
             }
+            zid_methods::AuthMethodsError::PolicyDenied(reason) => {
+                return policy_refusal(reason);
+            }
             _ => {} // Fall through to string matching for other errors
         }
     }
@@ -243,6 +246,7 @@ fn map_identity_core_error(error: &zid_identity_core::IdentityCoreError) -> Opti
             "Recovery request was already used".to_string(),
         )),
         E::SelfSovereignRequired(_) => Some(ApiError::InvalidRequest(error.to_string())),
+        E::PolicyDenied(reason) => Some(policy_refusal(reason)),
         E::IdentityNotActive { .. }
         | E::NotNamespaceMember { .. }
         | E::InsufficientPermissions { .. } => Some(ApiError::Forbidden(error.to_string())),
@@ -250,10 +254,55 @@ fn map_identity_core_error(error: &zid_identity_core::IdentityCoreError) -> Opti
     }
 }
 
+/// A policy refusal is always the caller's error (403), never a 500. Frozen
+/// identities and revoked machines keep their own codes so clients can tell
+/// them apart; the reasons come from `zid_policy::PolicyEvaluator`.
+fn policy_refusal(reason: &str) -> ApiError {
+    if reason.contains("frozen") {
+        ApiError::IdentityFrozen
+    } else if reason.contains("revoked") {
+        ApiError::MachineRevoked
+    } else {
+        ApiError::Forbidden(format!("Policy denied: {reason}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use zid_identity_core::{IdentityCoreError, NamespaceRole};
+
+    /// A policy refusal answers 403 with a code that says why, never 500.
+    #[test]
+    fn policy_refusals_are_forbidden() {
+        let cases = [
+            (
+                "Insufficient machine capabilities: missing SIGN",
+                "FORBIDDEN",
+            ),
+            ("Machine key has been revoked", "MACHINE_REVOKED"),
+            ("Identity is frozen", "IDENTITY_FROZEN"),
+        ];
+        for (reason, code) in cases {
+            let core = IdentityCoreError::PolicyDenied(reason.to_string());
+            let methods = zid_methods::AuthMethodsError::PolicyDenied(reason.to_string());
+            for error in [anyhow::Error::new(core), anyhow::Error::new(methods)] {
+                let api_error = map_service_error(error);
+                assert_eq!(api_error_code(&api_error), code, "{reason}");
+                let status = api_error.into_response().status();
+                assert_eq!(status, StatusCode::FORBIDDEN, "{reason}");
+            }
+        }
+    }
+
+    fn api_error_code(error: &ApiError) -> &'static str {
+        match error {
+            ApiError::Forbidden(_) => "FORBIDDEN",
+            ApiError::MachineRevoked => "MACHINE_REVOKED",
+            ApiError::IdentityFrozen => "IDENTITY_FROZEN",
+            _ => "OTHER",
+        }
+    }
 
     /// Revoking another identity's machine must look like an unknown machine.
     #[test]
