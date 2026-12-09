@@ -170,8 +170,10 @@ where
         provider: OAuthProvider,
     ) -> Result<()> {
         let index_key = oauth_index_key(identity_id, provider);
-        let entry: Option<OAuthIdentityIndex> =
-            self.storage.get(CF_OAUTH_LINKS_BY_IDENTITY, &index_key).await?;
+        let entry: Option<OAuthIdentityIndex> = self
+            .storage
+            .get(CF_OAUTH_LINKS_BY_IDENTITY, &index_key)
+            .await?;
         let Some(entry) = entry else {
             return Ok(());
         };

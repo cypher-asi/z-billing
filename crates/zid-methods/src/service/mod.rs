@@ -20,6 +20,8 @@ mod email_account;
 mod email_account_tests;
 mod email_index;
 mod email_tokens;
+#[cfg(test)]
+mod hidden_credential_tests;
 mod identity_creation;
 mod login_limits;
 mod machine;
