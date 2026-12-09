@@ -29,11 +29,10 @@ async fn open_link(api: &Api, captured: &CapturedEmails, to: &str, nth: usize) -
     Ok(())
 }
 
-/// Email sign-up with the address verified; returns a session token.
-async fn verified_account(api: &Api, captured: &CapturedEmails, email: &str) -> TestResult<String> {
-    sign_up(api, email, "account password 1").await?;
-    open_link(api, captured, email, 0).await?;
-    login(api, email, "account password 1").await
+/// Email sign-up (link opened by [`sign_up`]); returns a session token.
+async fn verified_account(api: &Api, email: &str) -> TestResult<String> {
+    let session = sign_up(api, email, "account password 1").await?;
+    Ok(field(&session, "access_token")?.to_string())
 }
 
 /// Add `email` from settings and open the link sent to it.
@@ -142,7 +141,7 @@ fn error_code(body: &Value) -> &str {
 #[tokio::test(flavor = "multi_thread")]
 async fn email_account_lists_removes_and_sets_primary() -> TestResult {
     let (api, captured) = Api::start_capturing().await?;
-    let session = verified_account(&api, &captured, "owner@example.com").await?;
+    let session = verified_account(&api, "owner@example.com").await?;
     assert_eq!(
         listed(&api, &session).await?,
         vec![entry("email", "owner@example.com", true)]
@@ -193,8 +192,8 @@ async fn email_account_lists_removes_and_sets_primary() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_methods_are_refused() -> TestResult {
-    let (api, captured) = Api::start_capturing().await?;
-    let session = verified_account(&api, &captured, "who@example.com").await?;
+    let api = Api::start().await?;
+    let session = verified_account(&api, "who@example.com").await?;
     for (kind, id, expected) in [
         ("oauth", "myspace", StatusCode::BAD_REQUEST),
         ("passkey", "x", StatusCode::BAD_REQUEST),

@@ -128,3 +128,13 @@ harness = true
 name = "identity_upgrade"
 path = "integration/identity_upgrade.rs"
 harness = true
+
+[[test]]
+name = "email_sign_up"
+path = "integration/email_sign_up.rs"
+harness = true
+
+[[test]]
+name = "client_ip_limits"
+path = "integration/client_ip_limits.rs"
+harness = true

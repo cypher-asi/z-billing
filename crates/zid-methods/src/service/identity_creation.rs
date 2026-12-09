@@ -1,10 +1,12 @@
 //! Identity creation service for managed identities.
 //!
-//! Email identity creation uses OPAQUE (2 round-trips).
+//! Email identity creation uses OPAQUE (2 round-trips) and completes when
+//! the emailed sign-up link is opened.
 //! OAuth creation runs from OAuth sign-in; wallet creation requires a signed
 //! sign-up nonce (see `crate::wallet_auth`).
 
 use crate::{
+    email_token::{EmailToken, EmailTokenPurpose, IssuedEmailToken, PendingSignUp},
     errors::*,
     oauth::types::OAuthProfile,
     types::*,
@@ -19,6 +21,7 @@ use zid_identity_core::{
 use zid_policy::PolicyEngine;
 use zid_storage::Storage;
 
+use super::email_tokens::TokenRequest;
 use super::oauth::oauth_link_key;
 use super::oauth_helpers::new_oauth_link;
 use super::oauth_index::{oauth_index_entry, oauth_index_key};
@@ -50,9 +53,9 @@ pub struct IdentityCreationResponse {
 
 impl<I, P, S> AuthMethodsService<I, P, S>
 where
-    I: IdentityCore + 'static,
-    P: PolicyEngine + 'static,
-    S: Storage + 'static,
+    I: IdentityCore,
+    P: PolicyEngine,
+    S: Storage,
 {
     // ========================================================================
     // Email Identity Creation (OPAQUE, 2 steps)
@@ -61,7 +64,8 @@ where
     /// Step 1 — server evaluates the blinded registration request.
     ///
     /// Does not look the address up, so it answers the same whether or not
-    /// the address is taken; the claim happens atomically in step 2.
+    /// the address is taken; nothing is claimed before the address is
+    /// verified (see [`Self::start_email_sign_up`]).
     pub async fn create_identity_via_email_init(
         &self,
         request: EmailRegisterInitRequest,
@@ -71,35 +75,110 @@ where
         self.opaque_register_init(&email_lower, &request.registration_request)
     }
 
-    /// Step 2 — client sends the `RegistrationUpload`; server creates
-    /// the identity and its email credential in one transaction.
+    /// Step 2 — client sends the `RegistrationUpload`. Creates nothing yet;
+    /// returns the email to send, chosen the same way for every caller.
+    ///
+    /// A free address gets a [`EmailTokenPurpose::CompleteSignUp`] link
+    /// carrying the password file; opening it creates the identity
+    /// ([`Self::complete_email_sign_up`]). An address that already has an
+    /// account gets an [`EmailTokenPurpose::AccountExists`] notice instead.
+    /// The caller cannot tell the two apart, and nobody can claim an address
+    /// whose mail they cannot read. `None` (no email) while a notice to the
+    /// same address is in its cooldown.
+    pub async fn start_email_sign_up(
+        &self,
+        request: EmailRegisterFinishRequest,
+    ) -> Result<Option<IssuedEmailToken>> {
+        let email = normalize_email(&request.email);
+        let opaque_record = self.opaque_register_finish(&request.registration_upload)?;
+        if self.email_is_claimed(&email).await? {
+            info!("Sign-up for a claimed address; sending an account-exists notice");
+            return self
+                .issue_email_token(TokenRequest {
+                    purpose: EmailTokenPurpose::AccountExists,
+                    email: &email,
+                    identity_id: Uuid::nil(),
+                    pending_opaque_record: None,
+                })
+                .await;
+        }
+        let pending = PendingSignUp {
+            opaque_record,
+            namespace_name: request.namespace_name,
+        };
+        info!("Email sign-up started; waiting for the address to be verified");
+        self.issue_email_token(TokenRequest {
+            purpose: EmailTokenPurpose::CompleteSignUp,
+            email: &email,
+            identity_id: Uuid::new_v4(),
+            pending_opaque_record: Some(pending.encode()?),
+        })
+        .await
+    }
+
+    /// Create the identity of a redeemed sign-up link; returns its id.
+    pub(crate) async fn complete_email_sign_up(&self, record: &EmailToken) -> Result<Uuid> {
+        let pending = record
+            .pending_opaque_record
+            .as_deref()
+            .ok_or(AuthMethodsError::InvalidEmailToken)?;
+        let pending = PendingSignUp::decode(pending)?;
+        let new_identity = NewEmailIdentity {
+            email: &record.email,
+            opaque_record: pending.opaque_record,
+            namespace_name: pending.namespace_name,
+            verified: true,
+        };
+        Ok(self.commit_email_identity(new_identity).await?.identity_id)
+    }
+
+    /// An email identity as sign-ups made it before verification came
+    /// first (unverified), for tests of what such legacy accounts may do.
+    #[cfg(test)]
+    pub(crate) async fn create_unverified_email_identity(
+        &self,
+        request: EmailRegisterFinishRequest,
+    ) -> Result<IdentityCreationResponse> {
+        let email = normalize_email(&request.email);
+        let new_identity = NewEmailIdentity {
+            email: &email,
+            opaque_record: self.opaque_register_finish(&request.registration_upload)?,
+            namespace_name: request.namespace_name,
+            verified: false,
+        };
+        self.commit_email_identity(new_identity).await
+    }
+
+    /// Create an identity and its email credential in one transaction.
     ///
     /// The credential (`auth_credentials[email]`) and the method claim
     /// (`auth_links_by_method["email:.."]`) are inserts, the same keys every
     /// email path claims, so a taken or concurrently claimed address fails
     /// with [`AuthMethodsError::EmailUnavailable`] and writes nothing.
-    pub async fn create_identity_via_email_finish(
+    async fn commit_email_identity(
         &self,
-        request: EmailRegisterFinishRequest,
+        new_identity: NewEmailIdentity<'_>,
     ) -> Result<IdentityCreationResponse> {
-        let email_lower = normalize_email(&request.email);
-        info!("OPAQUE registration finish for email");
-        let opaque_record = self.opaque_register_finish(&request.registration_upload)?;
-
-        let (mut batch, created) = self.begin_managed_sign_up("email", request.namespace_name)?;
+        let NewEmailIdentity {
+            email,
+            opaque_record,
+            namespace_name,
+            verified,
+        } = new_identity;
+        let (mut batch, created) = self.begin_managed_sign_up("email", namespace_name)?;
         let identity_id = created.identity.identity_id;
         let now = current_timestamp();
         let credential = EmailCredential {
             identity_id,
-            email: email_lower.clone(),
+            email: email.to_string(),
             opaque_record,
             created_at: now,
             updated_at: now,
-            email_verified: false,
+            email_verified: verified,
             verification_token: None,
         };
-        batch.insert(CF_AUTH_CREDENTIALS, &email_lower, &credential)?;
-        let link = SignUpLink::primary(AuthMethodType::Email, &email_lower, false);
+        batch.insert(CF_AUTH_CREDENTIALS, &email, &credential)?;
+        let link = SignUpLink::primary(AuthMethodType::Email, email, verified);
         stage_auth_link(batch.as_mut(), identity_id, link)?;
         commit_sign_up(batch, AuthMethodsError::EmailUnavailable).await?;
 
@@ -220,6 +299,14 @@ where
     pub async fn get_auth_method_count(&self, identity_id: Uuid) -> Result<usize> {
         Ok(self.sign_in_methods(identity_id).await?.len())
     }
+}
+
+/// What [`AuthMethodsService::commit_email_identity`] creates.
+struct NewEmailIdentity<'a> {
+    email: &'a str,
+    opaque_record: Vec<u8>,
+    namespace_name: Option<String>,
+    verified: bool,
 }
 
 /// Lowercased, trimmed email: the key of the credential and of its claim.

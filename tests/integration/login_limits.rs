@@ -38,12 +38,14 @@ async fn start() -> TestResult<Server> {
     let storage_config = zid_server::config::StorageConfig::Postgres(pg.clone());
     let mut config = zid_server::embedded_config(address, MASTER_KEY, storage_config);
     config.email = EmailConfig::with_provider(EmailProvider::Capture(captured.clone()));
+    config.email.min_reply = FAST_REPLY;
     tokio::spawn(zid_server::serve(listener, config));
     let cipher = StorageCipher::from_master_key(&MASTER_KEY)?;
     let storage = EncryptedStorage::postgres(&pg, cipher).await?;
     let api = Api {
         http: reqwest::Client::new(),
         base: format!("http://{address}"),
+        outbox: captured.clone(),
     };
     Ok(Server {
         api,
@@ -52,13 +54,9 @@ async fn start() -> TestResult<Server> {
     })
 }
 
-/// Sign up `email` and open its verification link; returns the identity id.
+/// Sign up `email` (link opened, one sign-in); returns the identity id.
 async fn verified_account(server: &Server, email: &str) -> TestResult<String> {
     let created = sign_up(&server.api, email, PASSWORD).await?;
-    let sent = server.captured.wait_for(email, 1, WAIT).await;
-    let token = link_token(&sent.first().ok_or("no verification email")?.text)?;
-    let body = json!({ "token": token });
-    server.api.ok("/v1/auth/email/verify", &body, None).await?;
     Ok(field(&created, "identity_id")?.to_string())
 }
 

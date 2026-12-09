@@ -6,7 +6,7 @@
  * only after the server accepted the request it belongs to.
  * Email: OPAQUE, so the password itself is never sent.
  */
-import type { IdentityCreationResponse, LoginResponse } from '@/api/types'
+import type { LoginResponse } from '@/api/types'
 import {
   addEmailFinish,
   addEmailInit,
@@ -108,8 +108,12 @@ async function opaqueRegister<T>(
   }
 }
 
-/** Create a managed account with email and password. */
-export function signUpWithEmail(email: string, password: string): Promise<IdentityCreationResponse> {
+/**
+ * Start a managed account with email and password. The server answers the
+ * same for every address and emails a link; the account exists once the
+ * link is opened, then the user signs in.
+ */
+export function signUpWithEmail(email: string, password: string): Promise<{ status: string }> {
   const address = email.trim()
   return opaqueRegister(
     password,

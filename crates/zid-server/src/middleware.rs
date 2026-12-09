@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use zid_policy::PolicyEngine;
 
+use crate::ip_limits::client_bucket;
 use crate::request_context::ClientIpSource;
 use crate::state::AppState;
 use crate::validation::validate_request_id;
@@ -88,7 +89,7 @@ pub async fn request_id_middleware(
 
 /// Rate limiting middleware
 ///
-/// Enforces rate limits based on IP address to prevent abuse.
+/// Enforces rate limits per client IP (per /64 for IPv6) to prevent abuse.
 /// This provides a first line of defense before authentication.
 pub async fn rate_limit_middleware(
     State(state): State<Arc<AppState>>,
@@ -98,10 +99,11 @@ pub async fn rate_limit_middleware(
     let direct_ip = direct_ip_from_request(&req);
     let ip_address = ClientIpSource::from_config(&state.config).resolve(req.headers(), direct_ip);
 
-    // Check IP-based rate limit using the policy engine
+    // Counted per /64 for IPv6: one client usually holds the whole block,
+    // so per-address windows would let it rotate past the limit.
     match state
         .policy_engine
-        .check_ip_rate_limit(ip_address.as_str())
+        .check_ip_rate_limit(&client_bucket(&ip_address))
         .await
     {
         Some(rate_limit) => {

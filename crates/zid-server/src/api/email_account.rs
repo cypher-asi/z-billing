@@ -110,7 +110,7 @@ fn ensure_token_len(token: &str) -> Result<(), ApiError> {
     ensure_max_len("token", token, MAX_EMAIL_TOKEN_LENGTH)
 }
 
-fn accepted() -> (StatusCode, Json<StatusResponse>) {
+pub(crate) fn accepted() -> (StatusCode, Json<StatusResponse>) {
     let body = StatusResponse { status: "accepted" };
     (StatusCode::ACCEPTED, Json(body))
 }

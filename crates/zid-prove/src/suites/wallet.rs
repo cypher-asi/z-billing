@@ -70,6 +70,12 @@ async fn sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<((String, Session), Strin
     Ok(((identity_id, session), detail))
 }
 
+/// A managed identity of a fresh wallet, for checks that need a second
+/// identity (namespace member, admin target, cross-identity lookups).
+pub async fn second_identity(ctx: &Ctx) -> Result<((String, Session), String)> {
+    sign_up(ctx, &Wallet::generate()).await
+}
+
 /// Wallet sign-up: a managed identity and its freshly signed-in session.
 pub async fn managed_sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<(String, Session)> {
     let message = nonce_message(ctx, SIGN_UP_NONCE, wallet).await?;
