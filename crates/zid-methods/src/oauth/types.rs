@@ -22,6 +22,10 @@ pub struct OAuthTokenResponse {
     /// Optional OIDC ID token (for OIDC providers like Google)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id_token: Option<String>,
+    /// Account the token was issued for; Epic Games names it here and
+    /// requires it to look the account up
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
 }
 
 /// OAuth user info from provider

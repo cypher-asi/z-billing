@@ -42,6 +42,10 @@ where
 #[derive(Debug, Clone)]
 pub struct JwtClaims {
     pub sub: String,
+    /// The machine the session was issued to. It identifies the acting
+    /// device for policy checks; it is never an authority over other
+    /// machines (authorization goes by the identity in `sub`).
+    pub machine_id: Uuid,
 }
 
 impl JwtClaims {
@@ -100,6 +104,7 @@ impl FromRequestParts<Arc<AppState>> for AuthenticatedUser {
         // Note: Revocation epoch validation already performed in introspect_token
         let claims = JwtClaims {
             sub: introspection.identity_id.to_string(),
+            machine_id: introspection.machine_id,
         };
 
         Ok(AuthenticatedUser { claims })

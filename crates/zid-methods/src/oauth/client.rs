@@ -3,6 +3,7 @@
 use crate::errors::*;
 use crate::oauth::config::{OAuthConfig, TokenEndpointAuth};
 use crate::oauth::pkce::PKCE_METHOD_S256;
+use crate::oauth::providers::epic::parse_epic_accounts;
 use crate::oauth::types::{OAuthTokenResponse, OAuthUserInfo};
 use reqwest::Client;
 use std::collections::HashMap;
@@ -104,31 +105,59 @@ impl OAuthClient {
         config: &OAuthConfig,
         access_token: &str,
     ) -> Result<OAuthUserInfo> {
-        let response = self
+        let request = self
             .http_client
             .get(&config.user_info_url)
-            .bearer_auth(access_token)
-            .send()
-            .await
-            .map_err(|e| {
-                AuthMethodsError::OAuthProviderError(format!("User info request failed: {}", e))
-            })?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(AuthMethodsError::OAuthProviderError(format!(
-                "User info request failed with status {}: {}",
-                status, body
-            )));
-        }
-
-        let json: serde_json::Value = response.json().await.map_err(|e| {
-            AuthMethodsError::OAuthProviderError(format!("Failed to parse user info: {}", e))
-        })?;
-
-        parse_user_info(&json)
+            .bearer_auth(access_token);
+        parse_user_info(&fetch_json(request, "User info").await?)
     }
+
+    /// Read the Epic Games account the token was issued for.
+    ///
+    /// Epic's account endpoint needs the account ID as an `accountId` query
+    /// parameter and answers with an array of accounts; the ID comes from
+    /// the token response, which Epic returns over the client-authenticated
+    /// token request, so it is the account the user signed in with.
+    pub async fn get_epic_account(
+        &self,
+        config: &OAuthConfig,
+        tokens: &OAuthTokenResponse,
+    ) -> Result<OAuthUserInfo> {
+        let account_id = tokens.account_id.as_deref().ok_or_else(|| {
+            AuthMethodsError::OAuthProviderError(
+                "Epic Games token response has no account_id".to_string(),
+            )
+        })?;
+        let request = self
+            .http_client
+            .get(&config.user_info_url)
+            .query(&[("accountId", account_id)])
+            .bearer_auth(&tokens.access_token);
+        parse_epic_accounts(
+            &fetch_json(request, "Epic Games account").await?,
+            account_id,
+        )
+    }
+}
+
+/// Send `request` and read a JSON body from a successful response.
+async fn fetch_json(request: reqwest::RequestBuilder, what: &str) -> Result<serde_json::Value> {
+    let response = request
+        .send()
+        .await
+        .map_err(|e| AuthMethodsError::OAuthProviderError(format!("{what} request failed: {e}")))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(AuthMethodsError::OAuthProviderError(format!(
+            "{what} request failed with status {status}: {body}"
+        )));
+    }
+
+    response.json().await.map_err(|e| {
+        AuthMethodsError::OAuthProviderError(format!("Failed to parse {what} response: {e}"))
+    })
 }
 
 /// Read user info from a provider response.
