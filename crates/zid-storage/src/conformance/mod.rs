@@ -142,6 +142,8 @@ macro_rules! storage_conformance {
                 unknown_cf_rejected,
                 compare_and_swap,
                 compare_and_swap_race,
+                batch_insert,
+                batch_insert_race,
             );
         }
     };
@@ -164,6 +166,7 @@ macro_rules! kv_backend_conformance {
                 kv_put_if_absent_one_winner,
                 kv_compare_and_swap,
                 kv_compare_and_swap_one_winner,
+                kv_batch_insert_is_all_or_nothing,
             );
             $crate::__zid_conformance_cases!(
                 $ctor,
@@ -178,6 +181,8 @@ macro_rules! kv_backend_conformance {
                 unknown_cf_rejected,
                 compare_and_swap,
                 compare_and_swap_race,
+                batch_insert,
+                batch_insert_race,
             );
             $crate::__zid_conformance_cases!($ctor, |fixture| fixture.shared(), sealed:
                 sealed_backend_holds_no_plaintext,

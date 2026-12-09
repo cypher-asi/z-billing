@@ -15,6 +15,10 @@ use zid_storage::Storage;
 // Sub-modules
 mod cleanup;
 mod email;
+mod email_account;
+#[cfg(test)]
+mod email_account_tests;
+mod email_tokens;
 mod identity_creation;
 mod machine;
 #[cfg(test)]
@@ -30,6 +34,7 @@ mod oauth_state;
 mod oauth_test_support;
 #[cfg(test)]
 mod oauth_tests;
+mod password;
 mod wallet;
 mod wallet_nonce;
 
@@ -298,7 +303,7 @@ where
         &self,
         identity_id: Uuid,
         request: EmailRegisterFinishRequest,
-    ) -> Result<()> {
+    ) -> Result<Option<crate::email_token::IssuedEmailToken>> {
         self.email_credential_register_finish(identity_id, request)
             .await
     }

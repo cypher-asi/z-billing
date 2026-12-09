@@ -122,6 +122,13 @@ pub trait Batch: Send {
     /// For type-safe usage, use `BatchExt::delete` instead.
     fn delete_raw(&mut self, cf: &str, key: Vec<u8>) -> Result<()>;
 
+    /// Insert a pre-serialized key-value pair only if the key is absent.
+    ///
+    /// If any inserted key exists at commit, the whole batch fails with
+    /// [`crate::StorageError::AlreadyExists`] and nothing is applied. For
+    /// type-safe usage, use `BatchExt::insert` instead.
+    fn insert_raw(&mut self, cf: &str, key: Vec<u8>, value: Vec<u8>) -> Result<()>;
+
     /// Commit the batch atomically
     async fn commit(self: Box<Self>) -> Result<()>;
 
@@ -143,6 +150,18 @@ pub trait BatchExt: Batch {
         let key_bytes = serialize_key(key)?;
         let value_bytes = serialize_value(value)?;
         self.put_raw(cf, key_bytes, value_bytes)
+    }
+
+    /// Insert a key-value pair only if the key is absent (type-safe); see
+    /// [`Batch::insert_raw`].
+    fn insert<K, V>(&mut self, cf: &str, key: &K, value: &V) -> Result<()>
+    where
+        K: Serialize,
+        V: Serialize,
+    {
+        let key_bytes = serialize_key(key)?;
+        let value_bytes = serialize_value(value)?;
+        self.insert_raw(cf, key_bytes, value_bytes)
     }
 
     /// Delete a key in the batch (type-safe)

@@ -195,3 +195,53 @@ pub async fn compare_and_swap_race<S: Storage + 'static>(storage: Arc<S>) {
     }
     assert_eq!(wins, 1);
 }
+
+/// A batch whose insert finds its key taken applies none of its ops.
+pub async fn batch_insert<S: Storage>(storage: Arc<S>) {
+    let claim = format!("email:{}@example.com", Uuid::new_v4());
+    let (first, second) = (sample("first"), sample("second"));
+    let mut batch = storage.batch();
+    batch
+        .insert(CF_AUTH_LINKS_BY_METHOD, &claim, &first.id)
+        .unwrap();
+    batch.put(CF_IDENTITIES, &first.id, &first).unwrap();
+    batch.commit().await.unwrap();
+
+    let mut batch = storage.batch();
+    batch.put(CF_IDENTITIES, &second.id, &second).unwrap();
+    batch
+        .insert(CF_AUTH_LINKS_BY_METHOD, &claim, &second.id)
+        .unwrap();
+    let err = batch.commit().await.unwrap_err();
+    assert!(matches!(err, StorageError::AlreadyExists), "{err}");
+    assert!(!storage.exists(CF_IDENTITIES, &second.id).await.unwrap());
+    let owner: Option<Uuid> = storage.get(CF_AUTH_LINKS_BY_METHOD, &claim).await.unwrap();
+    assert_eq!(owner, Some(first.id));
+}
+
+/// Racing batches inserting one key: exactly one commits.
+pub async fn batch_insert_race<S: Storage + 'static>(storage: Arc<S>) {
+    let claim = format!("email:{}@example.com", Uuid::new_v4());
+    let tasks: Vec<_> = (0..8)
+        .map(|i| {
+            let (storage, claim) = (Arc::clone(&storage), claim.clone());
+            tokio::spawn(async move {
+                let data = sample(&format!("writer-{i}"));
+                let mut batch = storage.batch();
+                batch.put(CF_IDENTITIES, &data.id, &data)?;
+                batch.insert(CF_AUTH_LINKS_BY_METHOD, &claim, &data.id)?;
+                batch.commit().await.map(|()| data.id)
+            })
+        })
+        .collect();
+    let mut winners = Vec::new();
+    for task in tasks {
+        match task.await.unwrap() {
+            Ok(id) => winners.push(id),
+            Err(e) => assert!(matches!(e, StorageError::AlreadyExists), "{e}"),
+        }
+    }
+    assert_eq!(winners.len(), 1);
+    let owner: Option<Uuid> = storage.get(CF_AUTH_LINKS_BY_METHOD, &claim).await.unwrap();
+    assert_eq!(owner, Some(winners[0]));
+}

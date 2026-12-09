@@ -2,6 +2,7 @@
 
 use crate::backend::{BatchOp, KvBackend};
 use crate::column_families::{CF_IDENTITIES, CF_MACHINE_KEYS, CF_OPAQUE_SERVER_SETUP};
+use crate::errors::StorageError;
 use std::sync::Arc;
 
 type Rows = Vec<(Vec<u8>, Vec<u8>)>;
@@ -195,4 +196,38 @@ pub async fn kv_compare_and_swap_one_winner(backend: Arc<dyn KvBackend>) {
         }
     }
     assert_eq!(wins, 1);
+}
+
+/// A batch whose `Insert` finds its key taken fails with `AlreadyExists`
+/// and applies none of its ops; one on a free key applies like a put.
+pub async fn kv_batch_insert_is_all_or_nothing(backend: Arc<dyn KvBackend>) {
+    let insert = |key: &[u8], value: &[u8]| BatchOp::Insert {
+        cf: CF_IDENTITIES.to_owned(),
+        key: key.to_vec(),
+        value: value.to_vec(),
+    };
+    let put = |key: &[u8]| BatchOp::Put {
+        cf: CF_MACHINE_KEYS.to_owned(),
+        key: key.to_vec(),
+        value: b"side".to_vec(),
+    };
+    backend
+        .write_batch(vec![insert(b"claim", b"first"), put(b"a")])
+        .await
+        .unwrap();
+    assert_eq!(
+        backend.get(CF_IDENTITIES, b"claim").await.unwrap(),
+        Some(b"first".to_vec())
+    );
+
+    let err = backend
+        .write_batch(vec![put(b"b"), insert(b"claim", b"second")])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, StorageError::AlreadyExists), "{err:?}");
+    assert!(!backend.exists(CF_MACHINE_KEYS, b"b").await.unwrap());
+    assert_eq!(
+        backend.get(CF_IDENTITIES, b"claim").await.unwrap(),
+        Some(b"first".to_vec())
+    );
 }

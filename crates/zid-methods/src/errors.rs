@@ -292,6 +292,20 @@ pub enum AuthMethodsError {
     #[error("Credential not found")]
     CredentialNotFound,
 
+    /// The email address cannot be claimed: another identity holds it, or a
+    /// concurrent sign-up claimed it first
+    #[error("Email address is unavailable")]
+    EmailUnavailable,
+
+    /// Email verification or password-reset token is unknown, expired, used
+    /// or for another purpose
+    #[error("Invalid or expired email token")]
+    InvalidEmailToken,
+
+    /// The identity's sign-up email address is not verified yet
+    #[error("Email address not verified")]
+    EmailNotVerified,
+
     /// Other error
     #[error("Other error: {0}")]
     Other(String),

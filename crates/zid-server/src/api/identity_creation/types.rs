@@ -56,6 +56,10 @@ pub struct IdentityCreationResponse {
     /// Warning message about upgrading
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    /// Email sign-ups: `false` until the emailed link is opened. Until then
+    /// the identity may not add credentials, enroll machines or upgrade.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email_verified: Option<bool>,
 }
 
 /// Request to complete wallet identity creation: a signed sign-up message

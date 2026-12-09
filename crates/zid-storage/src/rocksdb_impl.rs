@@ -25,7 +25,7 @@ pub struct RocksDbStorage {
     db: Arc<DB>,
     /// Serializes conditional writes (`put_if_absent`, `compare_and_swap`) so
     /// two tasks cannot both win.
-    insert_lock: Mutex<()>,
+    insert_lock: Arc<Mutex<()>>,
 }
 
 impl RocksDbStorage {
@@ -73,7 +73,7 @@ impl RocksDbStorage {
 
         Ok(Self {
             db: Arc::new(db),
-            insert_lock: Mutex::new(()),
+            insert_lock: Arc::new(Mutex::new(())),
         })
     }
 
@@ -262,6 +262,8 @@ impl Storage for RocksDbStorage {
         Box::new(RocksDbBatch {
             db: Arc::clone(&self.db),
             write_batch: WriteBatch::default(),
+            inserts: Vec::new(),
+            insert_lock: Arc::clone(&self.insert_lock),
         })
     }
 
@@ -275,6 +277,28 @@ impl Storage for RocksDbStorage {
 pub struct RocksDbBatch {
     db: Arc<DB>,
     write_batch: WriteBatch,
+    /// `(cf, key)` of every insert, checked for absence at commit.
+    inserts: Vec<(String, Vec<u8>)>,
+    insert_lock: Arc<Mutex<()>>,
+}
+
+impl RocksDbBatch {
+    fn any_insert_taken(&self) -> Result<bool> {
+        for (cf, key) in &self.inserts {
+            let cf_handle = self
+                .db
+                .cf_handle(cf)
+                .ok_or_else(|| StorageError::InvalidColumnFamily(cf.clone()))?;
+            let found = self
+                .db
+                .get_pinned_cf(cf_handle, key)
+                .map_err(|e| StorageError::Database(e.to_string()))?;
+            if found.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 #[async_trait]
@@ -301,7 +325,22 @@ impl Batch for RocksDbBatch {
         Ok(())
     }
 
+    fn insert_raw(&mut self, cf: &str, key: Vec<u8>, value: Vec<u8>) -> Result<()> {
+        self.put_raw(cf, key.clone(), value)?;
+        self.inserts.push((cf.to_owned(), key));
+        Ok(())
+    }
+
     async fn commit(self: Box<Self>) -> Result<()> {
+        // The lock makes the absence check and the write one step for every
+        // conditional writer of this process (the only writer of the files).
+        let _guard = self
+            .insert_lock
+            .lock()
+            .map_err(|_| StorageError::Database("insert lock poisoned".into()))?;
+        if self.any_insert_taken()? {
+            return Err(StorageError::AlreadyExists);
+        }
         self.db
             .write(self.write_batch)
             .map_err(|e| StorageError::Database(e.to_string()))?;

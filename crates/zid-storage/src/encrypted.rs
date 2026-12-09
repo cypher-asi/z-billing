@@ -233,6 +233,17 @@ impl Batch for EncryptedBatch {
         Ok(())
     }
 
+    fn insert_raw(&mut self, cf: &str, key: Vec<u8>, value: Vec<u8>) -> Result<()> {
+        let stored_key = self.codec.stored_key(cf, &key)?;
+        let sealed = self.codec.seal(cf, &key, &stored_key, &value)?;
+        self.ops.push(BatchOp::Insert {
+            cf: cf.to_owned(),
+            key: stored_key,
+            value: sealed,
+        });
+        Ok(())
+    }
+
     fn delete_raw(&mut self, cf: &str, key: Vec<u8>) -> Result<()> {
         let stored_key = self.codec.stored_key(cf, &key)?;
         self.ops.push(BatchOp::Delete {
@@ -249,7 +260,10 @@ impl Batch for EncryptedBatch {
         self.backend
             .write_batch(self.ops)
             .await
-            .map_err(|e| StorageError::TransactionError(format!("batch commit: {e}")))
+            .map_err(|e| match e {
+                StorageError::AlreadyExists => e,
+                e => StorageError::TransactionError(format!("batch commit: {e}")),
+            })
     }
 
     fn rollback(self: Box<Self>) {

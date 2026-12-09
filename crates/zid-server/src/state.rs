@@ -46,6 +46,8 @@ pub struct AppState {
     pub integrations_service: Arc<IntegrationsService<AnyStorage>>,
     /// Policy engine handle for policy-aware endpoints.
     pub policy_engine: Arc<PolicyEngine>,
+    /// Sends verification and password-reset emails.
+    pub mailer: crate::email::Mailer,
 }
 
 /// Open the configured backend (see [`StorageConfig`]). For Postgres this
@@ -131,7 +133,10 @@ impl AppState {
 
         let integrations_service = Arc::new(IntegrationsService::new(storage.clone()));
 
+        let mailer = crate::email::Mailer::from_config(&config.email);
+
         Ok(AppState {
+            mailer,
             config,
             storage,
             identity_service,

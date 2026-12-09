@@ -84,43 +84,9 @@ where
         ip_address: String,
         user_agent: String,
     ) -> Result<AuthResult> {
-        let state: OpaqueLoginState = self
-            .storage
-            .get(CF_OPAQUE_LOGIN_STATE, &request.login_state_id)
-            .await?
-            .ok_or(AuthMethodsError::OpaqueLoginStateNotFound(
-                request.login_state_id,
-            ))?;
-
-        self.storage
-            .delete(CF_OPAQUE_LOGIN_STATE, &request.login_state_id)
+        let credential = self
+            .finish_opaque_login(request.login_state_id, &request.credential_finalization)
             .await?;
-
-        if current_timestamp() > state.created_at + OPAQUE_LOGIN_STATE_TTL_SECS {
-            return Err(AuthMethodsError::OpaqueLoginStateNotFound(
-                request.login_state_id,
-            ));
-        }
-
-        let server_login: opaque_ke::ServerLogin<ZeroAuthOpaque> =
-            serde_json::from_slice(&state.server_login_bytes)
-                .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
-
-        let finalization = opaque_ke::CredentialFinalization::<ZeroAuthOpaque>::deserialize(
-            &request.credential_finalization,
-        )
-        .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
-
-        server_login
-            .finish(finalization, opaque_ke::ServerLoginParameters::default())
-            .map_err(|_| AuthMethodsError::InvalidCredentials)?;
-
-        let credential: EmailCredential = self
-            .storage
-            .get(CF_AUTH_CREDENTIALS, &state.email)
-            .await?
-            .ok_or(AuthMethodsError::InvalidCredentials)?;
-
         let identity = self.check_identity_status_opaque(&credential).await?;
 
         let (final_machine_id, warning) = self
@@ -146,65 +112,44 @@ where
         Ok(auth_result)
     }
 
-    /// Attach an email credential via OPAQUE registration – step 1.
-    pub(super) async fn email_credential_register_init(
+    /// Consume a login state and check its finalisation, which proves the
+    /// password. Returns the credential the login was for.
+    pub(crate) async fn finish_opaque_login(
         &self,
-        identity_id: Uuid,
-        request: EmailRegisterInitRequest,
-    ) -> Result<EmailRegisterInitResponse> {
-        let _identity = self.identity_core.get_identity(identity_id).await?;
-        let email_lower = request.email.trim().to_lowercase();
-
-        if self
+        login_state_id: Uuid,
+        credential_finalization: &[u8],
+    ) -> Result<EmailCredential> {
+        let state: OpaqueLoginState = self
             .storage
-            .exists(CF_AUTH_CREDENTIALS, &email_lower)
+            .get(CF_OPAQUE_LOGIN_STATE, &login_state_id)
             .await?
-        {
-            return Err(AuthMethodsError::Other(
-                "Email already registered".to_string(),
-            ));
-        }
-
-        self.opaque_register_init(&email_lower, &request.registration_request)
-    }
-
-    /// Attach an email credential via OPAQUE registration – step 2.
-    pub(super) async fn email_credential_register_finish(
-        &self,
-        identity_id: Uuid,
-        request: EmailRegisterFinishRequest,
-    ) -> Result<()> {
-        let _identity = self.identity_core.get_identity(identity_id).await?;
-        let email_lower = request.email.trim().to_lowercase();
-
-        if self
-            .storage
-            .exists(CF_AUTH_CREDENTIALS, &email_lower)
-            .await?
-        {
-            return Err(AuthMethodsError::Other(
-                "Email already registered".to_string(),
-            ));
-        }
-
-        let opaque_record = self.opaque_register_finish(&request.registration_upload)?;
-
-        let credential = EmailCredential {
-            identity_id,
-            email: email_lower.clone(),
-            opaque_record,
-            created_at: current_timestamp(),
-            updated_at: current_timestamp(),
-            email_verified: false,
-            verification_token: None,
-        };
+            .ok_or(AuthMethodsError::OpaqueLoginStateNotFound(login_state_id))?;
 
         self.storage
-            .put(CF_AUTH_CREDENTIALS, &email_lower, &credential)
+            .delete(CF_OPAQUE_LOGIN_STATE, &login_state_id)
             .await?;
 
-        info!("Email credential attached for identity {}", identity_id);
-        Ok(())
+        if current_timestamp() > state.created_at + OPAQUE_LOGIN_STATE_TTL_SECS {
+            return Err(AuthMethodsError::OpaqueLoginStateNotFound(login_state_id));
+        }
+
+        let server_login: opaque_ke::ServerLogin<ZeroAuthOpaque> =
+            serde_json::from_slice(&state.server_login_bytes)
+                .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+
+        let finalization = opaque_ke::CredentialFinalization::<ZeroAuthOpaque>::deserialize(
+            credential_finalization,
+        )
+        .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+
+        server_login
+            .finish(finalization, opaque_ke::ServerLoginParameters::default())
+            .map_err(|_| AuthMethodsError::InvalidCredentials)?;
+
+        self.storage
+            .get(CF_AUTH_CREDENTIALS, &state.email)
+            .await?
+            .ok_or(AuthMethodsError::InvalidCredentials)
     }
 
     // ========================================================================

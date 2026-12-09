@@ -354,6 +354,15 @@ mod tests {
             Ok(())
         }
 
+        fn insert_raw(
+            &mut self,
+            _cf: &str,
+            _key: Vec<u8>,
+            _value: Vec<u8>,
+        ) -> zid_storage::Result<()> {
+            Ok(())
+        }
+
         fn delete_raw(&mut self, _cf: &str, _key: Vec<u8>) -> zid_storage::Result<()> {
             Ok(())
         }

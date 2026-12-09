@@ -136,6 +136,58 @@ pub struct EmailRegisterFinishRequest {
     pub namespace_name: Option<String>,
 }
 
+/// Change password – step 1 request: an OPAQUE login with the current
+/// password and a registration of the new one, in one round trip.
+#[derive(Debug, Clone)]
+pub struct ChangePasswordInitRequest {
+    /// Email address whose password changes
+    pub email: String,
+    /// Serialised OPAQUE `CredentialRequest` (current password)
+    pub credential_request: Vec<u8>,
+    /// Serialised OPAQUE `RegistrationRequest` (new password)
+    pub registration_request: Vec<u8>,
+}
+
+/// Change password – step 1 response.
+#[derive(Debug, Clone)]
+pub struct ChangePasswordInitResponse {
+    /// Serialised OPAQUE `CredentialResponse`
+    pub credential_response: Vec<u8>,
+    /// Serialised OPAQUE `RegistrationResponse`
+    pub registration_response: Vec<u8>,
+    /// Ephemeral login state ID for the finish step
+    pub login_state_id: Uuid,
+}
+
+/// Change password – step 2 request.
+#[derive(Debug, Clone)]
+pub struct ChangePasswordFinishRequest {
+    /// State ID returned from init
+    pub login_state_id: Uuid,
+    /// Serialised OPAQUE `CredentialFinalization` (proves the current password)
+    pub credential_finalization: Vec<u8>,
+    /// Serialised OPAQUE `RegistrationUpload` (new password)
+    pub registration_upload: Vec<u8>,
+}
+
+/// An address whose ownership was just proven by an emailed token.
+#[derive(Debug, Clone)]
+pub struct VerifiedEmail {
+    /// Identity the address belongs to
+    pub identity_id: Uuid,
+    /// The verified address
+    pub email: String,
+}
+
+/// Verification state of an identity's sign-up email address.
+#[derive(Debug, Clone)]
+pub struct EmailStatus {
+    /// The address
+    pub email: String,
+    /// Whether its owner proved control of it
+    pub email_verified: bool,
+}
+
 /// OAuth provider
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
