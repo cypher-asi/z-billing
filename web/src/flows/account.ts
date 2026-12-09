@@ -27,7 +27,8 @@ import { saveVault, vaultSummary } from '@/session/storage'
 
 const PERSONAL_NAMESPACE = 'Personal'
 
-function label(deviceName: string): DeviceLabel {
+/** The label of this browser as a device named `deviceName`. */
+export function deviceLabel(deviceName: string): DeviceLabel {
   return { device_name: deviceName.trim(), device_platform: 'web' }
 }
 
@@ -43,7 +44,7 @@ export async function signInWithDevice(vault: string, passphrase: string): Promi
 /** Create a self-custody account with this browser as its first device. */
 export async function createSelfCustodyAccount(deviceName: string, passphrase: string): Promise<CreatedIdentity> {
   const created = await crypto('createIdentity', {
-    device: label(deviceName),
+    device: deviceLabel(deviceName),
     namespace: PERSONAL_NAMESPACE,
     passphrase,
     now: nowSeconds(),
@@ -63,7 +64,7 @@ export async function recoverAccount(
   const recovered = await crypto('recoverIdentity', {
     identityId,
     shards: phrases,
-    device: label(deviceName),
+    device: deviceLabel(deviceName),
     passphrase,
     now: nowSeconds(),
   })
@@ -74,7 +75,7 @@ export async function recoverAccount(
 
 /** Make this browser's keys and the code another device approves. */
 export async function prepareJoin(identityId: string, deviceName: string, passphrase: string): Promise<PreparedEnrollment> {
-  const prepared = await crypto('prepareEnrollment', { identityId, device: label(deviceName), passphrase })
+  const prepared = await crypto('prepareEnrollment', { identityId, device: deviceLabel(deviceName), passphrase })
   saveVault(prepared.vault)
   return prepared
 }

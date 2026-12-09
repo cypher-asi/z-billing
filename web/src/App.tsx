@@ -13,6 +13,7 @@ import { ResetPassword } from '@/pages/ResetPassword'
 import { SignIn } from '@/pages/SignIn'
 import { SignUp } from '@/pages/SignUp'
 import { Status } from '@/pages/Status'
+import { Upgrade } from '@/pages/Upgrade'
 import { VerifyEmail } from '@/pages/VerifyEmail'
 import { Welcome } from '@/pages/Welcome'
 import { EmailStatusProvider } from '@/session/EmailStatusContext'
@@ -47,6 +48,14 @@ export function App() {
               element={
                 <RequireSession>
                   <Devices />
+                </RequireSession>
+              }
+            />
+            <Route
+              path="/account/upgrade"
+              element={
+                <RequireSession>
+                  <Upgrade />
                 </RequireSession>
               }
             />

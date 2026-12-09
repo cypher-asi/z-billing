@@ -49,20 +49,28 @@ export async function createWalletAccount(wallet = new TestWallet()): Promise<{ 
   return { wallet, login }
 }
 
-/** Store `login` as the app's session, then open `path`. */
-export async function signInAs(page: Page, login: Login, path = '/account'): Promise<void> {
+/**
+ * Store `login` as the app's session, then open `path`. With `fresh`, the
+ * session counts as a sign-in made just now (as actions that need a recent
+ * sign-in, such as the upgrade, check).
+ */
+export async function signInAs(page: Page, login: Login, path = '/account', fresh = false): Promise<void> {
   await page.goto('/status')
-  await page.evaluate((l) => {
-    const session = {
-      accessToken: l.access_token,
-      refreshToken: l.refresh_token,
-      sessionId: l.session_id,
-      machineId: l.machine_id,
-      expiresAt: Date.parse(l.expires_at),
-      method: 'wallet',
-    }
-    localStorage.setItem('zid.session', JSON.stringify(session))
-  }, login)
+  await page.evaluate(
+    ([l, isFresh]) => {
+      const session = {
+        accessToken: l.access_token,
+        refreshToken: l.refresh_token,
+        sessionId: l.session_id,
+        machineId: l.machine_id,
+        expiresAt: Date.parse(l.expires_at),
+        method: 'wallet',
+        ...(isFresh ? { signedInAt: Date.now() } : {}),
+      }
+      localStorage.setItem('zid.session', JSON.stringify(session))
+    },
+    [login, fresh] as const,
+  )
   await page.goto(path)
 }
 

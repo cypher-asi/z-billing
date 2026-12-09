@@ -49,6 +49,8 @@ export interface CryptoOps {
     passphrase: string
     now: number
   }) => CreatedIdentity
+  /** New keys for a managed identity's upgrade; `request` is the upgrade body. */
+  upgradeIdentity: (a: { identityId: string; device: DeviceLabel; passphrase: string; now: number }) => CreatedIdentity
   prepareEnrollment: (a: { identityId: string; device: DeviceLabel; passphrase: string }) => PreparedEnrollment
   inspectEnrollmentToken: (a: { token: string }) => EnrollmentSummary
   signChallenge: (a: { vault: string; passphrase: string; challenge: string }) => string

@@ -26,6 +26,7 @@ import {
 } from './storage'
 
 const REFRESH_MARGIN_MS = 60_000
+const REAUTH_REQUIRED = 'REAUTH_REQUIRED'
 const SESSION_ENDED = 'Your session has ended. Please sign in again.'
 
 export interface SessionApi {
@@ -107,7 +108,8 @@ function useAuthedCall(
       try {
         return await request<T>(path, { ...options, token: current.accessToken })
       } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 401) throw error
+        // REAUTH_REQUIRED: the session is fine but too old for this action.
+        if (!(error instanceof ApiError) || error.status !== 401 || error.code === REAUTH_REQUIRED) throw error
       }
       const renewed = await refresh(current)
       try {
