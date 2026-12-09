@@ -12,9 +12,8 @@ use zid_methods::{
     OAuthCompleteRequest as AuthOAuthCompleteRequest,
 };
 
-use super::helpers::{
-    create_login_session, format_timestamp_rfc3339, hash_for_log, parse_oauth_provider,
-};
+use super::helpers::{create_login_session, format_timestamp_rfc3339, parse_oauth_provider};
+use crate::validation::{validate_login_email, validate_oauth_callback};
 use crate::{
     error::{map_service_error, ApiError, MapServiceErr},
     state::AppState,
@@ -133,7 +132,7 @@ pub async fn login_machine(
     Json(req): Json<MachineLoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
     tracing::info!(
-        ip = %ctx.ip_address,
+        ip_pseudonym = %ctx.ip_pseudonym,
         user_agent = %ctx.user_agent,
         machine_id = %req.machine_id,
         "Machine authentication attempt"
@@ -158,7 +157,7 @@ pub async fn login_machine(
         .await
         .map_err(|e| {
             tracing::warn!(
-                ip = %ctx.ip_address,
+                ip_pseudonym = %ctx.ip_pseudonym,
                 machine_id = %req.machine_id,
                 error = %e,
                 "Machine authentication failed"
@@ -176,12 +175,13 @@ pub async fn login_email_init(
     Json(req): Json<EmailLoginInitApiRequest>,
 ) -> Result<Json<EmailLoginInitApiResponse>, ApiError> {
     tracing::info!(
-        ip = %ctx.ip_address,
+        ip_pseudonym = %ctx.ip_pseudonym,
         user_agent = %ctx.user_agent,
-        email_hash = %hash_for_log(&req.email),
+        email_pseudonym = %state.log_pseudonyms.email(&req.email),
         "OPAQUE email login init"
     );
 
+    validate_login_email(&req.email)?;
     let credential_request = BASE64_STANDARD
         .decode(&req.credential_request)
         .map_err(|_| ApiError::InvalidRequest("Invalid base64 for credential_request".into()))?;
@@ -195,8 +195,8 @@ pub async fn login_email_init(
         .await
         .map_err(|e| {
             tracing::warn!(
-                ip = %ctx.ip_address,
-                email_hash = %hash_for_log(&req.email),
+                ip_pseudonym = %ctx.ip_pseudonym,
+                email_pseudonym = %state.log_pseudonyms.email(&req.email),
                 error = %e,
                 "OPAQUE email login init failed"
             );
@@ -216,7 +216,7 @@ pub async fn login_email_finish(
     Json(req): Json<EmailLoginFinishApiRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
     tracing::info!(
-        ip = %ctx.ip_address,
+        ip_pseudonym = %ctx.ip_pseudonym,
         user_agent = %ctx.user_agent,
         login_state_id = %req.login_state_id,
         "OPAQUE email login finish"
@@ -242,7 +242,7 @@ pub async fn login_email_finish(
         .await
         .map_err(|e| {
             tracing::warn!(
-                ip = %ctx.ip_address,
+                ip_pseudonym = %ctx.ip_pseudonym,
                 login_state_id = %req.login_state_id,
                 error = %e,
                 "OPAQUE email login finish failed"
@@ -281,6 +281,7 @@ pub async fn oauth_complete(
     Json(req): Json<OAuthCompleteRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
     let provider = parse_oauth_provider(&provider_str)?;
+    validate_oauth_callback(&req.code, &req.state, &req.code_verifier)?;
 
     let oauth_request = AuthOAuthCompleteRequest {
         provider,

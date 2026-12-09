@@ -9,9 +9,7 @@ use zid_identity_core::IdentityCoreService;
 use zid_methods::AuthMethodsService;
 use zid_policy::PolicyEngineImpl;
 use zid_storage::testing::{fresh_database_url, test_cipher, test_config};
-use zid_storage::{
-    EncryptedStorage, KvBackend, PostgresBackend, RocksDbStorage, Storage, CF_OPAQUE_LOGIN_STATE,
-};
+use zid_storage::{EncryptedStorage, KvBackend, PostgresBackend, Storage, CF_OPAQUE_LOGIN_STATE};
 
 struct NoEvents;
 
@@ -30,13 +28,12 @@ fn auth_methods<S: Storage + 'static>(
 ) -> AuthMethodsService<IdentityCoreService<PolicyEngineImpl<S>, NoEvents, S>, PolicyEngineImpl<S>, S>
 {
     let policy = Arc::new(PolicyEngineImpl::new(storage.clone()));
-    let identity = Arc::new(IdentityCoreService::new(
-        policy.clone(),
-        Arc::new(NoEvents),
-        storage.clone(),
-    ));
+    let identity = Arc::new(
+        IdentityCoreService::new(policy.clone(), Arc::new(NoEvents), storage.clone())
+            .with_managed_keys(zid_identity_core::ManagedKeyring::new(1, [0x4d; 32])),
+    );
     let setup = Arc::new(zid_crypto::generate_server_setup());
-    AuthMethodsService::new(identity, policy, storage, [9u8; 32], setup)
+    AuthMethodsService::new(identity, policy, storage, setup)
 }
 
 fn login_state(email: &str, created_at: u64) -> OpaqueLoginState {
@@ -115,6 +112,9 @@ async fn opaque_login_state_lifecycle_on_postgres_is_sealed() {
 #[tokio::test]
 async fn opaque_login_state_lifecycle_on_rocksdb() {
     let dir = tempfile::tempdir().unwrap();
-    let storage = Arc::new(RocksDbStorage::open(dir.path()).unwrap());
+    let storage = EncryptedStorage::rocksdb(dir.path().join("db"), test_cipher())
+        .await
+        .unwrap();
+    let storage = Arc::new(storage);
     check_login_state_lifecycle(storage).await;
 }

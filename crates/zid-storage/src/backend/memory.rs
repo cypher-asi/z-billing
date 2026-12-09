@@ -34,6 +34,10 @@ fn entry_key(cf: &str, key: &[u8]) -> (String, Vec<u8>) {
 
 #[async_trait]
 impl KvBackend for MemoryBackend {
+    fn backend_name(&self) -> &'static str {
+        "memory"
+    }
+
     async fn get(&self, cf: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
         Ok(self.lock()?.get(&entry_key(cf, key)).cloned())
     }
@@ -58,17 +62,19 @@ impl KvBackend for MemoryBackend {
         &self,
         cf: &str,
         key: &[u8],
-        expected: &[u8],
-        new: &[u8],
+        expected: Option<&[u8]>,
+        new: Option<&[u8]>,
     ) -> Result<bool> {
         let mut table = self.lock()?;
-        match table.get_mut(&entry_key(cf, key)) {
-            Some(current) if current.as_slice() == expected => {
-                *current = new.to_vec();
-                Ok(true)
-            }
-            _ => Ok(false),
+        let entry = entry_key(cf, key);
+        if table.get(&entry).map(Vec::as_slice) != expected {
+            return Ok(false);
         }
+        match new {
+            Some(value) => table.insert(entry, value.to_vec()),
+            None => table.remove(&entry),
+        };
+        Ok(true)
     }
 
     async fn delete(&self, cf: &str, key: &[u8]) -> Result<()> {
@@ -81,11 +87,25 @@ impl KvBackend for MemoryBackend {
     }
 
     async fn scan_prefix(&self, cf: &str, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        self.scan_prefix_page(cf, prefix, None, usize::MAX).await
+    }
+
+    async fn scan_prefix_page(
+        &self,
+        cf: &str,
+        prefix: &[u8],
+        start_after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         let table = self.lock()?;
-        let start = Bound::Included(entry_key(cf, prefix));
+        let start = match start_after {
+            Some(after) if after >= prefix => Bound::Excluded(entry_key(cf, after)),
+            _ => Bound::Included(entry_key(cf, prefix)),
+        };
         let entries = table
             .range((start, Bound::Unbounded))
             .take_while(|((entry_cf, key), _)| entry_cf == cf && key.starts_with(prefix))
+            .take(limit)
             .map(|((_, key), value)| (key.clone(), value.clone()))
             .collect();
         Ok(entries)
@@ -125,4 +145,11 @@ mod tests {
     }
 
     crate::kv_backend_conformance!(conformance, memory_backend);
+
+    async fn memory_storage() -> Fixture<crate::EncryptedStorage> {
+        Fixture::new(Arc::new(crate::EncryptedStorage::open_test().unwrap()))
+    }
+
+    // Keeps the macro for `Storage` impls without a `KvBackend` exercised.
+    crate::storage_conformance!(typed_only, memory_storage);
 }

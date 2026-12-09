@@ -204,7 +204,7 @@ pub(crate) fn machine_key_body(
 
 /// Split the Neural Key 3-of-5, seal two shards with the device root, and
 /// return the vault JSON and the three user shards.
-fn split_and_seal(
+pub(crate) fn split_and_seal(
     neural_key: &NeuralKey,
     device_root: &NeuralKey,
     (identity_id, machine_id): (Uuid, Uuid),

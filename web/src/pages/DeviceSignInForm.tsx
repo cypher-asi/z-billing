@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { Code, Text } from '@cypher-asi/zui'
 import { Alert } from '@/components/Alert'
 import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
@@ -30,9 +31,9 @@ export function DeviceSignInForm({ vault, summary, onSignedIn }: DeviceSignInFor
 
   return (
     <form onSubmit={submit} noValidate>
-      <p className="muted">
-        This browser holds the keys of account <code>{shortId(summary.identity_id)}</code> as “{summary.device_name}”.
-      </p>
+      <Text variant="muted">
+        This browser holds the keys of account <Code>{shortId(summary.identity_id)}</Code> as “{summary.device_name}”.
+      </Text>
       {error && <Alert kind="error">{error}</Alert>}
       <Field
         label="Device passphrase"

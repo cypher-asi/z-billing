@@ -8,6 +8,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 use zid_identity_core::{IdentityCore, MachineKey};
 
+use crate::validation::{ensure_max_len, MAX_NAME_LENGTH, MAX_REASON_LENGTH};
 use crate::{
     error::{ApiError, MapServiceErr},
     extractors::{AuthenticatedUser, JsonWithErrors},
@@ -83,6 +84,8 @@ pub async fn enroll_machine(
     let identity_id = auth.claims.identity_id()?;
     require_verified_email(&state, identity_id).await?;
 
+    ensure_max_len("device_name", &req.device_name, MAX_NAME_LENGTH)?;
+    ensure_max_len("device_platform", &req.device_platform, MAX_NAME_LENGTH)?;
     let public_key = parse_hex_machine_public_key(&req.public_key)?;
     let authorization_signature = parse_hex_signature(&req.authorization_signature)?;
     let capabilities = parse_capabilities(&req.capabilities)?;
@@ -179,6 +182,7 @@ pub async fn revoke_machine(
     // machine is passed only so policy checks the acting device, not the
     // (possibly lost) target.
     let identity_id = auth.claims.identity_id()?;
+    ensure_max_len("reason", &req.reason, MAX_REASON_LENGTH)?;
 
     state
         .identity_service

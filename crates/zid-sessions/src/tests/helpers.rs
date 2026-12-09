@@ -48,14 +48,22 @@ pub async fn create_test_session_service(
     storage: Arc<EncryptedStorage>,
     identity_core: Arc<TestIdentityService>,
 ) -> SessionService<EncryptedStorage, TestIdentityService, NoOpEventPublisher> {
-    let service_master_key = [42u8; 32];
+    create_session_service_with_key(storage, identity_core, [42u8; 32]).await
+}
+
+/// Session service whose token-signing key is `token_signing_key`.
+pub async fn create_session_service_with_key(
+    storage: Arc<EncryptedStorage>,
+    identity_core: Arc<TestIdentityService>,
+    token_signing_key: [u8; 32],
+) -> SessionService<EncryptedStorage, TestIdentityService, NoOpEventPublisher> {
     let issuer = "zid.test".to_string();
     let default_audience = vec!["zero-vault.test".to_string()];
 
     let service = SessionService::new(
         storage,
         identity_core,
-        service_master_key,
+        token_signing_key,
         issuer,
         default_audience,
     );

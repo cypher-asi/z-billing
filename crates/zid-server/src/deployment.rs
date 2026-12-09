@@ -1,18 +1,20 @@
 //! Settings that differ between hosting environments.
 //!
 //! zid-server runs self-hosted, embedded in the desktop app, and on Vercel
-//! (container runtime, see `vercel.json`). Vercel needs two safety defaults:
+//! (container runtime, see `vercel.json`).
 //!
-//! - `INTEGRATIONS_ENABLED` (`true`/`false`): the integrations endpoints
-//!   (`POST /v1/integrations/register`, `GET /v1/events/stream`) authenticate
-//!   callers by `X-Client-Cert*` headers that a TLS-terminating proxy is meant
-//!   to set. Vercel does no mTLS and passes those headers through, so anyone
-//!   could forge them. Default: off when `VERCEL` is set, on otherwise.
+//! - `INTEGRATIONS_ENABLED` (`true`/`false`, default `true`): serve the
+//!   integrations endpoints. Integration services authenticate with API keys
+//!   issued by an admin (no client certificates, which Vercel cannot check),
+//!   so they are safe on every host; the flag remains as an opt-out.
 //! - `CLIENT_IP_HEADER`: a request header holding the real client IP, used for
 //!   rate limiting and logs. Default: `x-vercel-forwarded-for` when `VERCEL` is
 //!   set, none otherwise; `none` turns it off. Vercel overwrites this header on
 //!   every request, so clients cannot spoof it there. `TRUSTED_PROXIES` cannot
 //!   be used on Vercel because its proxy addresses are not fixed.
+//! - `ADMIN_IDENTITY_IDS` (comma-separated identity UUIDs, default none) and
+//!   `ADMIN_MAX_AUTH_AGE_SECS` (default 300): who may call `/v1/admin/*`, see
+//!   [`AdminConfig`]. With no admins every admin route answers 403.
 //!
 //! Only set `CLIENT_IP_HEADER` behind a proxy that overwrites that header:
 //! otherwise clients choose their own rate-limit key.
@@ -22,6 +24,7 @@
 
 use anyhow::{bail, Context, Result};
 use axum::http::HeaderName;
+use uuid::Uuid;
 
 /// Header Vercel fills with the client IP; clients cannot override it.
 pub const VERCEL_CLIENT_IP_HEADER: &str = "x-vercel-forwarded-for";
@@ -33,19 +36,77 @@ pub struct DeploymentConfig {
     pub integrations_enabled: bool,
     /// Header whose first value is the client IP, if a proxy sets it.
     pub client_ip_header: Option<HeaderName>,
+    /// Who may use the admin routes.
+    pub admin: AdminConfig,
+}
+
+/// Admin authorization: an allowlist of identities, checked on a normal
+/// session token (see `crate::extractors::AdminUser`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminConfig {
+    /// Identities allowed to call admin routes (`ADMIN_IDENTITY_IDS`).
+    pub identity_ids: Vec<Uuid>,
+    /// How recently the admin's session must have signed in
+    /// (`ADMIN_MAX_AUTH_AGE_SECS`).
+    pub max_auth_age_secs: u64,
+}
+
+/// Default of `ADMIN_MAX_AUTH_AGE_SECS`.
+pub const DEFAULT_ADMIN_MAX_AUTH_AGE_SECS: u64 = 300;
+
+impl Default for AdminConfig {
+    fn default() -> Self {
+        Self {
+            identity_ids: Vec::new(),
+            max_auth_age_secs: DEFAULT_ADMIN_MAX_AUTH_AGE_SECS,
+        }
+    }
+}
+
+impl AdminConfig {
+    fn from_lookup(lookup: &impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let mut identity_ids = Vec::new();
+        for raw in lookup("ADMIN_IDENTITY_IDS").unwrap_or_default().split(',') {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                continue;
+            }
+            let id = Uuid::parse_str(raw)
+                .with_context(|| format!("Invalid identity id in ADMIN_IDENTITY_IDS: {raw}"))?;
+            identity_ids.push(id);
+        }
+        let max_auth_age_secs = match lookup("ADMIN_MAX_AUTH_AGE_SECS") {
+            Some(raw) => raw
+                .trim()
+                .parse()
+                .with_context(|| format!("Invalid ADMIN_MAX_AUTH_AGE_SECS: {raw}"))?,
+            None => DEFAULT_ADMIN_MAX_AUTH_AGE_SECS,
+        };
+        Ok(Self {
+            identity_ids,
+            max_auth_age_secs,
+        })
+    }
+
+    /// Whether `identity_id` is on the allowlist.
+    pub fn is_admin(&self, identity_id: Uuid) -> bool {
+        self.identity_ids.contains(&identity_id)
+    }
 }
 
 impl DeploymentConfig {
     /// Self-hosted and desktop defaults: integrations on, client IP from the
-    /// connection (or `TRUSTED_PROXIES`).
+    /// connection (or `TRUSTED_PROXIES`), no admins.
     pub fn self_hosted() -> Self {
         Self {
             integrations_enabled: true,
             client_ip_header: None,
+            admin: AdminConfig::default(),
         }
     }
 
-    /// Read `VERCEL`, `INTEGRATIONS_ENABLED` and `CLIENT_IP_HEADER`.
+    /// Read `VERCEL`, `INTEGRATIONS_ENABLED`, `CLIENT_IP_HEADER` and the
+    /// admin variables.
     pub fn from_env() -> Result<Self> {
         Self::from_lookup(|name| std::env::var(name).ok())
     }
@@ -54,7 +115,7 @@ impl DeploymentConfig {
         let on_vercel = lookup("VERCEL").is_some_and(|v| !v.is_empty());
         let integrations_enabled = match lookup("INTEGRATIONS_ENABLED") {
             Some(raw) => parse_bool("INTEGRATIONS_ENABLED", &raw)?,
-            None => !on_vercel,
+            None => true,
         };
         let client_ip_header = match lookup("CLIENT_IP_HEADER") {
             Some(raw) => parse_header_name(&raw)?,
@@ -64,6 +125,7 @@ impl DeploymentConfig {
         Ok(Self {
             integrations_enabled,
             client_ip_header,
+            admin: AdminConfig::from_lookup(&lookup)?,
         })
     }
 }
@@ -115,17 +177,13 @@ mod tests {
         let cases: [DeploymentCase; 6] = [
             (&[], true, None),
             (&[("VERCEL", "")], true, None),
-            (&[("VERCEL", "1")], false, header(VERCEL_CLIENT_IP_HEADER)),
+            (&[("VERCEL", "1")], true, header(VERCEL_CLIENT_IP_HEADER)),
             (
-                &[("VERCEL", "1"), ("INTEGRATIONS_ENABLED", "true")],
-                true,
+                &[("VERCEL", "1"), ("INTEGRATIONS_ENABLED", "false")],
+                false,
                 header(VERCEL_CLIENT_IP_HEADER),
             ),
-            (
-                &[("VERCEL", "1"), ("CLIENT_IP_HEADER", "none")],
-                false,
-                None,
-            ),
+            (&[("VERCEL", "1"), ("CLIENT_IP_HEADER", "none")], true, None),
             (
                 &[
                     ("INTEGRATIONS_ENABLED", "off"),
@@ -139,6 +197,7 @@ mod tests {
             let expected = DeploymentConfig {
                 integrations_enabled,
                 client_ip_header,
+                admin: AdminConfig::default(),
             };
             assert_eq!(load(vars).unwrap(), expected, "vars={vars:?}");
         }
@@ -148,6 +207,28 @@ mod tests {
     fn rejects_invalid_values() {
         assert!(load(&[("INTEGRATIONS_ENABLED", "maybe")]).is_err());
         assert!(load(&[("CLIENT_IP_HEADER", "bad header")]).is_err());
+        assert!(load(&[("ADMIN_IDENTITY_IDS", "not-a-uuid")]).is_err());
+        assert!(load(&[("ADMIN_MAX_AUTH_AGE_SECS", "-1")]).is_err());
+    }
+
+    #[test]
+    fn admin_allowlist_is_read() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let ids = format!(" {a}, ,{b} ");
+        let vars = [
+            ("ADMIN_IDENTITY_IDS", ids.as_str()),
+            ("ADMIN_MAX_AUTH_AGE_SECS", "60"),
+        ];
+        let vars: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let config = DeploymentConfig::from_lookup(|name| vars.get(name).cloned()).unwrap();
+        assert_eq!(config.admin.identity_ids, vec![a, b]);
+        assert_eq!(config.admin.max_auth_age_secs, 60);
+        assert!(config.admin.is_admin(b));
+        assert!(!config.admin.is_admin(Uuid::new_v4()));
+        assert!(!DeploymentConfig::self_hosted().admin.is_admin(a));
     }
 
     #[test]

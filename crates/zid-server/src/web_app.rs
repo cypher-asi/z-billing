@@ -131,6 +131,10 @@ fn with_headers(mut response: Response, path: &str) -> Response {
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::X_FRAME_OPTIONS, "DENY"),
         (header::REFERRER_POLICY, "no-referrer"),
+        (
+            header::STRICT_TRANSPORT_SECURITY,
+            crate::http_layers::STRICT_TRANSPORT_SECURITY,
+        ),
         (header::CACHE_CONTROL, cache),
     ];
     for (name, value) in fixed {
@@ -192,6 +196,9 @@ mod tests {
                 .unwrap()
                 .contains("frame-ancestors 'none'"));
             assert_eq!(res.headers()[header::CACHE_CONTROL], REVALIDATE);
+            assert!(res
+                .headers()
+                .contains_key(header::STRICT_TRANSPORT_SECURITY));
             assert_eq!(body(res).await, "<html>app</html>");
         }
     }

@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
+import { Heading, Text } from '@cypher-asi/zui'
 import { Layout } from '@/components/Layout'
-import { OAuthButtons } from '@/components/OAuthButtons'
+import { OAuthSection } from '@/components/OAuthSection'
+import { PageTitle } from '@/components/PageTitle'
 import { useSession } from '@/session/useSession'
 import { EmailSignUp } from './EmailSignUp'
 import { SelfCustodySignUp } from './SelfCustodySignUp'
@@ -21,34 +23,29 @@ export function SignUp() {
       {choice === 'wallet' && <WalletSignUp onBack={() => setChoice('choose')} />}
       {choice === 'choose' && (
         <>
-          <h1>Create your zid account</h1>
-          <p className="muted">Choose who holds your account keys. You can add more ways to sign in later.</p>
+          <PageTitle>Create your zid account</PageTitle>
+          <Text variant="muted">Choose who holds your account keys. You can add more ways to sign in later.</Text>
           <div className="choices">
             <button type="button" className="choice" onClick={() => setChoice('self')}>
-              <h3>Keep the keys myself</h3>
+              <Heading level={3}>Keep the keys myself</Heading>
               <p>
                 Your keys are created in this browser and never leave it. You save recovery phrases; nobody, including
                 zid, can access or reset your account.
               </p>
             </button>
             <button type="button" className="choice" onClick={() => setChoice('email')}>
-              <h3>Email and password</h3>
+              <Heading level={3}>Email and password</Heading>
               <p>zid manages your keys. Simple to start; sign in anywhere with your email and password.</p>
             </button>
             <button type="button" className="choice" onClick={() => setChoice('wallet')}>
-              <h3>Ethereum wallet</h3>
+              <Heading level={3}>Ethereum wallet</Heading>
               <p>zid manages your keys; you sign in by signing a message with your browser wallet.</p>
             </button>
           </div>
-          <section className="divided" aria-labelledby="oauth-title">
-            <h2 id="oauth-title" className="small muted">
-              Or sign up with an account you already have
-            </h2>
-            <OAuthButtons purpose="signin" />
-          </section>
-          <p className="muted small">
+          <OAuthSection title="Or sign up with an account you already have" />
+          <Text variant="muted" size="sm">
             Already have an account? <Link to="/signin">Sign in</Link>
-          </p>
+          </Text>
         </>
       )}
     </Layout>

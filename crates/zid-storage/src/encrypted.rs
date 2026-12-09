@@ -6,7 +6,7 @@ use crate::cipher::StorageCipher;
 use crate::codec::RecordCodec;
 use crate::column_families::is_hashed_key_column_family;
 use crate::errors::{Result, StorageError};
-use crate::traits::{deserialize_value, serialize_key, serialize_value, Batch, Storage};
+use crate::traits::{deserialize_value, serialize_key, serialize_value, Batch, ScanPage, Storage};
 use async_trait::async_trait;
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
@@ -33,6 +33,18 @@ impl EncryptedStorage {
             backend,
             codec: Arc::new(RecordCodec::new(cipher)),
         }
+    }
+
+    /// Wrap `backend` with an existing codec (the RocksDB opener shares its
+    /// codec with the migration that ran before).
+    #[cfg(feature = "rocksdb")]
+    pub(crate) fn with_codec(backend: Arc<dyn KvBackend>, codec: Arc<RecordCodec>) -> Self {
+        Self { backend, codec }
+    }
+
+    /// Name of the backend underneath, for logs and diagnostics.
+    pub fn backend_name(&self) -> &'static str {
+        self.backend.backend_name()
     }
 
     /// Non-persistent in-memory storage.
@@ -140,22 +152,51 @@ impl Storage for EncryptedStorage {
         K: Serialize + Send + Sync,
         V: Serialize + DeserializeOwned + Send + Sync,
     {
+        self.compare_and_swap_entry(cf, key, Some(expected), Some(new))
+            .await
+    }
+
+    async fn compare_and_swap_entry<K, V>(
+        &self,
+        cf: &str,
+        key: &K,
+        expected: Option<&V>,
+        new: Option<&V>,
+    ) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + DeserializeOwned + Send + Sync,
+    {
         let key = serialize_key(key)?;
         let stored_key = self.codec.stored_key(cf, &key)?;
-        let Some(current_sealed) = self.backend.get(cf, &stored_key).await? else {
-            return Ok(false);
+        let current_sealed = self.backend.get(cf, &stored_key).await?;
+        let matches = match (&current_sealed, expected) {
+            (None, None) => true,
+            (Some(sealed), Some(expected)) => {
+                let current = self.codec.open(cf, &stored_key, sealed)?;
+                current.value == serialize_value(expected)?
+            }
+            _ => false,
         };
-        let current = self.codec.open(cf, &stored_key, &current_sealed)?;
-        if current.value != serialize_value(expected)? {
+        if !matches {
             return Ok(false);
         }
+        let new_sealed = match new {
+            Some(new) => Some(
+                self.codec
+                    .seal(cf, &key, &stored_key, &serialize_value(new)?)?,
+            ),
+            None => None,
+        };
         // Every seal uses a fresh random nonce, so the sealed bytes identify
         // this exact write: swapping on them fails if anyone wrote since.
-        let sealed = self
-            .codec
-            .seal(cf, &key, &stored_key, &serialize_value(new)?)?;
         self.backend
-            .compare_and_swap(cf, &stored_key, &current_sealed, &sealed)
+            .compare_and_swap(
+                cf,
+                &stored_key,
+                current_sealed.as_deref(),
+                new_sealed.as_deref(),
+            )
             .await
     }
 
@@ -189,6 +230,43 @@ impl Storage for EncryptedStorage {
         V: DeserializeOwned,
     {
         decode_values(self.scan_raw(cf, &[]).await?)
+    }
+
+    async fn scan_page<K, V>(
+        &self,
+        cf: &str,
+        prefix: &K,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<ScanPage<V>>
+    where
+        K: Serialize + Send + Sync,
+        V: DeserializeOwned + Send,
+    {
+        RecordCodec::check_cf(cf)?;
+        let prefix = serialize_key(prefix)?;
+        // Hashed keys carry no order or prefix, so page through the family.
+        let backend_prefix = if is_hashed_key_column_family(cf) {
+            &[][..]
+        } else {
+            &prefix[..]
+        };
+        let rows = self
+            .backend
+            .scan_prefix_page(cf, backend_prefix, after, limit)
+            .await?;
+        let next = match rows.last() {
+            Some((stored_key, _)) if rows.len() >= limit => Some(stored_key.clone()),
+            _ => None,
+        };
+        let mut entries = Vec::with_capacity(rows.len());
+        for (stored_key, sealed) in rows {
+            let record = self.codec.open(cf, &stored_key, &sealed)?;
+            if record.key.starts_with(&prefix) {
+                entries.push((record.key, deserialize_value(&record.value)?));
+            }
+        }
+        Ok(ScanPage { entries, next })
     }
 
     fn batch(&self) -> Box<dyn Batch> {

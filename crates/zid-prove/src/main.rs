@@ -24,7 +24,9 @@ use crate::ctx::Ctx;
 use crate::report::Report;
 
 const USAGE: &str = "usage: zid-prove <base-url>   (or set ZID_BASE_URL)
-  optional env: CRON_SECRET  shared secret of GET /cron/cleanup";
+  optional env: CRON_SECRET  shared secret of the /cron routes
+                ZID_PROVE_ADMIN_IDENTITY_ID  identity id the server lists in
+                ADMIN_IDENTITY_IDS; enables the admin and integrations checks";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -53,6 +55,13 @@ fn base_url() -> Result<String> {
     Ok(url)
 }
 
+fn admin_identity_id() -> Result<Option<uuid::Uuid>> {
+    match std::env::var("ZID_PROVE_ADMIN_IDENTITY_ID") {
+        Ok(raw) if !raw.trim().is_empty() => Ok(Some(raw.trim().parse()?)),
+        _ => Ok(None),
+    }
+}
+
 async fn run() -> Result<bool> {
     let base = base_url()?;
     let run_id = format!("{}-{:04x}", keys::now(), rand::random::<u16>());
@@ -61,6 +70,7 @@ async fn run() -> Result<bool> {
         report: Report::default(),
         cron_secret: std::env::var("CRON_SECRET").ok().filter(|s| !s.is_empty()),
         jwks: None,
+        admin_identity_id: admin_identity_id()?,
         run_id,
     };
     println!("zauth proof against {base}");
@@ -80,12 +90,21 @@ async fn run_suites(ctx: &mut Ctx) {
         suites::machines::run(ctx, identity).await;
     }
     let managed = suites::email::run(ctx).await;
+    if let (Some(identity), Some(managed)) = (&identity, &managed) {
+        let other = identity.keys.identity_id.to_string();
+        let hidden =
+            suites::self_custody::other_identity_hidden(ctx, &managed.session, &other).await;
+        ctx.report
+            .check("GET /v1/identity/:id hides other identities (404)", hidden);
+    }
     suites::linking::run(ctx, identity.as_ref()).await;
     suites::wallet::run(ctx).await;
+    suites::upgrade::run(ctx).await;
     match &identity {
         Some(identity) => {
             let member = managed.as_ref().map(|m| m.identity_id.as_str());
             suites::namespaces::run(ctx, &identity.session, member).await;
+            suites::admin::run(ctx, &identity.session, member).await;
             suites::recovery::run(ctx, identity).await;
         }
         None => ctx.report.skip(

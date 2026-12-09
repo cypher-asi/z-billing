@@ -8,6 +8,14 @@
 /// Identity records: identity_id → Identity
 pub const CF_IDENTITIES: &str = "identities";
 
+/// Server-held signing keys of managed identities: identity_id →
+/// ManagedIdentityKey (random seed, sealed again under the managed-key wrap key)
+pub const CF_MANAGED_IDENTITY_KEYS: &str = "managed_identity_keys";
+
+/// Completed managed-to-self-custody upgrades: identity_id →
+/// IdentityUpgradeRecord (written once; its insert makes an upgrade exclusive)
+pub const CF_IDENTITY_UPGRADES: &str = "identity_upgrades";
+
 /// Machine keys: machine_id → MachineKey
 pub const CF_MACHINE_KEYS: &str = "machine_keys";
 
@@ -47,7 +55,8 @@ pub const CF_OAUTH_STATES: &str = "oauth_states";
 /// OAuth/OIDC links: (provider, provider_user_id) → OAuthLink
 pub const CF_OAUTH_LINKS: &str = "oauth_links";
 
-/// OAuth/OIDC links by identity: (identity_id, provider) → link_id
+/// OAuth/OIDC links by identity: "{identity_id}:{provider}" →
+/// OAuthIdentityIndex (link id and provider user id)
 pub const CF_OAUTH_LINKS_BY_IDENTITY: &str = "oauth_links_by_identity";
 
 /// Wallet credentials: wallet_address → WalletCredential
@@ -55,6 +64,15 @@ pub const CF_WALLET_CREDENTIALS: &str = "wallet_credentials";
 
 /// Wallet credentials by identity: (identity_id, wallet_address) → ()
 pub const CF_WALLET_CREDENTIALS_BY_IDENTITY: &str = "wallet_credentials_by_identity";
+
+/// Email addresses attached to an identity: (identity_id, entry_id) → email.
+/// The address is only in the sealed value, so the key carries no user
+/// identifier and a prefix scan reads one identity's rows.
+pub const CF_EMAIL_CREDENTIALS_BY_IDENTITY: &str = "email_credentials_by_identity";
+
+/// Sign-in settings of an identity: identity_id → SignInSettings (chosen
+/// primary method and the lease held while a method is being removed)
+pub const CF_SIGN_IN_SETTINGS: &str = "sign_in_settings";
 
 /// Auth method links: (identity_id, method_type) → AuthLinkRecord
 pub const CF_AUTH_LINKS: &str = "auth_links";
@@ -93,8 +111,18 @@ pub const CF_SIGNING_KEYS: &str = "signing_keys";
 /// Integration services: service_id → IntegrationService
 pub const CF_INTEGRATION_SERVICES: &str = "integration_services";
 
-/// Integration services by cert: cert_fingerprint → service_id
+/// Integration services by cert: cert_fingerprint → service_id. No longer
+/// written or read (integrations authenticate with API keys); the cleanup
+/// cron empties it.
 pub const CF_INTEGRATION_SERVICES_BY_CERT: &str = "integration_services_by_cert";
+
+/// Integration API keys: SHA-256(secret) → ApiKeyRecord (key hashed again
+/// with the lookup key, see [`HASHED_KEY_COLUMN_FAMILIES`]; the secret itself
+/// is never stored)
+pub const CF_INTEGRATION_API_KEYS: &str = "integration_api_keys";
+
+/// API keys of a service: (service_id, key_id) → SHA-256(secret)
+pub const CF_INTEGRATION_API_KEYS_BY_SERVICE: &str = "integration_api_keys_by_service";
 
 /// Revocation events: (namespace_id, sequence) → RevocationEvent
 pub const CF_REVOCATION_EVENTS: &str = "revocation_events";
@@ -128,6 +156,15 @@ pub const CF_EMAIL_TOKENS: &str = "email_tokens";
 /// replaces the older one, which then no longer redeems.
 pub const CF_EMAIL_TOKENS_BY_ADDRESS: &str = "email_tokens_by_address";
 
+/// Email/password login attempts without success, shared by every server
+/// instance: "email:{address}" | "identity:{uuid}" | "unknown:{address}"
+/// → LoginAttempts (removed 24 h after the last attempt)
+pub const CF_LOGIN_ATTEMPTS: &str = "login_attempts";
+
+/// Per-client-IP request windows of anonymous endpoints that write rows:
+/// "{endpoint class}:{ip}" → IpWindow (removed once the window ends)
+pub const CF_IP_RATE_LIMITS: &str = "ip_rate_limits";
+
 /// Completed storage data migrations: migration name → completed_at (unix secs)
 pub const CF_STORAGE_MIGRATIONS: &str = "storage_migrations";
 
@@ -142,10 +179,13 @@ pub const HASHED_KEY_COLUMN_FAMILIES: &[&str] = &[
     CF_AUTH_CREDENTIALS,
     CF_AUTH_LINKS_BY_METHOD,
     CF_EMAIL_TOKENS_BY_ADDRESS,
+    CF_INTEGRATION_API_KEYS,
     CF_OAUTH_LINKS,
     CF_WALLET_CREDENTIALS,
     CF_WALLET_CREDENTIALS_BY_IDENTITY,
     CF_RATE_LIMITS,
+    CF_LOGIN_ATTEMPTS,
+    CF_IP_RATE_LIMITS,
 ];
 
 /// Hashed-key column families that once stored plain keys.
@@ -168,6 +208,8 @@ pub fn is_known_column_family(cf: &str) -> bool {
 pub fn all_column_families() -> Vec<&'static str> {
     vec![
         CF_IDENTITIES,
+        CF_MANAGED_IDENTITY_KEYS,
+        CF_IDENTITY_UPGRADES,
         CF_MACHINE_KEYS,
         CF_MACHINE_KEYS_BY_IDENTITY,
         CF_MACHINE_KEYS_BY_NAMESPACE,
@@ -183,6 +225,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_OAUTH_LINKS_BY_IDENTITY,
         CF_WALLET_CREDENTIALS,
         CF_WALLET_CREDENTIALS_BY_IDENTITY,
+        CF_EMAIL_CREDENTIALS_BY_IDENTITY,
+        CF_SIGN_IN_SETTINGS,
         CF_AUTH_LINKS,
         CF_AUTH_LINKS_BY_METHOD,
         CF_PRIMARY_AUTH_METHOD,
@@ -196,6 +240,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_SIGNING_KEYS,
         CF_INTEGRATION_SERVICES,
         CF_INTEGRATION_SERVICES_BY_CERT,
+        CF_INTEGRATION_API_KEYS,
+        CF_INTEGRATION_API_KEYS_BY_SERVICE,
         CF_REVOCATION_EVENTS,
         CF_PROCESSED_EVENT_IDS,
         CF_WEBHOOK_DELIVERY_LOG,
@@ -205,6 +251,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_OPAQUE_LOGIN_STATE,
         CF_EMAIL_TOKENS,
         CF_EMAIL_TOKENS_BY_ADDRESS,
+        CF_LOGIN_ATTEMPTS,
+        CF_IP_RATE_LIMITS,
         CF_STORAGE_MIGRATIONS,
     ]
 }

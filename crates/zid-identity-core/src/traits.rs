@@ -17,8 +17,6 @@ pub trait EventPublisher: Send + Sync {
 /// Request to create a managed identity (for trait interface)
 #[derive(Debug, Clone)]
 pub struct CreateManagedIdentityParams {
-    /// Service master key (used to derive ISK)
-    pub service_master_key: [u8; 32],
     /// Authentication method type (e.g., "oauth:google", "email", "wallet:evm")
     pub method_type: String,
     /// Optional namespace name for the personal namespace
@@ -42,10 +40,10 @@ pub trait IdentityCore: Send + Sync {
     /// Create a new identity with Neural Key authorization (self-sovereign)
     async fn create_identity(&self, request: CreateIdentityRequest) -> Result<Identity>;
 
-    /// Stage a managed identity with server-derived keys into `batch`.
+    /// Stage a managed identity with a server-held key into `batch`.
     ///
-    /// The ISK is derived from the service master key rather than a
-    /// client-generated Neural Key. The identity id is random and its record
+    /// The ISK is a random key the server keeps sealed, rather than one
+    /// derived from a client-generated Neural Key. The identity id is random and its record
     /// is staged as an insert, so committing never overwrites or reuses an
     /// identity. Nothing is written until the caller commits `batch`, which
     /// lets sign-up claim its method in the same transaction.

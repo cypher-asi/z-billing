@@ -11,14 +11,17 @@
 #![warn(clippy::all)]
 
 pub mod errors;
+pub mod managed_keys;
 mod service;
 pub mod traits;
 pub mod types;
 
 pub use errors::{IdentityCoreError, Result};
+pub use managed_keys::{ManagedIdentityKey, ManagedKeyring};
 pub use service::{
     CreateManagedIdentityRequest, CreateManagedIdentityResponse, IdentityCoreService,
-    TierStatusResponse, UpgradeIdentityRequest, UpgradeIdentityResponse,
+    ManagedKeyMigrationReport, TierStatusResponse, UpgradeIdentityRequest, UpgradeIdentityResponse,
+    REAUTH_MAX_AGE_SECS,
 };
 pub use traits::{
     CreateManagedIdentityParams, CreateManagedIdentityResult, EventPublisher, IdentityCore,

@@ -22,6 +22,7 @@ import type {
   Readiness,
   RefreshResponse,
   TierStatus,
+  UpgradeResponse,
 } from './types'
 
 export type Authed = <T>(path: string, options?: Omit<RequestOptions, 'token'>) => Promise<T>
@@ -92,6 +93,9 @@ export const introspect = (call: Authed, token: string) =>
 export const getMyIdentity = (call: Authed) => call<Identity>('/v1/identity')
 export const getTier = (call: Authed) => call<TierStatus>('/v1/identity/tier')
 
+export const upgradeIdentity = (call: Authed, body: Record<string, unknown>) =>
+  call<UpgradeResponse>('/v1/identity/upgrade', { method: 'POST', body })
+
 export const listMachines = (call: Authed) =>
   call<{ machines: Machine[] }>('/v1/machines').then((r) => r.machines)
 
@@ -121,3 +125,6 @@ export const addEmailFinish = (call: Authed, email: string, registrationUpload: 
 
 export const removeCredential = (call: Authed, methodType: string, methodId: string) =>
   call<null>(`/v1/credentials/${enc(methodType)}/${enc(methodId)}`, { method: 'DELETE' })
+
+export const setPrimaryCredential = (call: Authed, methodType: string, methodId: string) =>
+  call<{ message: string }>(`/v1/credentials/${enc(methodType)}/${enc(methodId)}/primary`, { method: 'PUT' })

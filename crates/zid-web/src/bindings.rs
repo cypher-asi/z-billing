@@ -12,6 +12,7 @@ use crate::enrollment::prepare_enrollment;
 use crate::error::WebError;
 use crate::identity::{create_identity, recover_identity, DeviceLabel};
 use crate::opaque::{Login, Registration};
+use crate::upgrade::upgrade_identity;
 use crate::vault::KdfParams;
 
 fn js(e: WebError) -> JsError {
@@ -79,6 +80,26 @@ pub fn recover_identity_js(
     )
     .map_err(js)?;
     json(&recovered)
+}
+
+/// Keys and request body of a managed identity's upgrade to self-custody;
+/// returns `CreatedIdentity` JSON whose `request` is the upgrade body.
+#[wasm_bindgen(js_name = upgradeIdentity)]
+pub fn upgrade_identity_js(
+    identity_id: &str,
+    device_json: &str,
+    passphrase: &str,
+    now: f64,
+) -> Result<String, JsError> {
+    let upgrade = upgrade_identity(
+        uuid(identity_id)?,
+        &label(device_json)?,
+        passphrase,
+        unix_seconds(now)?,
+        KdfParams::DEFAULT,
+    )
+    .map_err(js)?;
+    json(&upgrade)
 }
 
 /// Prepare this browser to join an identity; returns `PreparedEnrollment` JSON.

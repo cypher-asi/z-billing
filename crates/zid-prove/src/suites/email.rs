@@ -3,12 +3,12 @@
 
 use anyhow::{bail, Result};
 use serde_json::json;
-use zid_crypto::{canonicalize_upgrade_message, sign_as_identity, SignaturePurpose};
 
 use crate::api::{field, short};
 use crate::ctx::{Ctx, Session};
 use crate::keys::SelfCustody;
 use crate::opaque;
+use crate::suites::credentials;
 use crate::suites::self_custody::expect_tier;
 
 /// Test password: meets the client-side policy (12+ chars, mixed classes).
@@ -32,6 +32,15 @@ pub async fn run(ctx: &mut Ctx) -> Option<ManagedRun> {
     let duplicate = duplicate(ctx, &email).await;
     ctx.report
         .check("Signing up the same email again is refused", duplicate);
+    let session = &managed.session;
+    let listed = credentials::lists_only(ctx, session, "email", &email).await;
+    ctx.report
+        .check("GET /v1/credentials lists the sign-up email", listed);
+    let kept = credentials::last_method_kept(ctx, session, "email", &email).await;
+    ctx.report.check(
+        "DELETE /v1/credentials/email/:email refuses the only sign-in method (409)",
+        kept,
+    );
     let tier = expect_tier(ctx, &managed.session, "managed").await;
     ctx.report.check("GET /v1/identity/tier is managed", tier);
     let unknown = unknown_email_init(ctx).await;
@@ -130,25 +139,12 @@ async fn unknown_email_init(ctx: &Ctx) -> Result<String> {
     Ok("answered with a credential response (no account enumeration)".to_string())
 }
 
-/// A managed identity's key is derived by the server from SERVICE_MASTER_KEY,
-/// so a client cannot produce the upgrade signature. A fresh sign-up has not
-/// opened its verification link, so the server refuses before checking it.
+/// A fresh sign-up has not opened its verification link, so the server
+/// refuses the upgrade before looking at it.
 async fn upgrade_gate(ctx: &Ctx, managed: &ManagedRun) -> Result<String> {
-    let new_keys = SelfCustody::generate("zauth-proof upgrade")?;
     let identity_id: uuid::Uuid = managed.identity_id.parse()?;
-    let commitment = zid_crypto::blake3_hash(new_keys.neural_key.as_bytes());
-    let message =
-        canonicalize_upgrade_message(&identity_id, &new_keys.identity_public_key, &commitment);
-    let signature = sign_as_identity(
-        &new_keys.identity_key,
-        SignaturePurpose::IdentityUpgrade,
-        &message,
-    )?;
-    let body = json!({
-        "new_isk_public": hex::encode(&new_keys.identity_public_key),
-        "commitment": hex::encode(commitment),
-        "upgrade_signature": hex::encode(signature),
-    });
+    let new_keys = SelfCustody::for_identity(identity_id, "zauth-proof upgrade")?;
+    let body = new_keys.upgrade_body(crate::keys::now())?;
     ctx.api
         .post("/v1/identity/upgrade", managed.session.token(), &body)
         .await?

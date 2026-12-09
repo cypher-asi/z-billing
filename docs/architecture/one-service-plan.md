@@ -474,3 +474,75 @@ Choices made while building, one line each, with the phase that made them.
 - P1: the legacy key-migration checks moved into the `sealed` group, so they
   now run on every backend; only the two-instance migration race stays a
   memory-only test.
+- P4: `STORAGE_BACKEND` values are case-insensitive. The Vercel guard covers
+  RocksDB whether it was selected or inferred (no `DATABASE_URL`), and an
+  explicit `STORAGE_BACKEND` wins over `DATABASE_URL`. `memory` checks
+  `RUN_MODE` itself (`dev`/`development`), so `--generate-key` enables it.
+- P4: `zid-server --migrate` reads only the storage variables (no
+  `SERVICE_MASTER_KEY` needed) and is a no-op with a log line on RocksDB and
+  memory until P3 adds the RocksDB format migration.
+- P4: `ZID_STORAGE=rocksdb ./scripts/prove-local.sh` builds zid-server with
+  default features and runs without any container; it is binary mode only.
+- P2: the byte-level CAS replaced the old `Some`-to-`Some` one in place
+  (`KvBackend::compare_and_swap` now takes `Option`s). The typed layer keeps
+  `Storage::compare_and_swap` for replacements and adds
+  `Storage::compare_and_swap_entry` with `Option`s, plus
+  `Storage::scan_page`, which returns a `ScanPage { entries, next }`. The
+  cursor is the backend's stored key, so hashed-key families page in hash
+  order and a page may hold fewer entries than its limit; callers loop until
+  `next` is `None`. A whole family is paged with the prefix `&()` (empty
+  bincode). The trait has slow but correct defaults, so the legacy
+  `RocksDbStorage` (which overrides the CAS atomically) works until P3.
+- P3: `RocksDbBackend` runs every RocksDB call on Tokio's blocking pool and
+  takes one process-wide write lock for every write (not only conditional
+  ones), so a plain `put` can never slip between a compare-and-swap's read
+  and write. Backend names come from `KvBackend::backend_name` (`memory`,
+  `postgres`, `rocksdb`).
+- P3: the plaintext reader is `rocksdb_impl::LegacyRocksDb` (crate-private,
+  read-only); `RocksDbStorage` is gone from the public API and
+  `AnyStorage` is a type alias for `EncryptedStorage`. The migration copies
+  only column families of the current schema (older ones were already
+  dropped on every start by the old opener) and seals rows with the same
+  codec as every other backend. A legacy directory is recognised by the
+  missing `zid_meta` column family, so detection never writes to it.
+- P3: the migration runs when the server opens the directory, not in
+  `--migrate`, because it needs `SERVICE_MASTER_KEY` (desktop:
+  `server_master.key`).
+- P5: paged cleanup is one helper, `zid_storage::sweep`, used by every
+  family. A run stopped by the budget (`CLEANUP_BUDGET_SECS`, default 50)
+  reports `complete: false`; the next run starts from the beginning again
+  (no stored cursor), which is enough because removed rows are gone. The
+  `/cron/cleanup` schedule stays hourly as already deployed; the rotation
+  cron runs daily at 03:30 UTC.
+- P5: signing keys live in a `KeyRing` reloaded every 60 s and on a kid
+  newer than the current key (at most once a second, so made-up kids cannot
+  force storage scans). A key's validity comes from epochs alone: the
+  newest non-retired key signs; an older one verifies until its successor
+  is `access_token_ttl + 120 s` old, and is then removed by cleanup. The
+  legacy `Rotating` status and `expires_at` are ignored. New keys are stored
+  under `epoch:{n:020}` with `put_if_absent`, so racing instances store one
+  key per epoch; rows keyed by `key_id` from earlier releases still load.
+- P5: used (rotated) refresh tokens are kept until they expire, revoked ones
+  for `REVOKED_TOKEN_RETENTION_SECS` after `revoked_at`. Wallet nonces and
+  email tokens are still read whole (short-lived, small), to stay out of the
+  files the email work owns. Without `CRON_SECRET` the in-process loop runs
+  both cron jobs every 5 minutes.
+- P6: API keys are stored under `SHA-256(key)` in `integration_api_keys`
+  (a hashed-key family, so the stored key is `HMAC(lookup key, SHA-256)`;
+  the sealed value holds only the SHA-256, never the secret), with a
+  per-service index `integration_api_keys_by_service` for rotation. A
+  rotation caps the old keys' lifetime at `min(grace_seconds, 24 h)`;
+  registering a service issues its first key in the same call.
+- P6: `IntegrationService.client_cert_fingerprint` stays in the stored
+  record (all zeros for new services) so existing rows keep decoding;
+  `integration_services_by_cert` is no longer read or written and the
+  cleanup cron empties it. Admin settings live in
+  `DeploymentConfig.admin`; a bad UUID in `ADMIN_IDENTITY_IDS` fails
+  startup. Admin sign-in age is measured from the session's creation (a
+  refresh does not renew it).
+- P6: the proof's admin suite needs a fresh identity id the server trusts:
+  `prove-local.sh` generates one, sets it in `ADMIN_IDENTITY_IDS` and passes
+  it as `ZID_PROVE_ADMIN_IDENTITY_ID`; the suite registers it, then runs
+  every admin route (it disables and re-enables the email suite's managed
+  identity and forces one signing-key rotation). Without the variable it
+  only checks that admin routes refuse a normal session.

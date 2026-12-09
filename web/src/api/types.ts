@@ -44,6 +44,21 @@ export interface TierStatus {
   auth_methods_count: number
   can_upgrade: boolean
   upgrade_requirements: string[]
+  /** The upgrade needs a sign-in at most this many seconds old. */
+  reauth_max_age_seconds?: number
+}
+
+/** POST /v1/identity/upgrade */
+export interface UpgradeResponse {
+  success: boolean
+  identity_id: string
+  tier: string
+  identity_signing_public_key: string
+  machine_id: string
+  handover_signature: string
+  previous_public_key: string
+  upgraded_at: string
+  message: string
 }
 
 export interface ChallengeResponse {
@@ -73,6 +88,7 @@ export interface Credential {
   primary: boolean
   verified: boolean
   created_at: string
+  last_used_at?: string | null
 }
 
 /** Answer of the OAuth initiate endpoints; the browser keeps state and verifier. */

@@ -1,5 +1,9 @@
+import { Code, Heading, Text } from '@cypher-asi/zui'
 import { AsyncView } from '@/components/AsyncView'
+import { Fact, Facts } from '@/components/Facts'
 import { Layout } from '@/components/Layout'
+import { PageTitle } from '@/components/PageTitle'
+import { Section } from '@/components/Section'
 import { getHealth, getJwks, getReadiness, introspect } from '@/api/zid'
 import { formatDate } from '@/lib/format'
 import { useLoad } from '@/lib/hooks'
@@ -13,35 +17,30 @@ export function Status() {
 
   return (
     <Layout>
-      <h1>Service status</h1>
-      <section className="card" aria-labelledby="health-title">
-        <h2 id="health-title">Health</h2>
+      <PageTitle>Service status</PageTitle>
+      <Section title="Health">
         <AsyncView state={health} onRetry={reloadHealth}>
           {([live, ready]) => (
-            <dl className="facts">
-              <dt>Server</dt>
-              <dd>
+            <Facts>
+              <Fact label="Server">
                 {live.status} (version {live.version})
-              </dd>
-              <dt>Readiness</dt>
-              <dd>
+              </Fact>
+              <Fact label="Readiness">
                 {ready.status}, database {ready.database}
-              </dd>
-              <dt>Checked</dt>
-              <dd>{formatDate(live.timestamp)}</dd>
-            </dl>
+              </Fact>
+              <Fact label="Checked">{formatDate(live.timestamp)}</Fact>
+            </Facts>
           )}
         </AsyncView>
-      </section>
-      <section className="card" aria-labelledby="jwks-title">
-        <h2 id="jwks-title">Token signing keys</h2>
-        <p className="muted small">
-          Published at <code>/.well-known/jwks.json</code> for services that verify zid access tokens.
-        </p>
+      </Section>
+      <Section title="Token signing keys">
+        <Text variant="muted" size="sm">
+          Published at <Code>/.well-known/jwks.json</Code> for services that verify zid access tokens.
+        </Text>
         <AsyncView state={jwks} onRetry={reloadJwks}>
           {(data) => <pre className="json">{JSON.stringify(data, null, 2)}</pre>}
         </AsyncView>
-      </section>
+      </Section>
       <TokenCard />
     </Layout>
   )
@@ -55,14 +54,13 @@ function TokenCard() {
   )
   if (!session) return null
   return (
-    <section className="card" aria-labelledby="token-title">
-      <h2 id="token-title">Current access token</h2>
-      <h3>Claims</h3>
+    <Section title="Current access token">
+      <Heading level={3}>Claims</Heading>
       <pre className="json">{JSON.stringify(decodeJwtClaims(session.accessToken), null, 2)}</pre>
-      <h3>Server introspection</h3>
+      <Heading level={3}>Server introspection</Heading>
       <AsyncView state={state} onRetry={reload}>
         {(data) => <pre className="json">{JSON.stringify(data, null, 2)}</pre>}
       </AsyncView>
-    </section>
+    </Section>
   )
 }
