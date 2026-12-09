@@ -215,3 +215,22 @@ pub struct ApiKeyRecord {
     /// End of validity (Unix seconds); set when the key is rotated out.
     pub expires_at: Option<u64>,
 }
+
+/// A webhook delivery waiting in the outbox, keyed by
+/// `(due_at BE, service_id, event_id)` so the drain reads due rows first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OutboxEntry {
+    /// When the next attempt is due (Unix seconds); also the key's first part.
+    pub due_at: u64,
+    /// Receiving service.
+    pub service_id: Uuid,
+    /// The event to deliver.
+    pub event: RevocationEvent,
+    /// Attempts made so far.
+    pub attempt: u32,
+    /// When the entry was first queued (Unix seconds).
+    pub first_queued_at: u64,
+    /// A drain claimed the entry and is delivering it until then; another
+    /// drain may take it over afterwards (the first one crashed).
+    pub lease_until: Option<u64>,
+}

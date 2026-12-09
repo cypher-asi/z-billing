@@ -14,8 +14,10 @@ use uuid::Uuid;
 use crate::api::{field, short};
 use crate::ctx::{machine_session, Ctx, Session};
 use crate::keys::{now, SelfCustody};
+use crate::suites::events::{self, WebhookSink};
 
-const STREAM: &str = "/v1/events/stream";
+/// The stream needs a namespace; any id works for the auth checks.
+const STREAM: &str = "/v1/events/stream?namespace=00000000-0000-0000-0000-000000000000";
 
 pub async fn run(ctx: &mut Ctx, regular: &Session, managed_identity: Option<&str>) {
     ctx.report.section("Admin routes and integration API keys");
@@ -39,13 +41,13 @@ pub async fn run(ctx: &mut Ctx, regular: &Session, managed_identity: Option<&str
         );
         return;
     };
-    let Some(admin) = ctx.report.keep(
+    let Some((keys, admin)) = ctx.report.keep(
         "Register and sign in the admin identity",
         admin_session(ctx, admin_id).await,
     ) else {
         return;
     };
-    integrations(ctx, &admin).await;
+    integrations(ctx, &admin, &keys).await;
     let identity = toggle_identity(ctx, &admin, managed_identity).await;
     ctx.report.check(
         "POST /v1/admin/identities/:id/disable then /enable",
@@ -73,7 +75,7 @@ async fn non_admin_refused(ctx: &Ctx, session: &Session) -> Result<String> {
         .expect_error(403)
 }
 
-async fn admin_session(ctx: &Ctx, admin_id: Uuid) -> Result<(Session, String)> {
+async fn admin_session(ctx: &Ctx, admin_id: Uuid) -> Result<((SelfCustody, Session), String)> {
     let keys = SelfCustody::for_identity(admin_id, &ctx.label())?;
     let body = keys.creation_body(&ctx.label(), now())?;
     let reply = ctx.api.post("/v1/identity", None, &body).await?;
@@ -85,7 +87,7 @@ async fn admin_session(ctx: &Ctx, admin_id: Uuid) -> Result<(Session, String)> {
         );
     }
     let session = machine_session(&ctx.api, &keys.machine).await?;
-    Ok((session, format!("admin identity {admin_id}")))
+    Ok(((keys, session), format!("admin identity {admin_id}")))
 }
 
 async fn admin_post(ctx: &Ctx, admin: &Session, path: &str) -> Result<String> {
@@ -106,8 +108,9 @@ async fn stream_status(ctx: &Ctx, api_key: &str, expected: u16) -> Result<()> {
     Ok(())
 }
 
-async fn integrations(ctx: &mut Ctx, admin: &Session) {
-    let registered = register(ctx, admin).await;
+async fn integrations(ctx: &mut Ctx, admin: &Session, keys: &SelfCustody) {
+    let sink = WebhookSink::start_if_enabled().await;
+    let registered = register(ctx, admin, sink.as_ref().map(|s| s.url.as_str())).await;
     let Some((service_id, first_key)) = ctx
         .report
         .keep("POST /v1/admin/integrations issues an API key", registered)
@@ -119,6 +122,7 @@ async fn integrations(ctx: &mut Ctx, admin: &Session) {
         .map(|()| "HTTP 200".to_string());
     ctx.report
         .check("The API key opens GET /v1/events/stream", used);
+    deliver_events(ctx, keys, &first_key, sink.as_ref()).await;
     let rotated = rotate_key(ctx, admin, service_id, &first_key).await;
     let second_key = ctx.report.keep(
         "POST /v1/admin/integrations/:id/keys rotates the key (old one refused)",
@@ -136,11 +140,46 @@ async fn integrations(ctx: &mut Ctx, admin: &Session) {
     }
 }
 
-async fn register(ctx: &Ctx, admin: &Session) -> Result<((Uuid, String), String)> {
-    let body = json!({
+/// A revocation reaches the polling feed and, with a sink, the webhook.
+async fn deliver_events(
+    ctx: &mut Ctx,
+    keys: &SelfCustody,
+    api_key: &str,
+    sink: Option<&WebhookSink>,
+) {
+    let feed = events::session_event_in_feed(ctx, &keys.machine, keys.identity_id, api_key).await;
+    let Some(event_id) = ctx.report.keep(
+        "A revoked session appears in GET /v1/integrations/events",
+        feed,
+    ) else {
+        return;
+    };
+    let (Some(sink), Some(secret)) = (sink, ctx.cron_secret.clone()) else {
+        ctx.report.skip(
+            "GET /cron/webhooks delivers the event to the webhook",
+            "needs ZID_PROVE_WEBHOOK_SINK=1 and CRON_SECRET",
+        );
+        return;
+    };
+    let delivered = events::webhook_delivered(ctx, sink, &secret, &event_id).await;
+    ctx.report.check(
+        "GET /cron/webhooks delivers the event to the webhook",
+        delivered,
+    );
+}
+
+async fn register(
+    ctx: &Ctx,
+    admin: &Session,
+    webhook_url: Option<&str>,
+) -> Result<((Uuid, String), String)> {
+    let mut body = json!({
         "service_name": ctx.label(),
         "scopes": ["events:machine_revoked", "events:session_revoked"],
     });
+    if let Some(url) = webhook_url {
+        body["webhook"] = json!({ "url": url, "secret": "cd".repeat(32) });
+    }
     let reply = ctx
         .api
         .post("/v1/admin/integrations", admin.token(), &body)

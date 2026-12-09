@@ -31,11 +31,11 @@ impl Server {
     async fn start() -> Result<Self, Box<dyn std::error::Error>> {
         let url = zid_storage::testing::fresh_database_url().await?;
         let storage = StorageConfig::Postgres(zid_storage::testing::test_config(&url));
-        // Binding before spawning means requests queue until the server is up.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let config = zid_server::embedded_config(address, [7u8; 32], storage);
-        tokio::spawn(async move { zid_server::serve(listener, config).await });
+        let server = zid_server::start(listener, config).await?;
+        tokio::spawn(server.run());
         Ok(Self {
             base: format!("http://{address}"),
             http: Client::new(),

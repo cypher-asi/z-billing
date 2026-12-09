@@ -13,6 +13,7 @@ use crate::encrypted::EncryptedStorage;
 use crate::errors::{Result, StorageError};
 use sqlx::{Connection, PgConnection};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,20 @@ const READY_TIMEOUT: Duration = Duration::from_secs(90);
 pub const TEST_MASTER_KEY: [u8; 32] = [0x5a; 32];
 
 static SERVER_URL: OnceLock<std::result::Result<String, String>> = OnceLock::new();
+/// Set once this process has dropped the stale databases of earlier runs.
+static STALE_DATABASES_DROPPED: AtomicBool = AtomicBool::new(false);
+
+/// Prefix of every database made by [`fresh_database_url`].
+const DATABASE_PREFIX: &str = "zid_test_";
+/// Test databases older than this belong to finished runs and are dropped.
+/// No test runs this long, and in-use databases refuse the drop anyway.
+const STALE_DATABASE_AGE_SECS: f64 = 3600.0;
+/// Test databases created before `now() - $1` seconds. `PG_VERSION` is
+/// written once when a database is created, so its time is the creation time.
+const SQL_STALE_DATABASES: &str = "SELECT datname::text FROM pg_database \
+     WHERE datname LIKE 'zid\\_test\\_%' \
+     AND (pg_stat_file('base/' || oid || '/PG_VERSION')).modification \
+         < now() - make_interval(secs => $1)";
 
 /// URL of a new, empty database on the test server.
 pub async fn fresh_database_url() -> Result<String> {
@@ -32,8 +47,11 @@ pub async fn fresh_database_url() -> Result<String> {
         .await
         .map_err(|e| StorageError::Config(format!("test database setup: {e}")))?
         .map_err(StorageError::Config)?;
-    let name = format!("zid_test_{}", uuid::Uuid::new_v4().simple());
+    let name = format!("{DATABASE_PREFIX}{}", uuid::Uuid::new_v4().simple());
     let mut admin = connect_with_retry(&server).await?;
+    if !STALE_DATABASES_DROPPED.swap(true, Ordering::SeqCst) {
+        drop_stale_databases(&mut admin).await;
+    }
     sqlx::query(&format!("CREATE DATABASE \"{name}\""))
         .execute(&mut admin)
         .await
@@ -41,6 +59,38 @@ pub async fn fresh_database_url() -> Result<String> {
     // Closing is best effort; the database is already created.
     let _ = admin.close().await;
     Ok(with_database(&server, &name))
+}
+
+/// Drop the test databases that earlier runs left behind.
+///
+/// Nothing drops a test database when its test ends, and each one is a copy
+/// of `template1` (about 8 MB), so a server reused across runs (the shared
+/// `zid-test-postgres` container) would grow by every run until its disk is
+/// full; Postgres then fails queries or crashes, and whichever test is
+/// running fails. Best effort, so it never fails a test: a database still in
+/// use refuses `DROP DATABASE` and is left for a later run, and a role that
+/// may not read file times (`pg_stat_file`) drops nothing.
+async fn drop_stale_databases(admin: &mut PgConnection) {
+    let Ok(names) = sqlx::query_scalar::<_, String>(SQL_STALE_DATABASES)
+        .bind(STALE_DATABASE_AGE_SECS)
+        .fetch_all(&mut *admin)
+        .await
+    else {
+        return;
+    };
+    for name in names.iter().filter(|name| is_test_database_name(name)) {
+        // In use by a running test, or dropped by another process meanwhile.
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\""))
+            .execute(&mut *admin)
+            .await;
+    }
+}
+
+/// Whether `name` is one [`fresh_database_url`] makes; also keeps the name
+/// safe to quote into `DROP DATABASE`.
+fn is_test_database_name(name: &str) -> bool {
+    name.strip_prefix(DATABASE_PREFIX)
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// Pool settings for a test database (short timeouts, migrations on).
@@ -188,7 +238,21 @@ fn wait_until_ready() -> std::result::Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::with_database;
+    use super::{is_test_database_name, with_database};
+
+    #[test]
+    fn only_names_of_fresh_databases_are_dropped() {
+        let cases = [
+            ("zid_test_0f1e2d3c4b5a69788796a5b4c3d2e1f0", true),
+            ("zid_test_", false),
+            ("zid_test_x\"; DROP TABLE y; --", false),
+            ("postgres", false),
+            ("zid_prod_0f1e2d3c", false),
+        ];
+        for (name, expected) in cases {
+            assert_eq!(is_test_database_name(name), expected, "{name}");
+        }
+    }
 
     #[test]
     fn with_database_replaces_only_the_path() {

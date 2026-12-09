@@ -3,6 +3,7 @@
 pub mod admin;
 pub mod credentials;
 pub mod email;
+pub mod events;
 pub mod linking;
 pub mod machines;
 pub mod namespaces;

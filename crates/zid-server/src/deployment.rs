@@ -12,6 +12,9 @@
 //!   set, none otherwise; `none` turns it off. Vercel overwrites this header on
 //!   every request, so clients cannot spoof it there. `TRUSTED_PROXIES` cannot
 //!   be used on Vercel because its proxy addresses are not fixed.
+//! - `WEBHOOK_ALLOW_HTTP_LOOPBACK` (default `false`): accept `http://` webhook
+//!   URLs on loopback hosts, for a local proof's webhook sink. Refused when
+//!   `VERCEL` is set.
 //! - `ADMIN_IDENTITY_IDS` (comma-separated identity UUIDs, default none) and
 //!   `ADMIN_MAX_AUTH_AGE_SECS` (default 300): who may call `/v1/admin/*`, see
 //!   [`AdminConfig`]. With no admins every admin route answers 403.
@@ -38,6 +41,9 @@ pub struct DeploymentConfig {
     pub client_ip_header: Option<HeaderName>,
     /// Who may use the admin routes.
     pub admin: AdminConfig,
+    /// Accept `http://` webhook URLs on loopback hosts
+    /// (`WEBHOOK_ALLOW_HTTP_LOOPBACK`, local proofs only; refused on Vercel).
+    pub webhook_allow_http_loopback: bool,
 }
 
 /// Admin authorization: an allowlist of identities, checked on a normal
@@ -102,6 +108,7 @@ impl DeploymentConfig {
             integrations_enabled: true,
             client_ip_header: None,
             admin: AdminConfig::default(),
+            webhook_allow_http_loopback: false,
         }
     }
 
@@ -122,10 +129,20 @@ impl DeploymentConfig {
             None if on_vercel => Some(HeaderName::from_static(VERCEL_CLIENT_IP_HEADER)),
             None => None,
         };
+        let webhook_allow_http_loopback = match lookup("WEBHOOK_ALLOW_HTTP_LOOPBACK") {
+            Some(raw) => parse_bool("WEBHOOK_ALLOW_HTTP_LOOPBACK", &raw)?,
+            None => false,
+        };
+        if webhook_allow_http_loopback && on_vercel {
+            bail!(
+                "WEBHOOK_ALLOW_HTTP_LOOPBACK is for local proofs and is refused when VERCEL is set"
+            );
+        }
         Ok(Self {
             integrations_enabled,
             client_ip_header,
             admin: AdminConfig::from_lookup(&lookup)?,
+            webhook_allow_http_loopback,
         })
     }
 }
@@ -198,6 +215,7 @@ mod tests {
                 integrations_enabled,
                 client_ip_header,
                 admin: AdminConfig::default(),
+                webhook_allow_http_loopback: false,
             };
             assert_eq!(load(vars).unwrap(), expected, "vars={vars:?}");
         }
@@ -209,6 +227,9 @@ mod tests {
         assert!(load(&[("CLIENT_IP_HEADER", "bad header")]).is_err());
         assert!(load(&[("ADMIN_IDENTITY_IDS", "not-a-uuid")]).is_err());
         assert!(load(&[("ADMIN_MAX_AUTH_AGE_SECS", "-1")]).is_err());
+        let loopback = ("WEBHOOK_ALLOW_HTTP_LOOPBACK", "true");
+        assert!(load(&[loopback, ("VERCEL", "1")]).is_err());
+        assert!(load(&[loopback]).unwrap().webhook_allow_http_loopback);
     }
 
     #[test]

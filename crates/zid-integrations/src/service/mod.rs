@@ -1,34 +1,32 @@
 //! Integrations service implementation.
 
 mod api_keys;
+mod events;
 mod retention;
-mod sse;
 mod webhooks;
 
 pub use api_keys::{API_KEY_PREFIX, MAX_KEY_GRACE_SECS};
+pub use events::MAX_EVENTS_PAGE;
 pub use retention::IntegrationsCleanupStats;
+pub use webhooks::{validate_webhook_url, DrainReport};
 
 use crate::traits::Integrations;
 use crate::types::*;
 use crate::{Error, Result};
 use std::sync::Arc;
-use tokio::sync::RwLock;
-use tokio_stream::Stream;
 use uuid::Uuid;
 use zid_crypto::current_timestamp;
 use zid_storage::{column_families::*, Storage};
 
-/// Event sequence tracking per namespace
-type SequenceMap = Arc<RwLock<std::collections::HashMap<Uuid, u64>>>;
-
-/// SSE stream sender
-pub(crate) type SseStream = tokio::sync::mpsc::Sender<RevocationEvent>;
-
-/// Integrations service implementation
+/// Integrations service implementation.
+///
+/// Stateless apart from storage: event sequences, the event feed and the
+/// webhook outbox all live in storage, so every server instance sees the
+/// same events in the same order (see `docs/architecture/one-service-plan.md`).
 pub struct IntegrationsService<S: Storage> {
     pub(crate) storage: Arc<S>,
-    pub(crate) sequences: SequenceMap,
-    pub(crate) sse_streams: Arc<RwLock<std::collections::HashMap<Uuid, Vec<SseStream>>>>,
+    /// Accept `http://` webhook URLs on loopback hosts (local proofs only).
+    pub(crate) allow_http_loopback_webhooks: bool,
 }
 
 impl<S: Storage + 'static> IntegrationsService<S> {
@@ -36,24 +34,22 @@ impl<S: Storage + 'static> IntegrationsService<S> {
     pub fn new(storage: Arc<S>) -> Self {
         Self {
             storage,
-            sequences: Arc::new(RwLock::new(std::collections::HashMap::new())),
-            sse_streams: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            allow_http_loopback_webhooks: false,
         }
     }
 
-    /// Generate next sequence number for namespace
-    pub(crate) async fn next_sequence(&self, namespace_id: Uuid) -> Result<u64> {
-        let mut sequences = self.sequences.write().await;
-        let sequence = sequences.entry(namespace_id).or_insert(0);
-        *sequence += 1;
-        Ok(*sequence)
+    /// Allow `http://localhost`-style webhook URLs (a local test sink); every
+    /// other webhook must use HTTPS.
+    pub fn with_http_loopback_webhooks(mut self, allow: bool) -> Self {
+        self.allow_http_loopback_webhooks = allow;
+        self
     }
 
-    /// List all services (internal)
+    /// Every registered service, revoked ones included.
     pub(crate) async fn list_all_services(&self) -> Result<Vec<IntegrationService>> {
-        // Note: In production, would implement scan_prefix on Storage trait
-        // For now, we'll return empty list (webhook delivery would need to be improved)
-        Ok(vec![])
+        let rows: Vec<(Vec<u8>, IntegrationService)> =
+            self.storage.scan_all(CF_INTEGRATION_SERVICES).await?;
+        Ok(rows.into_iter().map(|(_, service)| service).collect())
     }
 
     /// Check if event has been processed by service (deduplication)
@@ -103,11 +99,7 @@ impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
 
         // Validate webhook URL if provided
         if let Some(webhook_config) = &request.webhook_config {
-            if !webhook_config.url.starts_with("https://") {
-                return Err(Error::InvalidWebhookUrl(
-                    "Webhook URL must use HTTPS".to_string(),
-                ));
-            }
+            validate_webhook_url(&webhook_config.url, self.allow_http_loopback_webhooks)?;
         }
 
         // Create service
@@ -154,53 +146,22 @@ impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
     }
 
     async fn publish_event(&self, mut event: RevocationEvent) -> Result<()> {
-        // Assign sequence number
-        let sequence = self.next_sequence(event.namespace_id).await?;
-        event.sequence = sequence;
-
-        // Assign event ID if not set
         if event.event_id.is_nil() {
             event.event_id = Uuid::new_v4();
         }
-
-        // Set timestamp if not set
         if event.timestamp == 0 {
             event.timestamp = current_timestamp();
         }
-
-        // Store event
-        let key = (event.namespace_id.as_bytes(), sequence.to_be_bytes());
-        let key_bytes: Vec<u8> = key.0.iter().chain(key.1.iter()).copied().collect();
+        event.sequence = self.next_sequence(event.namespace_id).await?;
         self.storage
-            .put(CF_REVOCATION_EVENTS, &key_bytes, &event)
+            .put(
+                CF_REVOCATION_EVENTS,
+                &events::event_key(event.namespace_id, event.sequence),
+                &event,
+            )
             .await?;
-
-        // Broadcast to SSE streams
-        self.broadcast_to_sse_streams(&event).await;
-
-        // Queue for webhook delivery
-        self.queue_webhook_delivery(&event).await?;
-
-        Ok(())
-    }
-
-    async fn stream_events(
-        &self,
-        service_id: Uuid,
-        _last_sequence: u64,
-    ) -> Result<impl Stream<Item = RevocationEvent> + Send> {
-        // Get service
-        let _service = self.get_service(service_id).await?;
-
-        // Create channel for events
-        let (tx, rx) = tokio::sync::mpsc::channel(100);
-
-        // Register for live events (no backfill for now)
-        // TODO: Implement event backfill when Storage trait supports range scans
-        self.register_sse_stream(service_id, tx).await;
-
-        // Return stream
-        Ok(tokio_stream::wrappers::ReceiverStream::new(rx))
+        // Delivery happens only from the outbox drain (cron), never here.
+        self.enqueue_webhooks(&event).await
     }
 
     async fn update_webhook_config(
@@ -217,11 +178,7 @@ impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
 
         // Validate webhook URL if provided
         if let Some(config) = &webhook_config {
-            if !config.url.starts_with("https://") {
-                return Err(Error::InvalidWebhookUrl(
-                    "Webhook URL must use HTTPS".to_string(),
-                ));
-            }
+            validate_webhook_url(&config.url, self.allow_http_loopback_webhooks)?;
         }
 
         // Update webhook config

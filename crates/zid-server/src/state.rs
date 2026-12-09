@@ -1,37 +1,26 @@
 use anyhow::{Context, Result};
-use async_trait::async_trait;
 use std::sync::Arc;
 use zid_identity_core::IdentityCoreService;
 use zid_integrations::IntegrationsService;
 use zid_methods::AuthMethodsService;
 use zid_policy::PolicyEngineImpl;
-use zid_sessions::{NoOpEventPublisher, SessionService};
+use zid_sessions::SessionService;
 use zid_storage::{AnyStorage, EncryptedStorage};
 
 use crate::config::{Config, StorageConfig};
+use crate::events::{IdentityEventBridge, SessionEventBridge};
 use crate::log_privacy::LogPseudonyms;
 use crate::opaque_setup::load_or_generate_opaque_setup;
 use crate::service_keys::ServiceKeys;
-
-/// No-op event publisher for identity core (we'll use integrations for real events)
-#[derive(Clone)]
-pub struct IdentityNoOpPublisher;
-
-#[async_trait]
-impl zid_identity_core::EventPublisher for IdentityNoOpPublisher {
-    async fn publish(
-        &self,
-        _event: zid_identity_core::RevocationEvent,
-    ) -> zid_identity_core::Result<()> {
-        Ok(())
-    }
-}
 
 /// Type alias for the policy engine with the server's storage
 pub type PolicyEngine = PolicyEngineImpl<AnyStorage>;
 
 /// Type alias for identity service with standard dependencies
-pub type IdentityService = IdentityCoreService<PolicyEngine, IdentityNoOpPublisher, AnyStorage>;
+pub type IdentityService = IdentityCoreService<PolicyEngine, IdentityEventBridge, AnyStorage>;
+
+/// Type alias for the session service with standard dependencies
+pub type Sessions = SessionService<AnyStorage, IdentityService, SessionEventBridge>;
 
 /// Application state shared across all handlers
 #[derive(Clone)]
@@ -42,7 +31,7 @@ pub struct AppState {
     pub storage: Arc<AnyStorage>,
     pub identity_service: Arc<IdentityService>,
     pub auth_service: Arc<AuthMethodsService<IdentityService, PolicyEngine, AnyStorage>>,
-    pub session_service: Arc<SessionService<AnyStorage, IdentityService, NoOpEventPublisher>>,
+    pub session_service: Arc<Sessions>,
     pub integrations_service: Arc<IntegrationsService<AnyStorage>>,
     /// Policy engine handle for policy-aware endpoints.
     pub policy_engine: Arc<PolicyEngine>,
@@ -113,11 +102,15 @@ impl AppState {
         let storage = Arc::new(open_storage(&config).await?);
 
         let policy_engine = init_policy_engine(&storage);
+        let integrations_service = Arc::new(
+            IntegrationsService::new(storage.clone())
+                .with_http_loopback_webhooks(config.deployment.webhook_allow_http_loopback),
+        );
 
         let identity_service = Arc::new(
             IdentityCoreService::new(
                 policy_engine.clone(),
-                Arc::new(IdentityNoOpPublisher),
+                Arc::new(IdentityEventBridge::new(integrations_service.clone())),
                 storage.clone(),
             )
             .with_managed_keys(keys.managed_identity_keyring()?),
@@ -146,7 +139,10 @@ impl AppState {
         let session_service = Arc::new(SessionService::with_event_publisher(
             storage.clone(),
             identity_service.clone(),
-            Arc::new(NoOpEventPublisher),
+            Arc::new(SessionEventBridge::new(
+                integrations_service.clone(),
+                storage.clone(),
+            )),
             *keys.token_signing_key()?,
             config.jwt_issuer.clone(),
             vec![config.jwt_audience.clone()],
@@ -154,8 +150,6 @@ impl AppState {
             config.refresh_token_expiry,
         ));
         session_service.initialize().await?;
-
-        let integrations_service = Arc::new(IntegrationsService::new(storage.clone()));
 
         let mailer = crate::email::Mailer::from_config(&config.email);
         let log_pseudonyms = LogPseudonyms::from_master_key(&config.service_master_key)?;
