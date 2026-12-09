@@ -32,7 +32,7 @@ use zid_crypto::{
 };
 use zid_policy::PolicyEngine;
 use zid_storage::{
-    traits::BatchExt, Storage, StorageError, CF_IDENTITIES, CF_IDENTITY_UPGRADES, CF_MACHINE_KEYS,
+    traits::BatchExt, Storage, StorageError, CF_IDENTITY_UPGRADES, CF_MACHINE_KEYS,
     CF_MACHINE_KEYS_BY_IDENTITY, CF_MANAGED_IDENTITY_KEYS,
 };
 
@@ -170,32 +170,55 @@ where
         Ok(())
     }
 
-    /// Write the upgrade in one batch; returns the upgraded identity.
+    /// Commit the upgrade; returns the upgraded identity.
+    ///
+    /// The identity is swapped first, against the record read and checked
+    /// above, so a freeze or disable since then fails the upgrade with
+    /// `ConcurrentUpdate` instead of being overwritten. The other records
+    /// follow in one batch; if it fails the identity is put back.
     async fn commit_upgrade(
         &self,
-        mut identity: Identity,
+        identity: Identity,
         request: &UpgradeIdentityRequest,
         record: &IdentityUpgradeRecord,
     ) -> Result<Identity> {
-        let identity_id = identity.identity_id;
-        let machine = &request.machine_key;
-        identity.identity_signing_public_key = record.new_public_key.clone();
-        identity.tier = IdentityTier::SelfSovereign;
-        identity.neural_key_commitment = Some(record.neural_key_commitment);
-        identity.updated_at = record.upgraded_at;
+        let upgraded = Identity {
+            identity_signing_public_key: record.new_public_key.clone(),
+            tier: IdentityTier::SelfSovereign,
+            neural_key_commitment: Some(record.neural_key_commitment),
+            updated_at: record.upgraded_at,
+            ..identity.clone()
+        };
+        self.swap_identity(&identity, &upgraded).await?;
+        match self.commit_upgrade_records(request, record).await {
+            Ok(()) => Ok(upgraded),
+            Err(error) => {
+                self.revert_identity(&upgraded, &identity).await;
+                match error {
+                    StorageError::AlreadyExists => Err(self.upgrade_conflict(request).await),
+                    e => Err(e.into()),
+                }
+            }
+        }
+    }
 
+    /// Write the upgrade record and first machine and delete the managed
+    /// key, in one batch. The record is an insert, so an identity upgrades
+    /// once.
+    async fn commit_upgrade_records(
+        &self,
+        request: &UpgradeIdentityRequest,
+        record: &IdentityUpgradeRecord,
+    ) -> std::result::Result<(), StorageError> {
+        let identity_id = request.identity_id;
+        let machine = &request.machine_key;
         let mut batch = self.storage.batch();
         batch.insert(CF_IDENTITY_UPGRADES, &identity_id, record)?;
-        batch.put(CF_IDENTITIES, &identity_id, &identity)?;
         batch.delete(CF_MANAGED_IDENTITY_KEYS, &identity_id)?;
         batch.insert(CF_MACHINE_KEYS, &machine.machine_id, machine)?;
         let index_key = (identity_id, machine.machine_id);
         batch.put(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
-        match batch.commit().await {
-            Ok(()) => Ok(identity),
-            Err(StorageError::AlreadyExists) => Err(self.upgrade_conflict(request).await),
-            Err(e) => Err(e.into()),
-        }
+        batch.commit().await
     }
 
     /// Why an insert of the upgrade batch found its key taken.

@@ -10,6 +10,7 @@ pub mod identity;
 pub mod identity_creation;
 pub mod integrations;
 pub mod machines;
+pub mod namespace_invites;
 pub mod namespaces;
 pub mod oauth_providers;
 pub mod sessions;

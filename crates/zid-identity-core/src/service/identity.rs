@@ -48,13 +48,13 @@ where
     /// Disable an identity. Its sessions are revoked by the caller (the
     /// server), which owns the session service.
     pub(crate) async fn disable_identity_internal(&self, identity_id: Uuid) -> Result<()> {
-        let mut identity = self.get_identity_internal(identity_id).await?;
-        identity.status = IdentityStatus::Disabled;
-        identity.updated_at = current_timestamp();
-
-        self.storage
-            .put(CF_IDENTITIES, &identity_id, &identity)
-            .await?;
+        let identity = self.get_identity_internal(identity_id).await?;
+        let updated = Identity {
+            status: IdentityStatus::Disabled,
+            updated_at: current_timestamp(),
+            ..identity.clone()
+        };
+        self.swap_identity(&identity, &updated).await?;
 
         let sequence = self.next_event_sequence(identity_id).await?;
         self.event_publisher
@@ -77,7 +77,7 @@ where
 
     /// Enable a disabled identity
     pub(crate) async fn enable_identity_internal(&self, identity_id: Uuid) -> Result<()> {
-        let mut identity = self.get_identity_internal(identity_id).await?;
+        let identity = self.get_identity_internal(identity_id).await?;
 
         if identity.status != IdentityStatus::Disabled {
             return Err(IdentityCoreError::IdentityNotActive {
@@ -86,15 +86,38 @@ where
             });
         }
 
-        identity.status = IdentityStatus::Active;
-        identity.updated_at = current_timestamp();
-
-        self.storage
-            .put(CF_IDENTITIES, &identity_id, &identity)
-            .await?;
+        let updated = Identity {
+            status: IdentityStatus::Active,
+            updated_at: current_timestamp(),
+            ..identity.clone()
+        };
+        self.swap_identity(&identity, &updated).await?;
 
         info!("Identity re-enabled: {}", identity_id);
         Ok(())
+    }
+
+    /// Replace `current` with `updated` in `CF_IDENTITIES` only if the
+    /// stored record is still `current`, the record the caller read.
+    ///
+    /// Every status or key change goes through here, so a change computed
+    /// from a stale read (a rotation, upgrade or disable racing a freeze)
+    /// fails with `ConcurrentUpdate` instead of overwriting the newer
+    /// state. Callers fail rather than retry: the caller re-reads and
+    /// re-checks if it wants to try again.
+    pub(super) async fn swap_identity(&self, current: &Identity, updated: &Identity) -> Result<()> {
+        let identity_id = current.identity_id;
+        if self
+            .storage
+            .compare_and_swap(CF_IDENTITIES, &identity_id, current, updated)
+            .await?
+        {
+            return Ok(());
+        }
+        Err(IdentityCoreError::ConcurrentUpdate {
+            what: "identity",
+            id: identity_id,
+        })
     }
 
     async fn validate_identity_creation_policy(

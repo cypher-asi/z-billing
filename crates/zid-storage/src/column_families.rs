@@ -39,6 +39,11 @@ pub const CF_IDENTITY_NAMESPACE_MEMBERSHIPS: &str = "identity_namespace_membersh
 /// Namespaces by identity index: (identity_id, namespace_id) → ()
 pub const CF_NAMESPACES_BY_IDENTITY: &str = "namespaces_by_identity";
 
+/// Pending namespace invitations: (identity_id, namespace_id) →
+/// NamespaceInvite. A membership is only created when the invitee accepts;
+/// expired rows are removed by the cleanup job.
+pub const CF_NAMESPACE_INVITES: &str = "namespace_invites";
+
 /// Email credentials: lowercased email → Credential (key hashed, see
 /// [`HASHED_KEY_COLUMN_FAMILIES`])
 pub const CF_AUTH_CREDENTIALS: &str = "auth_credentials";
@@ -239,6 +244,7 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_NAMESPACES,
         CF_IDENTITY_NAMESPACE_MEMBERSHIPS,
         CF_NAMESPACES_BY_IDENTITY,
+        CF_NAMESPACE_INVITES,
         CF_AUTH_CREDENTIALS,
         CF_CHALLENGES,
         CF_USED_NONCES,

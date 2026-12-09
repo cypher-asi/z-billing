@@ -135,7 +135,19 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         )
         .route(
             "/v1/namespaces/:namespace_id/members",
-            post(api::namespaces::add_member),
+            post(api::namespace_invites::invite_member),
+        )
+        .route(
+            "/v1/namespace-invites",
+            get(api::namespace_invites::list_invites),
+        )
+        .route(
+            "/v1/namespaces/:namespace_id/invites/accept",
+            post(api::namespace_invites::accept_invite),
+        )
+        .route(
+            "/v1/namespaces/:namespace_id/invites/decline",
+            post(api::namespace_invites::decline_invite),
         )
         .route(
             "/v1/namespaces/:namespace_id/members/:identity_id",

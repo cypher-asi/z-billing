@@ -142,6 +142,22 @@ pub enum IdentityCoreError {
     #[error("Namespace is not active: {0}")]
     NamespaceNotActive(Uuid),
 
+    /// A personal namespace (ID = owner's identity ID) cannot be deleted
+    /// or deactivated: sessions of the identity are issued for it.
+    #[error("Personal namespace cannot be deleted or deactivated: {0}")]
+    PersonalNamespace(Uuid),
+
+    /// No pending, unexpired invite for this identity and namespace
+    #[error("Invite not found: identity {identity_id} to namespace {namespace_id}")]
+    InviteNotFound {
+        identity_id: Uuid,
+        namespace_id: Uuid,
+    },
+
+    /// The record changed between read and write; nothing was written
+    #[error("Concurrent update of {what} {id}; retry")]
+    ConcurrentUpdate { what: &'static str, id: Uuid },
+
     /// Insufficient machines for unfreeze
     #[error("Insufficient machines for unfreeze: available={available}, message={message}")]
     InsufficientMachinesForUnfreeze { available: usize, message: String },
