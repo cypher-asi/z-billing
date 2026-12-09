@@ -4,14 +4,25 @@
 # Cargo.lock fail here instead of in the Vercel build (Dockerfile.vercel
 # builds with --locked).
 #
-# Deploys: pull requests get a Vercel preview, and a push to main deploys
-# to production once every check job has passed. vercel.json turns off
-# Vercel's own Git-integration deploys, so these are the only ones. They read VERCEL_TOKEN,
-# VERCEL_ORG_ID and VERCEL_PROJECT_ID, which are secrets of the GitHub
-# environment zauth-vercel-production-env (so both deploy jobs name it);
-# the project itself is found by its domain (PRODUCTION_DOMAIN below);
-# without them (a fork's pull request) the deploy steps are skipped and CI
-# still passes. `vercel deploy` uploads the source (minus .vercelignore)
+# Deploys: a push to main deploys to production once every check job has
+# passed; pull requests may get a Vercel preview. vercel.json turns off
+# Vercel's own Git-integration deploys, so these are the only ones.
+#
+# Trust model: a pull_request run executes the branch's own code and its
+# own copy of this file, so nothing a PR job can reach may touch
+# production. Production reads VERCEL_TOKEN, VERCEL_ORG_ID and
+# VERCEL_PROJECT_ID from the GitHub environment zauth-vercel-production-env,
+# which only deploy-production names and whose deployment branch policy
+# must allow main alone (that policy, not this file, is what stops a PR
+# that adds the environment to its own job). Previews read differently
+# named secrets (VERCEL_PREVIEW_*) from zauth-vercel-preview-env, so a
+# repo-level VERCEL_TOKEN can never fall through into a PR job; the
+# preview token must be scoped to a Vercel team that holds only the
+# preview project, because a team token reaches every project in its team.
+# Previews stay off until the repo variable VERCEL_PREVIEWS_ENABLED is
+# "true". The production project is found by its domain
+# (PRODUCTION_DOMAIN below); without the secrets the deploy steps are
+# skipped and CI still passes. `vercel deploy` uploads the source (minus .vercelignore)
 # and Vercel builds the Dockerfile.vercel container remotely, as a Git
 # integration deployment does: a prebuilt deploy would need Vercel's
 # registry token, which only its own builders get. .git is not uploaded
@@ -155,52 +166,64 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # Runs the PR's code with the preview token, so that token must not reach
+  # production (see the header). Off until the repo variable
+  # VERCEL_PREVIEWS_ENABLED is "true"; fork PRs never get secrets anyway.
   deploy-preview:
     name: Vercel preview
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.event_name == 'pull_request'
+      && vars.VERCEL_PREVIEWS_ENABLED == 'true'
+      && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment: zauth-vercel-production-env
+    environment: zauth-vercel-preview-env
     env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      # The Vercel CLI reads VERCEL_ORG_ID and VERCEL_PROJECT_ID; they are
+      # filled from the preview-only secret names.
+      VERCEL_TOKEN: ${{ secrets.VERCEL_PREVIEW_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_PREVIEW_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PREVIEW_PROJECT_ID }}
       # The PR's own commit, not the temporary merge commit, so the footer
       # links to a commit that exists on GitHub.
       COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v7
-      - name: Check for the Vercel secrets
+        with:
+          persist-credentials: false
+      - name: Check for the Vercel preview secrets
         id: secrets
         run: |
           missing=""
-          for name in VERCEL_TOKEN VERCEL_ORG_ID; do
-            [ -n "${!name}" ] || missing="$missing $name"
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            [ -n "${!name}" ] || missing="$missing VERCEL_PREVIEW_${name#VERCEL_}"
           done
           if [ -n "$missing" ]; then
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Vercel deploy skipped::Secrets not set:$missing"
+            echo "::notice title=Vercel preview skipped::Secrets of zauth-vercel-preview-env not set:$missing"
           else
             echo "available=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Find the Vercel project of ${{ env.PRODUCTION_DOMAIN }}
-        id: project
+      # Catches the production project being configured as the preview one.
+      # It guards against a mistake, not an attacker: a PR can edit this step.
+      - name: Check that the preview project does not serve ${{ env.PRODUCTION_DOMAIN }}
         if: steps.secrets.outputs.available == 'true'
         run: |
-          if sh .github/scripts/vercel-project-id.sh; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=Vercel preview skipped::no project serving $PRODUCTION_DOMAIN found with VERCEL_TOKEN in team VERCEL_ORG_ID"
+          project="$(curl -fsS --max-time 30 -H "Authorization: Bearer $VERCEL_TOKEN" \
+            "https://api.vercel.com/v9/projects/$VERCEL_PROJECT_ID?teamId=$VERCEL_ORG_ID")"
+          serves="$(printf '%s' "$project" | jq -r --arg d "$PRODUCTION_DOMAIN" '
+            ([.alias[]? | if type == "object" then .domain else . end]
+             + [.targets.production.alias[]?]) | index($d) != null')"
+          if [ "$serves" != "false" ]; then
+            echo "::error title=Preview project is production::VERCEL_PREVIEW_PROJECT_ID names the project serving $PRODUCTION_DOMAIN; previews need their own project in a team the production token is not in"
+            exit 1
           fi
       - uses: actions/setup-node@v7
-        if: steps.project.outputs.ok == 'true'
+        if: steps.secrets.outputs.available == 'true'
         with:
           node-version: 22
       - name: Deploy preview
-        if: steps.project.outputs.ok == 'true'
-        env:
-          VERCEL_PROJECT_ID: ${{ steps.project.outputs.id }}
+        if: steps.secrets.outputs.available == 'true'
         run: |
           printf 'GITHUB_SHA=%s\nGITHUB_REPOSITORY=%s\n' "$COMMIT_SHA" "$GITHUB_REPOSITORY" > web/.build-commit
           url="$(npx --yes "$VERCEL_CLI" deploy --yes --archive=tgz \
