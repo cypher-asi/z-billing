@@ -185,6 +185,34 @@ fn emails_link_to_the_app_pages() {
     assert!(reset.text.contains("30 minutes"));
 }
 
+#[test]
+fn sign_up_link_finishes_on_the_verify_page() {
+    let link = templates::compose(
+        &issued(EmailTokenPurpose::CompleteSignUp),
+        "https://app.test",
+    );
+    assert_eq!(link.to, "user@example.com");
+    assert!(link
+        .text
+        .contains("https://app.test/verify-email?token=ab12"));
+    assert!(link.text.contains("24 hours"));
+}
+
+#[test]
+fn account_exists_notice_points_to_sign_in_and_carries_no_token() {
+    let notice = templates::compose(
+        &issued(EmailTokenPurpose::AccountExists),
+        "https://app.test",
+    );
+    assert_eq!(notice.to, "user@example.com");
+    assert_eq!(notice.subject, "You already have a zID account");
+    for body in [&notice.text, &notice.html] {
+        assert!(body.contains("https://app.test/signin"));
+        assert!(body.contains("https://app.test/forgot-password"));
+        assert!(!body.contains("ab12"));
+    }
+}
+
 #[tokio::test]
 async fn mailer_has_delivered_when_send_token_returns() {
     let captured = CapturedEmails::default();

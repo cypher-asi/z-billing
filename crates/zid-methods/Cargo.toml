@@ -73,6 +73,8 @@ jsonwebtoken = { workspace = true }
 # Fresh Postgres databases for the cross-instance machine sign-in test.
 zid-storage = { path = "../zid-storage", default-features = false, features = ["testing"] }
 tempfile = { workspace = true }
+# Stored-encoding checks of persisted enums (storage writes bincode).
+bincode = { workspace = true }
 
 [lib]
 name = "zid_methods"

@@ -93,6 +93,7 @@ fn auth_flow(error: &AuthMethodsError) -> Option<ApiError> {
         // A machine of another identity looks like an unknown machine.
         E::MachineNotFound(_) | E::MachineNotOwned { .. } => not_found("Machine not found"),
         E::IdentityFrozen { .. } => Some(ApiError::IdentityFrozen),
+        E::IdentityNotActive { .. } => forbidden("Identity is not active"),
         E::InvalidCredentials => Some(ApiError::Unauthorized),
         E::MachineIdRequired { .. } => invalid("Machine ID required"),
         E::RateLimitExceeded => Some(ApiError::RateLimited {
@@ -120,6 +121,9 @@ fn oauth(error: &AuthMethodsError) -> Option<ApiError> {
         E::OAuthAccountLinkedElsewhere => {
             conflict("OAuth account already linked to another identity")
         }
+        E::OAuthProviderAlreadyLinked => conflict(
+            "An account is already linked for this provider; remove it before linking another",
+        ),
         E::OAuthLinkRevoked => forbidden("OAuth link has been revoked"),
         E::OAuthNotLinked => not_found("OAuth account not linked to any identity"),
         _ => None,
@@ -208,6 +212,7 @@ fn identity_state(error: &IdentityCoreError) -> Option<ApiError> {
     use IdentityCoreError as E;
     match error {
         E::NotFound(_) => not_found("Identity not found"),
+        E::IdentityAlreadyExists(_) => conflict("Identity already exists"),
         E::IdentityNotActive { .. } => forbidden("Identity is not active"),
         E::IdentityFrozen(_) | E::AlreadyFrozen(_) => Some(ApiError::IdentityFrozen),
         E::NotFrozen(_) => conflict("Identity is not frozen"),
@@ -239,6 +244,8 @@ fn ceremony(error: &IdentityCoreError) -> Option<ApiError> {
         E::RecoveryRequestReplayed => conflict("Recovery request was already used"),
         E::InsufficientApprovals { .. } => forbidden("Not enough approvals"),
         E::ApprovalExpired => invalid("Approval expired"),
+        E::ApprovalNotYetValid => invalid("Approval timestamp is in the future"),
+        E::CeremonyReplayed(_) => conflict("Ceremony request was already used"),
         E::InvalidApprovingMachine => forbidden("Approving machine is not valid"),
         E::DuplicateApproval(_) => invalid("Duplicate approval"),
         E::InsufficientMachinesForUnfreeze { .. } | E::NoMachinesForUnfreeze { .. } => {
@@ -273,6 +280,7 @@ fn session(error: &SessionError) -> Option<ApiError> {
         E::SessionNotFound(_) => not_found("Session not found"),
         E::IdentityFrozen => Some(ApiError::IdentityFrozen),
         E::MachineRevoked => Some(ApiError::MachineRevoked),
+        E::MachineNotOwned { .. } => not_found("Machine not found"),
         E::IdentityNotActive => forbidden("Identity is not active"),
         E::RefreshTokenReuse { .. } => forbidden(REFRESH_REUSE),
         E::SessionExpired { .. }

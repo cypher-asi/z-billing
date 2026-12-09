@@ -65,5 +65,77 @@ async fn email_login_into_self_custody_identity() -> TestResult {
 
     let email_token = login(&api, email, PASSWORD).await?;
     assert_eq!(api.current_identity(&email_token).await?, identity_id);
+    password_cannot_borrow_a_device(&api, email, &email_token).await
+}
+
+/// H1 regression: with only the password, naming a real device's
+/// `machine_id` (listed by `GET /v1/machines`) must not put the session on
+/// that device or give it the device's capabilities.
+async fn password_cannot_borrow_a_device(api: &Api, email: &str, token: &str) -> TestResult {
+    let (status, machines) = api.get("/v1/machines", Some(token)).await;
+    assert_eq!(status, StatusCode::OK, "{machines}");
+    let device = machines["machines"]
+        .as_array()
+        .and_then(|all| all.iter().find(|m| m["device_name"] == "Test Device"))
+        .ok_or("device not listed")?;
+    let device_id = field(device, "machine_id")?.to_string();
+
+    let (client, response, state_id) = login_init(api, email, PASSWORD).await?;
+    let finish = client.finish(
+        &mut rand::rngs::OsRng,
+        PASSWORD.as_bytes(),
+        response,
+        ClientLoginFinishParameters::default(),
+    )?;
+    let body = serde_json::json!({
+        "login_state_id": state_id,
+        "credential_finalization": b64(&finish.message.serialize()),
+        "machine_id": device_id,
+    });
+    let session = api.ok("/v1/auth/login/email/finish", &body, None).await?;
+    assert_ne!(field(&session, "machine_id")?, device_id);
+
+    let access_token = field(&session, "access_token")?;
+    let request = serde_json::json!({ "token": access_token });
+    let claims = api
+        .ok("/v1/auth/introspect", &request, Some(access_token))
+        .await?;
+    assert_ne!(field(&claims, "machine_id")?, device_id);
+    assert_eq!(claims["capabilities"], serde_json::json!(["AUTHENTICATE"]));
+    Ok(())
+}
+
+/// Introspection checks ownership whether or not the token is active
+/// (REV94 low finding 5): another identity's live token is refused, and its
+/// revoked token is answered like an unreadable one, with no details.
+#[tokio::test(flavor = "multi_thread")]
+async fn introspection_never_shows_another_identitys_token() -> TestResult {
+    let api = Api::start().await?;
+    let asker = sign_up(&api, "asker@example.com", PASSWORD).await?;
+    let owner = sign_up(&api, "owner@example.com", PASSWORD).await?;
+    let asker_token = field(&asker, "access_token")?;
+    let owner_token = field(&owner, "access_token")?;
+    let request = serde_json::json!({ "token": owner_token });
+
+    let (status, _) = api
+        .post("/v1/auth/introspect", &request, Some(asker_token))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = api
+        .post(
+            "/v1/session/revoke-all",
+            &serde_json::json!({}),
+            Some(owner_token),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let revoked = api
+        .ok("/v1/auth/introspect", &request, Some(asker_token))
+        .await?;
+    assert_eq!(revoked["active"], false);
+    for detail in ["identity_id", "machine_id", "capabilities", "exp"] {
+        assert!(revoked[detail].is_null(), "{detail}: {revoked}");
+    }
     Ok(())
 }

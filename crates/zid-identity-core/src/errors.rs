@@ -10,6 +10,10 @@ pub enum IdentityCoreError {
     #[error("Identity not found: {0}")]
     NotFound(Uuid),
 
+    /// An identity with this ID already exists
+    #[error("Identity already exists: {0}")]
+    IdentityAlreadyExists(Uuid),
+
     /// Identity not active
     #[error("Identity not active: status={status:?}, reason={reason}")]
     IdentityNotActive {
@@ -64,6 +68,15 @@ pub enum IdentityCoreError {
     /// Approval expired
     #[error("Approval expired")]
     ApprovalExpired,
+
+    /// Approval timestamp too far in the future
+    #[error("Approval timestamp is in the future")]
+    ApprovalNotYetValid,
+
+    /// A ceremony request (same identity, kind and timestamp) was already
+    /// accepted once
+    #[error("Ceremony request already used: {0}")]
+    CeremonyReplayed(Uuid),
 
     /// Invalid approval signature
     #[error("Invalid approval signature")]

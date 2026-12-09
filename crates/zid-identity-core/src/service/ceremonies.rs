@@ -1,17 +1,53 @@
 //! Identity ceremonies: freeze, unfreeze and rotate.
 //! Recovery lives in `recovery.rs`, machine revocation in `revocation.rs`.
+//!
+//! # Decision: freeze is cheap, unfreeze is not, and neither is a dead end
+//!
+//! - Freeze is the panic button: one approval from any active machine of
+//!   the identity is enough, so a user who still holds one device can lock
+//!   the identity at once.
+//! - Unfreeze needs approvals from two different active machines when the
+//!   identity has two or more, else from its only one. It needs no session:
+//!   a frozen identity cannot have one, and the machine signatures are the
+//!   authorization. A frozen identity with no usable machines (a lost or
+//!   stolen device among them) recovers first: recovery works on frozen
+//!   identities, revokes every other machine and keeps the freeze, and the
+//!   recovered machine, now the only active one, approves the unfreeze.
+//! - Approvals sign a client-chosen timestamp (see
+//!   [`freeze_approval_message`] and [`unfreeze_approval_message`]); it must
+//!   be within the approval window, and each signed request is accepted once,
+//!   claimed in `used_nonces` before the state changes.
 
 use crate::{errors::*, traits::IdentityCore, types::*};
-use std::collections::HashSet;
 use tracing::info;
 use uuid::Uuid;
 use zid_crypto::SignaturePurpose;
 use zid_policy::PolicyEngine;
 use zid_storage::{
     traits::BatchExt, Storage, CF_IDENTITIES, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY,
+    CF_USED_NONCES,
 };
 
-use super::{EventPublisher, IdentityCoreService};
+use super::{EventPublisher, IdentityCoreService, APPROVAL_EXPIRY_SECS};
+
+/// Approvals an unfreeze needs from an identity with `active` machines.
+fn unfreeze_threshold(active: usize) -> usize {
+    if active >= 2 {
+        2
+    } else {
+        1
+    }
+}
+
+/// The timestamp every approval of a request signs (the first one's).
+fn signed_timestamp(approvals: &[Approval]) -> Result<u64> {
+    approvals.first().map(|approval| approval.timestamp).ok_or(
+        IdentityCoreError::InsufficientApprovals {
+            required: 1,
+            provided: 0,
+        },
+    )
+}
 
 impl<P, E, S> IdentityCoreService<P, E, S>
 where
@@ -33,26 +69,21 @@ where
         }
 
         let active_machines = self.list_active_machines(identity_id).await?;
-
-        if approvals.is_empty() {
-            return Err(IdentityCoreError::InsufficientApprovals {
-                required: 1,
-                provided: 0,
-            });
-        }
-
-        let message = Self::build_freeze_message(identity_id, &reason, &approvals);
+        let timestamp = signed_timestamp(&approvals)?;
+        let message = freeze_approval_message(identity_id, &reason, timestamp);
         self.verify_approval_signatures(
             SignaturePurpose::FreezeApproval,
             &message,
             &approvals,
             &active_machines,
         )?;
+        self.claim_ceremony("freeze", identity_id, timestamp)
+            .await?;
 
         self.persist_freeze(identity_id, identity, &reason).await
     }
 
-    /// Unfreeze an identity (internal implementation)
+    /// Unfreeze an identity (internal implementation). See the module docs.
     pub(super) async fn unfreeze_identity_internal(
         &self,
         identity_id: Uuid,
@@ -65,33 +96,52 @@ where
         }
 
         let active_machines = self.list_active_machines(identity_id).await?;
+        if active_machines.is_empty() {
+            return Err(IdentityCoreError::NoMachinesForUnfreeze {
+                message: "No active machine can approve; recover the identity first".to_string(),
+            });
+        }
 
-        let required_approvals = if active_machines.len() >= 2 { 2 } else { 1 };
-
-        if approvals.len() < required_approvals {
+        let required = unfreeze_threshold(active_machines.len());
+        if approvals.len() < required {
             return Err(IdentityCoreError::InsufficientApprovals {
-                required: required_approvals,
+                required,
                 provided: approvals.len(),
             });
         }
 
-        // Build message for signature verification
-        let mut message = Vec::with_capacity(8 + 16 + 8);
-        message.extend_from_slice(b"unfreeze");
-        message.extend_from_slice(identity_id.as_bytes());
-
-        if let Some(first_approval) = approvals.first() {
-            message.extend_from_slice(&first_approval.timestamp.to_be_bytes());
-        }
-
+        let timestamp = signed_timestamp(&approvals)?;
+        let message = unfreeze_approval_message(identity_id, timestamp);
         self.verify_approval_signatures(
             SignaturePurpose::UnfreezeApproval,
             &message,
             &approvals,
             &active_machines,
         )?;
+        self.claim_ceremony("unfreeze", identity_id, timestamp)
+            .await?;
 
-        // Unfreeze
+        self.persist_unfreeze(identity).await
+    }
+
+    /// Mark a signed ceremony request as used, failing if it already was.
+    /// Runs after the signatures are verified, so only a valid request can
+    /// spend its key. The claim outlives the approval window.
+    async fn claim_ceremony(&self, kind: &str, identity_id: Uuid, timestamp: u64) -> Result<()> {
+        let key = format!("ceremony:{kind}:{identity_id}:{timestamp}");
+        let expiry = timestamp.saturating_add(APPROVAL_EXPIRY_SECS + 60);
+        if !self
+            .storage
+            .put_if_absent(CF_USED_NONCES, &key, &expiry)
+            .await?
+        {
+            return Err(IdentityCoreError::CeremonyReplayed(identity_id));
+        }
+        Ok(())
+    }
+
+    async fn persist_unfreeze(&self, identity: Identity) -> Result<()> {
+        let identity_id = identity.identity_id;
         let mut updated_identity = identity;
         updated_identity.status = IdentityStatus::Active;
         updated_identity.frozen_at = None;
@@ -142,23 +192,6 @@ where
         .await
     }
 
-    fn build_freeze_message(
-        identity_id: Uuid,
-        reason: &FreezeReason,
-        approvals: &[Approval],
-    ) -> Vec<u8> {
-        let mut message = Vec::with_capacity(6 + 16 + reason.to_string().len() + 8);
-        message.extend_from_slice(b"freeze");
-        message.extend_from_slice(identity_id.as_bytes());
-        message.extend_from_slice(reason.to_string().as_bytes());
-
-        if let Some(first_approval) = approvals.first() {
-            message.extend_from_slice(&first_approval.timestamp.to_be_bytes());
-        }
-
-        message
-    }
-
     async fn persist_freeze(
         &self,
         identity_id: Uuid,
@@ -201,13 +234,6 @@ where
         approvals: &[Approval],
         active_machines: &[MachineKey],
     ) -> Result<()> {
-        let mut approving_machines = HashSet::new();
-        for approval in approvals {
-            if !approving_machines.insert(approval.machine_id) {
-                return Err(IdentityCoreError::DuplicateApproval(approval.machine_id));
-            }
-        }
-
         let mut message = Vec::with_capacity(6 + 16 + 32 + 8);
         message.extend_from_slice(b"rotate");
         message.extend_from_slice(identity_id.as_bytes());
@@ -256,8 +282,10 @@ where
             )?;
         }
 
+        // New machines are inserts: a machine_id that is already taken (by
+        // any identity) fails the whole rotation and changes nothing.
         for new_machine in new_machines {
-            batch.put(CF_MACHINE_KEYS, &new_machine.machine_id, &new_machine)?;
+            batch.insert(CF_MACHINE_KEYS, &new_machine.machine_id, &new_machine)?;
             let index_key = (identity_id, new_machine.machine_id);
             batch.put(CF_MACHINE_KEYS_BY_IDENTITY, &index_key, &())?;
         }
@@ -268,3 +296,7 @@ where
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "ceremonies_tests.rs"]
+mod tests;

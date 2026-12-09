@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::time::Instant;
 use uuid::Uuid;
-use zid_methods::{ChangePasswordFinishRequest, ChangePasswordInitRequest};
+use zid_methods::{ChangePasswordFinishRequest, ChangePasswordInitRequest, PasswordUpdate};
 use zid_sessions::SessionManager;
 
+use crate::request_context::RequestContext;
 use crate::validation::{ensure_max_len, MAX_EMAIL_TOKEN_LENGTH};
 use crate::{
     error::{ApiError, MapServiceErr},
@@ -110,19 +111,28 @@ fn ensure_token_len(token: &str) -> Result<(), ApiError> {
     ensure_max_len("token", token, MAX_EMAIL_TOKEN_LENGTH)
 }
 
-fn accepted() -> (StatusCode, Json<StatusResponse>) {
+pub(crate) fn accepted() -> (StatusCode, Json<StatusResponse>) {
     let body = StatusResponse { status: "accepted" };
     (StatusCode::ACCEPTED, Json(body))
 }
 
 /// After a password reset or change every session of the identity ends,
-/// so a session an attacker held does not survive the new password.
+/// so a session an attacker held does not survive the new password. The
+/// service already dropped the identity's unredeemed attach-email links;
+/// sweeping again after the sessions end also catches a link issued by a
+/// request that was in flight during the reset.
 async fn revoke_sessions(state: &AppState, identity_id: Uuid) -> Result<(), ApiError> {
     state
         .session_service
         .revoke_all_sessions(identity_id)
         .await
-        .map_svc_err()
+        .map_svc_err()?;
+    state
+        .auth_service
+        .revoke_pending_email_attachments(identity_id)
+        .await
+        .map_svc_err()?;
+    Ok(())
 }
 
 /// POST /v1/auth/email/verify — open a verification link.
@@ -215,19 +225,45 @@ pub async fn password_reset_init(
 /// the identity out everywhere.
 pub async fn password_reset_finish(
     State(state): State<Arc<AppState>>,
+    ctx: RequestContext,
     JsonWithErrors(req): JsonWithErrors<ResetFinishRequest>,
 ) -> Result<Json<StatusResponse>, ApiError> {
     ensure_token_len(&req.token)?;
     let registration_upload = decode("registration_upload", &req.registration_upload)?;
-    let identity_id = state
+    let update = state
         .auth_service
-        .password_reset_finish(&req.token, &registration_upload)
+        .password_reset_prepare(&req.token, &registration_upload)
         .await
         .map_svc_err()?;
-    revoke_sessions(&state, identity_id).await?;
+    replace_password(&state, update, &ctx.ip_address).await?;
     Ok(Json(StatusResponse {
         status: "password_reset",
     }))
+}
+
+/// Install a prepared password with the identity signed out everywhere.
+///
+/// Sessions are revoked before the write, so a failure anywhere leaves
+/// either the old password or no live session; never the new password
+/// beside old sessions. A failed revocation writes nothing and the request
+/// can be retried. They are revoked again after the write for a login that
+/// finished in between; that pass is best effort.
+async fn replace_password(
+    state: &AppState,
+    update: PasswordUpdate,
+    ip_address: &str,
+) -> Result<(), ApiError> {
+    let identity_id = update.identity_id();
+    revoke_sessions(state, identity_id).await?;
+    state
+        .auth_service
+        .apply_password_update(update, ip_address)
+        .await
+        .map_svc_err()?;
+    if let Err(error) = state.session_service.revoke_all_sessions(identity_id).await {
+        tracing::warn!(%identity_id, %error, "Second session revocation after a password change failed");
+    }
+    Ok(())
 }
 
 /// POST /v1/auth/password/change/init — OPAQUE login with the current
@@ -235,6 +271,7 @@ pub async fn password_reset_finish(
 pub async fn change_password_init(
     State(state): State<Arc<AppState>>,
     auth: AuthenticatedUser,
+    ctx: RequestContext,
     JsonWithErrors(req): JsonWithErrors<ChangeInitRequest>,
 ) -> Result<Json<ChangeInitResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
@@ -245,7 +282,7 @@ pub async fn change_password_init(
     };
     let response = state
         .auth_service
-        .change_password_init(identity_id, request)
+        .change_password_init(identity_id, request, &ctx.ip_address)
         .await
         .map_svc_err()?;
     Ok(Json(ChangeInitResponse {
@@ -260,6 +297,7 @@ pub async fn change_password_init(
 pub async fn change_password_finish(
     State(state): State<Arc<AppState>>,
     auth: AuthenticatedUser,
+    ctx: RequestContext,
     JsonWithErrors(req): JsonWithErrors<ChangeFinishRequest>,
 ) -> Result<Json<StatusResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
@@ -268,12 +306,12 @@ pub async fn change_password_finish(
         credential_finalization: decode("credential_finalization", &req.credential_finalization)?,
         registration_upload: decode("registration_upload", &req.registration_upload)?,
     };
-    state
+    let update = state
         .auth_service
-        .change_password_finish(identity_id, request)
+        .change_password_prepare(identity_id, request)
         .await
         .map_svc_err()?;
-    revoke_sessions(&state, identity_id).await?;
+    replace_password(&state, update, &ctx.ip_address).await?;
     Ok(Json(StatusResponse {
         status: "password_changed",
     }))

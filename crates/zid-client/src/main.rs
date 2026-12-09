@@ -69,10 +69,6 @@ enum Commands {
         /// Password
         #[arg(short, long)]
         password: String,
-
-        /// Machine ID to use (optional - will list available machines if not provided)
-        #[arg(short, long)]
-        machine_id: Option<String>,
     },
     /// Validate a JWT token
     ValidateToken {
@@ -156,16 +152,8 @@ async fn main() -> Result<()> {
             commands::credentials::add_email(&cli.server, &email, &password).await?
         }
 
-        Commands::LoginEmail {
-            email,
-            password,
-            machine_id,
-        } => {
-            let machine_uuid = machine_id
-                .as_ref()
-                .map(|s| Uuid::parse_str(s))
-                .transpose()?;
-            commands::auth::login_email(&cli.server, &email, &password, machine_uuid).await?
+        Commands::LoginEmail { email, password } => {
+            commands::auth::login_email(&cli.server, &email, &password).await?
         }
 
         Commands::ValidateToken { token } => {

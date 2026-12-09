@@ -18,7 +18,7 @@ use crate::oauth::OAuthProfile;
 use crate::types::*;
 use crate::wallet_auth::VerifiedWallet;
 
-struct NoEvents;
+pub(super) struct NoEvents;
 
 #[async_trait]
 impl EventPublisher for NoEvents {
@@ -29,11 +29,11 @@ impl EventPublisher for NoEvents {
 
 type Policy = PolicyEngineImpl<EncryptedStorage>;
 type Identities = IdentityCoreService<Policy, NoEvents, EncryptedStorage>;
-type Service = AuthMethodsService<Identities, Policy, EncryptedStorage>;
+pub(super) type Service = AuthMethodsService<Identities, Policy, EncryptedStorage>;
 
-const EVM: &str = "0x00000000000000000000000000000000000000aa";
+pub(super) const EVM: &str = "0x00000000000000000000000000000000000000aa";
 
-fn memory_service() -> (Service, Arc<EncryptedStorage>) {
+pub(super) fn memory_service() -> (Service, Arc<EncryptedStorage>) {
     let storage = Arc::new(EncryptedStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
     let identities = Arc::new(
@@ -85,20 +85,19 @@ fn finish_request(email: &str, registration_upload: Vec<u8>) -> EmailRegisterFin
     }
 }
 
-/// Email sign-up with the address verified.
-async fn email_identity(service: &Service, email: &str) -> Uuid {
+/// Email sign-up, completed by opening the emailed link.
+pub(super) async fn email_identity(service: &Service, email: &str) -> Uuid {
     let upload = registration(service, email, None).await;
-    let created = service
-        .create_identity_via_email_finish(finish_request(email, upload))
-        .await
-        .unwrap();
     let token = service
-        .start_email_verification(created.identity_id, email)
+        .start_email_sign_up(finish_request(email, upload))
         .await
         .unwrap()
         .unwrap();
-    service.verify_email(&token.token).await.unwrap();
-    created.identity_id
+    service
+        .verify_email(&token.token)
+        .await
+        .unwrap()
+        .identity_id
 }
 
 /// Add `email` from settings and open its verification link.
@@ -112,7 +111,7 @@ async fn attach_email(service: &Service, identity_id: Uuid, email: &str) {
     service.verify_email(&token.token).await.unwrap();
 }
 
-fn profile(subject: &str) -> OAuthProfile {
+pub(super) fn profile(subject: &str) -> OAuthProfile {
     OAuthProfile {
         provider_user_id: subject.to_string(),
         email: None,
@@ -129,14 +128,19 @@ async fn oauth_identity(service: &Service, provider: OAuthProvider, subject: &st
     created.identity_id
 }
 
-async fn link_oauth(service: &Service, identity_id: Uuid, provider: OAuthProvider, subject: &str) {
+pub(super) async fn link_oauth(
+    service: &Service,
+    identity_id: Uuid,
+    provider: OAuthProvider,
+    subject: &str,
+) {
     service
         .link_oauth_account(identity_id, provider, profile(subject))
         .await
         .unwrap();
 }
 
-async fn link_wallet(service: &Service, identity_id: Uuid, address: &str) {
+pub(super) async fn link_wallet(service: &Service, identity_id: Uuid, address: &str) {
     let wallet = VerifiedWallet {
         wallet_type: WalletType::Ethereum,
         address: address.to_string(),
@@ -149,7 +153,10 @@ async fn link_wallet(service: &Service, identity_id: Uuid, address: &str) {
 }
 
 /// (type, identifier, primary) of every listed method.
-async fn listed(service: &Service, identity_id: Uuid) -> Vec<(&'static str, String, bool)> {
+pub(super) async fn listed(
+    service: &Service,
+    identity_id: Uuid,
+) -> Vec<(&'static str, String, bool)> {
     let methods = service.list_sign_in_methods(identity_id).await.unwrap();
     methods
         .into_iter()
@@ -157,7 +164,7 @@ async fn listed(service: &Service, identity_id: Uuid) -> Vec<(&'static str, Stri
         .collect()
 }
 
-fn entry(kind: &'static str, id: &str, primary: bool) -> (&'static str, String, bool) {
+pub(super) fn entry(kind: &'static str, id: &str, primary: bool) -> (&'static str, String, bool) {
     (kind, id.to_string(), primary)
 }
 
@@ -313,6 +320,39 @@ async fn the_last_method_cannot_be_removed() {
     let refused = service.remove_sign_in_method(id, &wallet).await;
     assert!(matches!(refused, Err(AuthMethodsError::LastSignInMethod)));
     assert_eq!(listed(&service, id).await, vec![entry("wallet", EVM, true)]);
+}
+
+/// An address whose link was never opened is no way back in: it neither
+/// keeps another method removable nor can it become primary.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unverified_email_does_not_count_as_a_sign_in_method() {
+    let (service, _) = memory_service();
+    let email = "unverified@example.com";
+    let upload = registration(&service, email, None).await;
+    let id = service
+        .create_unverified_email_identity(finish_request(email, upload))
+        .await
+        .unwrap()
+        .identity_id;
+    link_oauth(&service, id, OAuthProvider::Google, "g-unverified").await;
+    let (unverified, google) = (
+        CredentialRef::email(email),
+        CredentialRef::oauth(OAuthProvider::Google),
+    );
+
+    let primary = service.set_primary_sign_in_method(id, &unverified).await;
+    assert!(matches!(primary, Err(AuthMethodsError::EmailNotVerified)));
+    let refused = service.remove_sign_in_method(id, &google).await;
+    assert!(matches!(refused, Err(AuthMethodsError::LastSignInMethod)));
+
+    service
+        .remove_sign_in_method(id, &unverified)
+        .await
+        .unwrap();
+    assert_eq!(
+        listed(&service, id).await,
+        vec![entry("oauth", "google", true)]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

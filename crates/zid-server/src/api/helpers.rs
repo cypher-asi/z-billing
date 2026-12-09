@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use super::auth::LoginResponse;
 use crate::error::{map_service_error, ApiError, MapServiceErr};
+use crate::extractors::AuthenticatedUser;
 use crate::state::AppState;
 use uuid::Uuid;
 use zid_crypto::{
     MachineKeyCapabilities, IDENTITY_VERIFYING_KEY_SIZE, MACHINE_PUBLIC_KEY_SIZE, SIGNATURE_SIZE,
 };
-use zid_identity_core::{Approval, Identity, IdentityCore, IdentityTier};
+use zid_identity_core::{Approval, Identity, IdentityCore, IdentityTier, REAUTH_MAX_AGE_SECS};
 use zid_methods::{AuthResult, OAuthProvider};
 use zid_sessions::SessionManager;
 
@@ -98,30 +99,46 @@ pub fn parse_oauth_provider(provider_str: &str) -> Result<OAuthProvider, ApiErro
     }
 }
 
+/// Most approvals one ceremony request may carry.
+const MAX_APPROVALS: usize = 16;
+
 /// Parse approval signatures into Approval structs.
 ///
-/// Validates that the number of machine IDs matches the number of signatures.
+/// Every approval of a request signs the same client-chosen `timestamp`
+/// (it is part of the signed message), so it is required whenever there are
+/// approvals. The number of machine IDs must match the number of signatures.
 pub fn parse_approvals(
     machine_ids: &[Uuid],
     signatures: &[String],
+    timestamp: Option<u64>,
 ) -> Result<Vec<Approval>, ApiError> {
     if machine_ids.len() != signatures.len() {
         return Err(ApiError::InvalidRequest(
             "Number of approvers must match number of signatures".to_string(),
         ));
     }
+    if machine_ids.len() > MAX_APPROVALS {
+        return Err(ApiError::InvalidRequest(format!(
+            "At most {MAX_APPROVALS} approvals are accepted"
+        )));
+    }
+    if machine_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let timestamp = timestamp.ok_or_else(|| {
+        ApiError::InvalidRequest("approval_timestamp is required with approvals".to_string())
+    })?;
 
-    signatures
+    machine_ids
         .iter()
-        .enumerate()
-        .map(|(i, sig_hex)| {
-            let signature_bytes = hex::decode(sig_hex)
+        .zip(signatures)
+        .map(|(machine_id, sig_hex)| {
+            let signature = hex::decode(sig_hex)
                 .map_err(|_| ApiError::InvalidRequest("Invalid hex encoding".to_string()))?;
-
             Ok(Approval {
-                machine_id: machine_ids[i],
-                signature: signature_bytes,
-                timestamp: chrono::Utc::now().timestamp() as u64,
+                machine_id: *machine_id,
+                signature,
+                timestamp,
             })
         })
         .collect()
@@ -200,9 +217,63 @@ pub async fn require_verified_email(state: &AppState, identity_id: Uuid) -> Resu
         .map_svc_err()
 }
 
+/// Gate for adding a sign-in method (email, OAuth link, wallet): the
+/// caller's sign-up email is verified and its session started with a
+/// sign-in at most `REAUTH_MAX_AGE_SECS` ago. Returns the identity.
+///
+/// A bearer token alone is not enough to plant a lasting way in: whoever
+/// holds a stolen token must also prove a credential again (password,
+/// wallet, OAuth or device key), as for the self-custody upgrade. Token
+/// refresh keeps the session's start, so only a new sign-in counts, and
+/// identities without a password re-authenticate with their own method.
+pub async fn authorize_new_sign_in_method(
+    state: &AppState,
+    auth: &AuthenticatedUser,
+) -> Result<Uuid, ApiError> {
+    let identity_id = auth.claims.identity_id()?;
+    require_verified_email(state, identity_id).await?;
+    let session = state
+        .session_service
+        .get_session(auth.claims.session_id)
+        .await
+        .map_svc_err()?;
+    let now = zid_crypto::current_timestamp();
+    if !signed_in_recently(session.created_at, now) {
+        tracing::info!(%identity_id, "Adding a sign-in method needs a recent sign-in");
+        return Err(ApiError::ReauthRequired {
+            max_age_secs: REAUTH_MAX_AGE_SECS,
+        });
+    }
+    Ok(identity_id)
+}
+
+/// Whether a session started at `signed_in_at` is recent enough at `now`.
+fn signed_in_recently(signed_in_at: u64, now: u64) -> bool {
+    now.saturating_sub(signed_in_at) <= REAUTH_MAX_AGE_SECS
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_sign_in_within_the_reauth_window_is_recent() {
+        let now = 1_700_000_000;
+        for (signed_in_at, recent) in [
+            (now, true),
+            (now - REAUTH_MAX_AGE_SECS, true),
+            (now - REAUTH_MAX_AGE_SECS - 1, false),
+            (now - 86_400, false),
+            // A clock step backwards must not lock the user out.
+            (now + 5, true),
+        ] {
+            assert_eq!(
+                signed_in_recently(signed_in_at, now),
+                recent,
+                "{signed_in_at}"
+            );
+        }
+    }
 
     #[test]
     fn oauth_provider_names_parse_including_their_own_names() {

@@ -3,15 +3,14 @@
 use crate::{errors::*, oauth::*, traits::AuthMethods, types::*};
 use async_trait::async_trait;
 use std::sync::Arc;
-use tracing::info;
 use uuid::Uuid;
-use zid_crypto::MachineKeyCapabilities;
-use zid_crypto::{current_timestamp, hkdf_derive_32};
-use zid_identity_core::{IdentityCore, MachineKey};
+use zid_identity_core::IdentityCore;
 use zid_policy::PolicyEngine;
 use zid_storage::Storage;
 
 // Sub-modules
+#[cfg(test)]
+mod attach_revocation_tests;
 mod cleanup;
 mod credential_removal;
 mod credentials;
@@ -21,9 +20,18 @@ mod email;
 mod email_account;
 #[cfg(test)]
 mod email_account_tests;
+#[cfg(test)]
+mod email_hardening_tests;
 mod email_index;
+#[cfg(test)]
+mod email_sign_up_tests;
+#[cfg(test)]
+mod email_test_support;
 mod email_tokens;
+#[cfg(test)]
+mod hidden_credential_tests;
 mod identity_creation;
+mod identity_status;
 mod login_limits;
 mod machine;
 #[cfg(test)]
@@ -33,6 +41,7 @@ mod oauth;
 mod oauth_epic_tests;
 mod oauth_helpers;
 mod oauth_index;
+mod oauth_link;
 #[cfg(test)]
 mod oauth_mock_provider;
 mod oauth_state;
@@ -42,11 +51,15 @@ mod oauth_test_support;
 mod oauth_tests;
 mod password;
 mod sign_in_settings;
+mod virtual_machine;
+#[cfg(test)]
+mod virtual_machine_tests;
 mod wallet;
 mod wallet_nonce;
 
 // Re-export identity creation types
 pub use identity_creation::IdentityCreationResponse;
+pub use password::PasswordUpdate;
 
 // Re-export cleanup utilities
 pub use cleanup::{start_cleanup_task, CleanupStats, DEFAULT_CLEANUP_INTERVAL_SECS};
@@ -176,89 +189,6 @@ where
     pub(crate) fn login_limiter(&self) -> zid_policy::LoginLimiter<'_, S> {
         zid_policy::LoginLimiter::new(self.storage.as_ref(), &self.login_limits)
     }
-
-    /// Create a virtual machine for email-only authentication
-    ///
-    /// SECURITY NOTE: Virtual machines are a convenience feature for non-device-based auth.
-    /// Their id is derived from the identity id; their key is random and its
-    /// private half is discarded, since a virtual machine never signs anything.
-    /// Users should be encouraged to enroll real device-based machines for full security.
-    pub(self) async fn create_virtual_machine(&self, identity_id: Uuid) -> Result<Uuid> {
-        let machine_id = virtual_machine_id(identity_id)?;
-
-        // Check if virtual machine already exists
-        if let Some(existing_vm) = self
-            .storage
-            .get::<Uuid, MachineKey>("machine_keys", &machine_id)
-            .await?
-        {
-            let mut updated_vm = existing_vm;
-            updated_vm.last_used_at = Some(current_timestamp());
-            updated_vm.expires_at = Some(current_timestamp() + 86400);
-
-            self.storage
-                .put("machine_keys", &machine_id, &updated_vm)
-                .await
-                .map_err(AuthMethodsError::Storage)?;
-
-            info!(
-                "Reusing virtual machine {} for identity {}",
-                machine_id, identity_id
-            );
-            return Ok(machine_id);
-        }
-
-        let virtual_machine = new_virtual_machine(identity_id, machine_id)?;
-        self.storage
-            .put("machine_keys", &machine_id, &virtual_machine)
-            .await
-            .map_err(AuthMethodsError::Storage)?;
-
-        info!(
-            "Created virtual machine {} for identity {}",
-            virtual_machine.machine_id, identity_id
-        );
-
-        Ok(virtual_machine.machine_id)
-    }
-}
-
-/// Id of the email virtual machine of `identity_id`.
-fn virtual_machine_id(identity_id: Uuid) -> Result<Uuid> {
-    let hash = hkdf_derive_32(identity_id.as_bytes(), b"cypher:auth:virtual-machine-id:v1")?;
-    let mut id_bytes = [0u8; 16];
-    for (byte, source) in id_bytes.iter_mut().zip(hash) {
-        *byte = source;
-    }
-    Ok(Uuid::from_bytes(id_bytes))
-}
-
-/// A virtual machine record with a fresh random key.
-fn new_virtual_machine(identity_id: Uuid, machine_id: Uuid) -> Result<MachineKey> {
-    let nk = zid_crypto::generate_neural_key()?;
-    let keypair = zid_crypto::derive_machine_keypair(
-        &nk,
-        &identity_id,
-        &machine_id,
-        0,
-        MachineKeyCapabilities::AUTHENTICATE,
-    )?;
-
-    Ok(MachineKey {
-        machine_id,
-        identity_id,
-        namespace_id: identity_id,
-        public_key: keypair.public_key().to_bytes(),
-        capabilities: MachineKeyCapabilities::AUTHENTICATE,
-        epoch: 0,
-        created_at: current_timestamp(),
-        expires_at: Some(current_timestamp() + 86400),
-        last_used_at: Some(current_timestamp()),
-        device_name: "Virtual Machine (Email+Password)".to_string(),
-        device_platform: "web".to_string(),
-        revoked: false,
-        revoked_at: None,
-    })
 }
 
 #[async_trait]
@@ -285,8 +215,9 @@ where
     async fn email_login_init(
         &self,
         request: EmailLoginInitRequest,
+        ip_address: String,
     ) -> Result<EmailLoginInitResponse> {
-        self.email_login_init(request).await
+        self.email_login_init(request, &ip_address).await
     }
 
     async fn email_login_finish(

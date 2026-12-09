@@ -14,6 +14,11 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use zid_crypto::current_timestamp;
 use zid_policy::{Admission, LoginLimitConfig, LoginLimiter, LoginSubject};
+
+/// Client bucket of requests sent without `X-Forwarded-For`.
+const CLIENT: &str = "127.0.0.1";
+/// A client on another network, named through the trusted proxy header.
+const STRANGER: &str = "198.51.100.23";
 use zid_server::email::{CapturedEmails, EmailConfig, EmailProvider};
 use zid_storage::{EncryptedStorage, StorageCipher};
 
@@ -37,13 +42,16 @@ async fn start() -> TestResult<Server> {
     let pg = zid_storage::testing::test_config(&url);
     let storage_config = zid_server::config::StorageConfig::Postgres(pg.clone());
     let mut config = zid_server::embedded_config(address, MASTER_KEY, storage_config);
+    config.trusted_proxies = vec![CLIENT.parse()?];
     config.email = EmailConfig::with_provider(EmailProvider::Capture(captured.clone()));
+    config.email.min_reply = FAST_REPLY;
     tokio::spawn(zid_server::serve(listener, config));
     let cipher = StorageCipher::from_master_key(&MASTER_KEY)?;
     let storage = EncryptedStorage::postgres(&pg, cipher).await?;
     let api = Api {
         http: reqwest::Client::new(),
         base: format!("http://{address}"),
+        outbox: captured.clone(),
     };
     Ok(Server {
         api,
@@ -52,29 +60,36 @@ async fn start() -> TestResult<Server> {
     })
 }
 
-/// Sign up `email` and open its verification link; returns the identity id.
+/// Sign up `email` (link opened, one sign-in); returns the identity id.
 async fn verified_account(server: &Server, email: &str) -> TestResult<String> {
     let created = sign_up(&server.api, email, PASSWORD).await?;
-    let sent = server.captured.wait_for(email, 1, WAIT).await;
-    let token = link_token(&sent.first().ok_or("no verification email")?.text)?;
-    let body = json!({ "token": token });
-    server.api.ok("/v1/auth/email/verify", &body, None).await?;
     Ok(field(&created, "identity_id")?.to_string())
 }
 
 /// A login start (one password guess); status, `Retry-After` and body.
 async fn guess(api: &Api, email: &str) -> TestResult<(StatusCode, Option<u64>, Value)> {
+    guess_from(api, email, None).await
+}
+
+/// [`guess`] from `client_ip` (through the trusted proxy header) if given.
+async fn guess_from(
+    api: &Api,
+    email: &str,
+    client_ip: Option<&str>,
+) -> TestResult<(StatusCode, Option<u64>, Value)> {
     let start = opaque_ke::ClientLogin::<zid_crypto::ZeroAuthOpaque>::start(
         &mut rand::rngs::OsRng,
         b"a wrong guess",
     )?;
     let body = json!({ "email": email, "credential_request": b64(&start.message.serialize()) });
-    let response = api
+    let mut request = api
         .http
         .post(format!("{}/v1/auth/login/email/init", api.base))
-        .json(&body)
-        .send()
-        .await?;
+        .json(&body);
+    if let Some(client_ip) = client_ip {
+        request = request.header("X-Forwarded-For", client_ip);
+    }
+    let response = request.send().await?;
     let status = response.status();
     let retry_after = response
         .headers()
@@ -91,7 +106,9 @@ async fn guess(api: &Api, email: &str) -> TestResult<(StatusCode, Option<u64>, V
 async fn email_attempts(server: &Server, email: &str) -> TestResult<u32> {
     let config = LoginLimitConfig::default();
     let limiter = LoginLimiter::new(&server.storage, &config);
-    let state = limiter.attempts(LoginSubject::Email(email)).await?;
+    let state = limiter
+        .attempts(LoginSubject::Email(email).from_client(CLIENT))
+        .await?;
     Ok(state.map_or(0, |s| s.attempts))
 }
 
@@ -123,6 +140,30 @@ async fn lockout_answers_alike_for_known_and_unknown_addresses() -> TestResult {
 
     // Even the right password waits out the lock.
     assert!(login(&server.api, known, PASSWORD).await.is_err());
+    Ok(())
+}
+
+/// Guesses from one network lock only that network (REV94 low finding 1):
+/// the owner signs in from another one meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_strangers_guesses_do_not_lock_the_owner_out() -> TestResult {
+    let server = start().await?;
+    let email = "targeted.account@example.com";
+    verified_account(&server, email).await?;
+    for _ in 0..5 {
+        let (status, _, _) = guess_from(&server.api, email, Some(STRANGER)).await?;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _, _) = guess_from(&server.api, email, Some(STRANGER)).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    login(&server.api, email, PASSWORD).await?;
+    let (status, _, _) = guess_from(&server.api, email, Some(STRANGER)).await?;
+    assert_eq!(
+        status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "the stranger stays locked"
+    );
     Ok(())
 }
 
@@ -173,7 +214,7 @@ async fn locked_account_is_answered_like_an_unknown_address() -> TestResult {
     let now = current_timestamp();
     for _ in 0..config.per_account.free_attempts {
         limiter
-            .admit(LoginSubject::Account(identity_id), now)
+            .admit(LoginSubject::Account(identity_id).from_client(CLIENT), now)
             .await?;
     }
 
@@ -229,7 +270,7 @@ async fn backoff_doubles_on_postgres_with_a_fixed_clock() -> TestResult {
     let storage = zid_storage::testing::postgres_test_storage().await?;
     let config = LoginLimitConfig::default();
     let limiter = LoginLimiter::new(&storage, &config);
-    let subject = LoginSubject::Email("backoff@example.com");
+    let subject = LoginSubject::Email("backoff@example.com").from_client(CLIENT);
     let mut now = 1_000;
     for _ in 0..5 {
         assert_eq!(limiter.admit(subject, now).await?, Admission::Allowed);
@@ -252,7 +293,7 @@ async fn concurrent_attempts_are_all_counted() -> TestResult {
     let storage = std::sync::Arc::new(zid_storage::testing::postgres_test_storage().await?);
     let mut config = LoginLimitConfig::default();
     config.per_email.free_attempts = 1_000;
-    let subject = LoginSubject::Email("racing@example.com");
+    let subject = LoginSubject::Email("racing@example.com").from_client(CLIENT);
     let tasks: Vec<_> = (0..12)
         .map(|_| {
             let storage = storage.clone();
@@ -318,8 +359,8 @@ async fn cleanup_removes_only_idle_rows_on_postgres() -> TestResult {
     let config = LoginLimitConfig::default();
     let limiter = LoginLimiter::new(&storage, &config);
     let (idle, recent) = (
-        LoginSubject::Email("idle@example.com"),
-        LoginSubject::Email("recent@example.com"),
+        LoginSubject::Email("idle@example.com").from_client(CLIENT),
+        LoginSubject::Email("recent@example.com").from_client(CLIENT),
     );
     limiter.admit(idle, 1_000).await?;
     limiter.admit(recent, 50_000).await?;

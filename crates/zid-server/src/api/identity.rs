@@ -9,6 +9,7 @@ use zid_identity_core::{
     CreateIdentityRequest as CoreCreateIdentityRequest, FreezeReason, IdentityCore, IdentityStatus,
     MachineKey, RecoveryRequest, RotationRequest,
 };
+use zid_sessions::SessionManager;
 
 use crate::validation::{ensure_max_len, MAX_NAME_LENGTH};
 use crate::{
@@ -88,21 +89,35 @@ pub struct GetIdentityResponse {
     pub created_at: String,
 }
 
+/// Body of POST /v1/identity/freeze. Each approval signs
+/// `zid_identity_core::freeze_approval_message` for `approval_timestamp`.
 #[derive(Debug, Deserialize)]
 pub struct FreezeCeremonyRequest {
     #[serde(default)]
     pub approver_machine_ids: Vec<Uuid>,
     #[serde(default)]
     pub approval_signatures: Vec<String>, // hex
+    /// Unix timestamp every approval signs; required with approvals.
+    #[serde(default)]
+    pub approval_timestamp: Option<u64>,
     pub reason: String,
 }
 
+/// Body of POST /v1/identity/unfreeze. Needs no session (a frozen identity
+/// cannot have one): the approvals, each over
+/// `zid_identity_core::unfreeze_approval_message` for `approval_timestamp`,
+/// are the only authorization.
 #[derive(Debug, Deserialize)]
 pub struct UnfreezeCeremonyRequest {
+    /// The frozen identity.
+    pub identity_id: Uuid,
     #[serde(default)]
     pub approver_machine_ids: Vec<Uuid>,
     #[serde(default)]
     pub approval_signatures: Vec<String>, // hex
+    /// Unix timestamp every approval signs.
+    #[serde(default)]
+    pub approval_timestamp: Option<u64>,
 }
 
 /// Body of POST /v1/identity/recovery. Needs no session: `signature` is the
@@ -137,6 +152,9 @@ pub struct RotationCeremonyRequest {
     pub approver_machine_ids: Vec<Uuid>,
     #[serde(default)]
     pub approval_signatures: Vec<String>, // hex
+    /// Unix timestamp every approval signs; required with approvals.
+    #[serde(default)]
+    pub approval_timestamp: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -258,35 +276,25 @@ pub async fn freeze_identity(
 
     require_self_sovereign(&identity, "Freeze ceremony")?;
 
-    // Parse freeze reason
-    let freeze_reason = match req.reason.as_str() {
-        "security_incident" => FreezeReason::SecurityIncident,
-        "suspicious_activity" => FreezeReason::SuspiciousActivity,
-        "user_requested" => FreezeReason::UserRequested,
-        "administrative" => FreezeReason::Administrative,
-        _ => FreezeReason::Administrative,
-    };
+    let freeze_reason = parse_freeze_reason(&req.reason);
+    // Every freeze needs one signed approval from an active machine of the
+    // identity (identity-core enforces it); see its ceremony docs.
+    let approvals = parse_approvals(
+        &req.approver_machine_ids,
+        &req.approval_signatures,
+        req.approval_timestamp,
+    )?;
 
-    // Parse approvals for freeze ceremony (only for high-risk freezes)
-    let approvals = if matches!(
-        freeze_reason,
-        FreezeReason::SecurityIncident | FreezeReason::SuspiciousActivity
-    ) {
-        // For high-risk freezes, require at least one approval
-        if req.approver_machine_ids.is_empty() || req.approval_signatures.is_empty() {
-            return Err(ApiError::InvalidRequest(
-                "Multi-party approval required for security-related freeze".to_string(),
-            ));
-        }
-        parse_approvals(&req.approver_machine_ids, &req.approval_signatures)?
-    } else {
-        Vec::new()
-    };
-
-    // Execute freeze ceremony with cryptographic verification of approvals
     state
         .identity_service
         .freeze_identity(identity_id, freeze_reason, approvals)
+        .await
+        .map_svc_err()?;
+    // The status flips first, so no new session can start; then the live
+    // ones end. Introspection and refresh refuse a frozen identity anyway.
+    state
+        .session_service
+        .revoke_all_sessions(identity_id)
         .await
         .map_svc_err()?;
 
@@ -296,13 +304,21 @@ pub async fn freeze_identity(
     }))
 }
 
-/// POST /v1/identity/unfreeze
+fn parse_freeze_reason(reason: &str) -> FreezeReason {
+    match reason {
+        "security_incident" => FreezeReason::SecurityIncident,
+        "suspicious_activity" => FreezeReason::SuspiciousActivity,
+        "user_requested" => FreezeReason::UserRequested,
+        _ => FreezeReason::Administrative,
+    }
+}
+
+/// POST /v1/identity/unfreeze (no session; see [`UnfreezeCeremonyRequest`])
 pub async fn unfreeze_identity(
     State(state): State<Arc<AppState>>,
-    auth: AuthenticatedUser,
     Json(req): Json<UnfreezeCeremonyRequest>,
 ) -> Result<Json<CeremonyResponse>, ApiError> {
-    let identity_id = auth.claims.identity_id()?;
+    let identity_id = req.identity_id;
 
     // Check tier - unfreeze requires self-sovereign
     let identity = state
@@ -313,8 +329,11 @@ pub async fn unfreeze_identity(
 
     require_self_sovereign(&identity, "Unfreeze ceremony")?;
 
-    // Parse approvals
-    let approvals = parse_approvals(&req.approver_machine_ids, &req.approval_signatures)?;
+    let approvals = parse_approvals(
+        &req.approver_machine_ids,
+        &req.approval_signatures,
+        req.approval_timestamp,
+    )?;
 
     // Execute unfreeze ceremony
     state
@@ -389,8 +408,11 @@ pub async fn rotation_ceremony(
         &rotation_signature_bytes,
     )?;
 
-    // Parse approvals
-    let approvals = parse_approvals(&req.approver_machine_ids, &req.approval_signatures)?;
+    let approvals = parse_approvals(
+        &req.approver_machine_ids,
+        &req.approval_signatures,
+        req.approval_timestamp,
+    )?;
 
     // Create rotation request
     let rotation_request = RotationRequest {

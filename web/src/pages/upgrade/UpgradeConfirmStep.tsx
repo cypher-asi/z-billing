@@ -6,6 +6,7 @@ import { PageTitle } from '@/components/PageTitle'
 import { RecoveryPhrases } from '@/components/RecoveryPhrases'
 import type { CreatedIdentity } from '@/crypto/types'
 import type { UpgradeFailure } from '@/flows/upgrade'
+import { REAUTH_REQUIRED } from '@/lib/reauth'
 
 interface UpgradeConfirmStepProps {
   prepared: CreatedIdentity
@@ -53,10 +54,12 @@ interface FailureNoticeProps {
 
 /** Why the upgrade failed and the way forward. */
 function FailureNotice({ failure, onRestart, onSignIn }: FailureNoticeProps) {
+  // ActionError itself offers to sign in again on REAUTH_REQUIRED.
+  const signInHere = failure.next === 'signin' && failure.code !== REAUTH_REQUIRED
   return (
     <>
       <ActionError error={failure.message} code={failure.code} />
-      {failure.next === 'signin' && <Button onClick={onSignIn}>Sign in again</Button>}
+      {signInHere && <Button onClick={onSignIn}>Sign in again</Button>}
       {failure.next === 'restart' && (
         <Button variant="secondary" onClick={onRestart}>
           Start again

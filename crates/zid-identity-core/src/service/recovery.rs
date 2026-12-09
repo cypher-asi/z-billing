@@ -12,7 +12,8 @@
 //!
 //! # Invariants
 //!
-//! - Only self-sovereign, active identities can be recovered.
+//! - Only self-sovereign identities that are active or frozen can be
+//!   recovered; recovery keeps a freeze in place.
 //! - The timestamp must be within [`RECOVERY_MAX_SKEW_SECS`] of server time.
 //! - Each nonce is accepted once, across every server instance: it is
 //!   claimed in `used_nonces` with [`Storage::put_if_absent`], which the
@@ -64,10 +65,6 @@ where
 
         self.claim_recovery_nonce(&request).await?;
         let machine_id = request.machine_key.machine_id;
-        if self.storage.exists(CF_MACHINE_KEYS, &machine_id).await? {
-            return Err(IdentityCoreError::MachineAlreadyExists(machine_id));
-        }
-
         let revoked = self.commit_recovery(&request).await?;
         self.publish_recovery_revocations(request.identity_id, &revoked)
             .await?;
@@ -88,8 +85,10 @@ where
             ));
         }
         match identity.status {
-            IdentityStatus::Active => Ok(()),
-            IdentityStatus::Frozen => Err(IdentityCoreError::IdentityFrozen(identity.identity_id)),
+            // A frozen identity may recover, and stays frozen: otherwise one
+            // whose devices are lost or stolen could never be unfrozen (see
+            // `ceremonies.rs`). The recovered machine approves the unfreeze.
+            IdentityStatus::Active | IdentityStatus::Frozen => Ok(()),
             status => Err(IdentityCoreError::IdentityNotActive {
                 status,
                 reason: "Cannot recover a non-active identity".to_string(),
@@ -137,7 +136,8 @@ where
     }
 
     /// Enroll the new machine and revoke the others in one batch. Returns the
-    /// revoked machines.
+    /// revoked machines. The new machine is an insert, so a taken machine_id
+    /// fails the batch with `MachineAlreadyExists` and revokes nothing.
     async fn commit_recovery(&self, request: &RecoveryRequest) -> Result<Vec<MachineKey>> {
         let identity_id = request.identity_id;
         let new_machine = &request.machine_key;
@@ -157,13 +157,13 @@ where
         for machine in &revoked {
             batch.put(CF_MACHINE_KEYS, &machine.machine_id, machine)?;
         }
-        batch.put(CF_MACHINE_KEYS, &new_machine.machine_id, new_machine)?;
+        batch.insert(CF_MACHINE_KEYS, &new_machine.machine_id, new_machine)?;
         batch.put(
             CF_MACHINE_KEYS_BY_IDENTITY,
             &(identity_id, new_machine.machine_id),
             &(),
         )?;
-        batch.commit().await?;
+        super::machine::commit_new_machines(batch, new_machine.machine_id).await?;
         Ok(revoked)
     }
 

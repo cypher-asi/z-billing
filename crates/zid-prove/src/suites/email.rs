@@ -1,124 +1,81 @@
-//! Managed (service-custody) identity via email sign-up with OPAQUE, email
-//! login, and the managed tier's upgrade gate.
+//! Email sign-up with OPAQUE: the answer says nothing about the address,
+//! and no account exists until the emailed link is opened.
+//!
+//! The proof's addresses are undeliverable (RFC 2606), so it cannot open
+//! the links; signing in after verification is covered by the integration
+//! tests (`tests/integration/email_sign_up.rs`).
 
 use anyhow::{bail, Result};
-use serde_json::json;
+use serde_json::{json, Value};
 
-use crate::api::{field, short};
-use crate::ctx::{Ctx, Session};
-use crate::keys::SelfCustody;
+use crate::api::short;
+use crate::ctx::Ctx;
 use crate::opaque;
-use crate::suites::credentials;
-use crate::suites::self_custody::expect_tier;
 
 /// Test password: meets the client-side policy (12+ chars, mixed classes).
 pub const TEST_PASSWORD: &str = "Zauth-Proof-Test-Pw-2026!";
 
-/// A managed identity created by email sign-up.
-pub struct ManagedRun {
-    pub identity_id: String,
-    pub email: String,
-    pub session: Session,
-}
+const SIGN_UP: &str = "/v1/identity/email/register";
 
-pub async fn run(ctx: &mut Ctx) -> Option<ManagedRun> {
+pub async fn run(ctx: &mut Ctx) {
     ctx.report
-        .section("Email sign-up: managed identity (keys held by the service)");
+        .section("Email sign-up: same answer for every address, account made by the emailed link");
     let email = ctx.test_email("signup");
-    let managed = ctx.report.keep(
-        "POST /v1/identity/email/register/init+finish creates an identity and signs in",
-        sign_up(ctx, &email).await,
-    )?;
-    let duplicate = duplicate(ctx, &email).await;
-    ctx.report
-        .check("Signing up the same email again is refused", duplicate);
-    let session = &managed.session;
-    let listed = credentials::lists_only(ctx, session, "email", &email).await;
-    ctx.report
-        .check("GET /v1/credentials lists the sign-up email", listed);
-    let kept = credentials::last_method_kept(ctx, session, "email", &email).await;
-    ctx.report.check(
-        "DELETE /v1/credentials/email/:email refuses the only sign-in method (409)",
-        kept,
+    let first = ctx.report.keep(
+        "POST /v1/identity/email/register/init+finish answers 202 accepted",
+        sign_up(ctx, &email, TEST_PASSWORD).await,
     );
-    let tier = expect_tier(ctx, &managed.session, "managed").await;
-    ctx.report.check("GET /v1/identity/tier is managed", tier);
+    let Some(first) = first else {
+        return;
+    };
+    let repeated = repeated(ctx, &email, &first).await;
+    ctx.report.check(
+        "Signing up the same email again answers exactly the same (no enumeration)",
+        repeated,
+    );
+    let no_account = no_account_yet(ctx, &email).await;
+    ctx.report.check(
+        "Email login fails until the emailed link is opened (no account yet)",
+        no_account,
+    );
     let unknown = unknown_email_init(ctx).await;
     ctx.report.check(
         "Email login init for an unregistered email answers normally",
         unknown,
     );
-    let login = login(ctx, &managed).await;
+    let forged = forged_link(ctx).await;
     ctx.report.check(
-        "POST /v1/auth/login/email/init+finish signs in (OPAQUE)",
-        login,
+        "POST /v1/auth/email/verify refuses a made-up sign-up link (400)",
+        forged,
     );
-    let wrong = wrong_password(ctx, &email).await;
-    ctx.report
-        .check("Email login with a wrong password fails", wrong);
-    let upgrade = upgrade_gate(ctx, &managed).await;
-    ctx.report.check(
-        "POST /v1/identity/upgrade is refused for an unverified sign-up (403 EMAIL_NOT_VERIFIED)",
-        upgrade,
-    );
-    Some(managed)
 }
 
-async fn sign_up(ctx: &Ctx, email: &str) -> Result<(ManagedRun, String)> {
+async fn sign_up(ctx: &Ctx, email: &str, password: &str) -> Result<(Value, String)> {
     let extra = json!({ "namespace_name": ctx.label() });
-    let body = opaque::register(
-        &ctx.api,
-        "/v1/identity/email/register",
-        None,
-        email,
-        TEST_PASSWORD,
-        extra,
-    )
-    .await?;
-    let session = Session::from_response(&body)?;
-    if body["tier"] != "managed" || body["auth_method"] != "email" {
-        bail!("unexpected sign-up response: {}", short(&body));
+    let body = opaque::register(&ctx.api, SIGN_UP, None, (email, password), extra, 202).await?;
+    if body != json!({ "status": "accepted" }) {
+        bail!("unexpected sign-up answer: {}", short(&body));
     }
-    let run = ManagedRun {
-        identity_id: field(&body, "identity_id")?,
-        email: email.to_string(),
-        session,
-    };
-    let detail = format!("identity {} ({email}), tokens issued", run.identity_id);
-    Ok((run, detail))
+    let detail = format!("{email}: 202 {}", short(&body));
+    Ok((body, detail))
 }
 
-async fn duplicate(ctx: &Ctx, email: &str) -> Result<String> {
-    match opaque::register(
-        &ctx.api,
-        "/v1/identity/email/register",
-        None,
-        email,
-        TEST_PASSWORD,
-        json!({}),
-    )
-    .await
-    {
-        Ok(body) => bail!("duplicate sign-up accepted: {}", short(&body)),
-        Err(error) => Ok(format!("{error:#}")),
+/// A second sign-up for the address (now pending, or taken once its link
+/// is opened) must get the same answer as the first.
+async fn repeated(ctx: &Ctx, email: &str, first: &Value) -> Result<String> {
+    let other_password = "Another-Proof-Test-Pw-2026!";
+    let (again, _) = sign_up(ctx, email, other_password).await?;
+    if &again != first {
+        bail!("answers differ: {} vs {}", short(first), short(&again));
     }
+    Ok(format!("both 202 {}", short(&again)))
 }
 
-async fn login(ctx: &Ctx, managed: &ManagedRun) -> Result<String> {
-    let body = opaque::login(&ctx.api, &managed.email, TEST_PASSWORD, None).await?;
-    let session = Session::from_response(&body)?;
-    let me = crate::ctx::identity_of(&ctx.api, &session.access_token).await?;
-    if field(&me, "identity_id")? != managed.identity_id {
-        bail!("logged into another identity: {}", short(&me));
-    }
-    Ok(format!("session {}", session.session_id))
-}
-
-async fn wrong_password(ctx: &Ctx, email: &str) -> Result<String> {
-    match opaque::login(&ctx.api, email, "Wrong-Password-For-Proof-1!", None).await {
-        Ok(_) => bail!("login succeeded with a wrong password"),
-        // Only a real rejection counts: the client's OPAQUE finish fails
-        // (wrong password detected) or the server answers 401.
+async fn no_account_yet(ctx: &Ctx, email: &str) -> Result<String> {
+    match opaque::login(&ctx.api, email, TEST_PASSWORD).await {
+        Ok(body) => bail!("signed in before the link was opened: {}", short(&body)),
+        // Only a real rejection counts: the client's OPAQUE finish fails or
+        // the server answers 401.
         Err(error) => {
             let text = format!("{error:#}");
             if text.contains("wrong password") || text.contains("got 401") {
@@ -131,22 +88,17 @@ async fn wrong_password(ctx: &Ctx, email: &str) -> Result<String> {
 }
 
 /// Login init for an email nobody registered must answer like a real one,
-/// so sign-in cannot be used to discover accounts. It also isolates the
-/// request encoding from the stored-record handling of a known email.
+/// so sign-in cannot be used to discover accounts.
 async fn unknown_email_init(ctx: &Ctx) -> Result<String> {
     let email = ctx.test_email("nobody");
     opaque::login_init_only(&ctx.api, &email).await?;
     Ok("answered with a credential response (no account enumeration)".to_string())
 }
 
-/// A fresh sign-up has not opened its verification link, so the server
-/// refuses the upgrade before looking at it.
-async fn upgrade_gate(ctx: &Ctx, managed: &ManagedRun) -> Result<String> {
-    let identity_id: uuid::Uuid = managed.identity_id.parse()?;
-    let new_keys = SelfCustody::for_identity(identity_id, "zauth-proof upgrade")?;
-    let body = new_keys.upgrade_body(crate::keys::now())?;
+async fn forged_link(ctx: &Ctx) -> Result<String> {
+    let body = json!({ "token": "00".repeat(32) });
     ctx.api
-        .post("/v1/identity/upgrade", managed.session.token(), &body)
+        .post("/v1/auth/email/verify", None, &body)
         .await?
-        .expect_error(403)
+        .expect_error(400)
 }

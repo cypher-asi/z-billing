@@ -66,6 +66,15 @@ pub enum AuthMethodsError {
     #[error("Invalid credentials")]
     InvalidCredentials,
 
+    /// Identity is disabled or deleted, so it may not sign in
+    #[error("Identity not active: {identity_id}, status: {status:?}")]
+    IdentityNotActive {
+        /// Identity ID that is not active
+        identity_id: Uuid,
+        /// Its status
+        status: zid_identity_core::IdentityStatus,
+    },
+
     /// Machine ID required
     #[error("Machine ID required: {hint}")]
     MachineIdRequired {
@@ -150,6 +159,11 @@ pub enum AuthMethodsError {
     /// The provider account is already linked to a different identity
     #[error("OAuth account already linked to another identity")]
     OAuthAccountLinkedElsewhere,
+
+    /// The identity already has an account linked for this provider; it
+    /// must be removed before another account of that provider is linked
+    #[error("Identity already has an account linked for this OAuth provider")]
+    OAuthProviderAlreadyLinked,
 
     /// The provider has no client credentials configured on this server
     #[error("OAuth provider {0} is not configured")]

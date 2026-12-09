@@ -1,4 +1,5 @@
-//! Text of the verification and password-reset emails.
+//! Text of the verification, sign-up, account-exists and password-reset
+//! emails.
 
 use zid_methods::{EmailTokenPurpose, IssuedEmailToken};
 
@@ -14,14 +15,21 @@ fn validity(issued: &IssuedEmailToken) -> String {
     }
 }
 
-/// The email carrying `issued`'s link, pointing at `app_base_url`.
+/// The email for `issued`, linking to pages under `app_base_url`.
 pub(super) fn compose(issued: &IssuedEmailToken, app_base_url: &str) -> EmailMessage {
     let (path, subject, action, ignore) = match issued.purpose {
+        EmailTokenPurpose::AccountExists => return account_exists(issued, app_base_url),
         EmailTokenPurpose::VerifySignUp | EmailTokenPurpose::AttachEmail => (
             "verify-email",
             "Verify your email address",
             "confirm this email address for your zID account",
             "If you did not ask for this, you can ignore this email.",
+        ),
+        EmailTokenPurpose::CompleteSignUp => (
+            "verify-email",
+            "Confirm your email to create your zID account",
+            "confirm this email address and create your zID account",
+            "If you did not sign up, ignore this email: no account is created.",
         ),
         EmailTokenPurpose::ResetPassword => (
             "reset-password",
@@ -45,6 +53,31 @@ pub(super) fn compose(issued: &IssuedEmailToken, app_base_url: &str) -> EmailMes
     EmailMessage {
         to: issued.email.clone(),
         subject: subject.to_string(),
+        text,
+        html,
+    }
+}
+
+/// Sent instead of a sign-up link when the address already has an account.
+/// It carries no token: it points to sign-in and password reset.
+fn account_exists(issued: &IssuedEmailToken, app_base_url: &str) -> EmailMessage {
+    let sign_in = format!("{app_base_url}/signin");
+    let reset = format!("{app_base_url}/forgot-password");
+    let intro = "Someone tried to create a zID account with this email address, \
+                 but it already has one.";
+    let ignore = "If this was not you, you can ignore this email: nothing changed.";
+    let text = format!(
+        "{intro}\n\nSign in: {sign_in}\n\nForgot your password? Reset it: {reset}\n\n{ignore}\n"
+    );
+    let html = format!(
+        "<p>{intro}</p>\
+         <p>Sign in: <a href=\"{sign_in}\">{sign_in}</a></p>\
+         <p>Forgot your password? Reset it: <a href=\"{reset}\">{reset}</a></p>\
+         <p>{ignore}</p>"
+    );
+    EmailMessage {
+        to: issued.email.clone(),
+        subject: "You already have a zID account".to_string(),
         text,
         html,
     }

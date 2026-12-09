@@ -4,7 +4,7 @@ use uuid::Uuid;
 use zid_crypto::{
     canonicalize_identity_creation_message, derive_identity_signing_keypair,
     derive_machine_keypair, generate_neural_key, sign_as_identity, IdentitySigningKey,
-    MachineKeyCapabilities, SignaturePurpose,
+    MachineKeyCapabilities, MachineKeyPair, SignaturePurpose,
 };
 
 use crate::types::{current_timestamp, CreateIdentityRequest, MachineKey};
@@ -20,10 +20,19 @@ pub(crate) fn machine_key_with(
     machine_id: Uuid,
     capabilities: MachineKeyCapabilities,
 ) -> MachineKey {
+    machine_key_and_pair(identity_id, machine_id, capabilities).0
+}
+
+/// A machine record and the key pair that signs for it.
+pub(crate) fn machine_key_and_pair(
+    identity_id: Uuid,
+    machine_id: Uuid,
+    capabilities: MachineKeyCapabilities,
+) -> (MachineKey, MachineKeyPair) {
     let device_root = generate_neural_key().unwrap();
     let keypair =
         derive_machine_keypair(&device_root, &identity_id, &machine_id, 0, capabilities).unwrap();
-    MachineKey {
+    let record = MachineKey {
         machine_id,
         identity_id,
         namespace_id: identity_id,
@@ -37,7 +46,8 @@ pub(crate) fn machine_key_with(
         device_platform: "test".to_string(),
         revoked: false,
         revoked_at: None,
-    }
+    };
+    (record, keypair)
 }
 
 /// A correctly signed request creating a new identity with one machine.
@@ -47,11 +57,19 @@ pub(crate) fn create_identity_request() -> CreateIdentityRequest {
 
 /// Like [`create_identity_request`], also returning the identity signing key.
 pub(crate) fn create_identity_request_with_key() -> (CreateIdentityRequest, IdentitySigningKey) {
+    create_identity_request_for(Uuid::new_v4(), Uuid::new_v4())
+}
+
+/// A correctly signed request, under a fresh identity key, creating
+/// `identity_id` with machine `machine_id`; also returns the key.
+pub(crate) fn create_identity_request_for(
+    identity_id: Uuid,
+    machine_id: Uuid,
+) -> (CreateIdentityRequest, IdentitySigningKey) {
     let neural_key = generate_neural_key().unwrap();
-    let identity_id = Uuid::new_v4();
     let (identity_signing_public_key, identity_signing_key) =
         derive_identity_signing_keypair(&neural_key, &identity_id).unwrap();
-    let machine_key = machine_key(identity_id, Uuid::new_v4());
+    let machine_key = machine_key(identity_id, machine_id);
     // The request's timestamp is what the server checks the signature against.
     let created_at = machine_key.created_at;
 

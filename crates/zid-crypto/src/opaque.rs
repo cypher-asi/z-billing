@@ -20,6 +20,9 @@ impl CipherSuite for ZeroAuthOpaque {
 }
 
 /// Wrapper for the OPAQUE login state persisted between init and finish.
+///
+/// Stored with bincode, which reads fields in order: new fields go at the
+/// end, so readers of the leading fields (cleanup) accept every version.
 #[derive(Serialize, Deserialize)]
 pub struct OpaqueLoginState {
     /// Serialized `ServerLogin` bytes (opaque-ke format)
@@ -28,6 +31,12 @@ pub struct OpaqueLoginState {
     pub email: String,
     /// Creation timestamp (for TTL enforcement)
     pub created_at: u64,
+    /// `BLAKE3` of the password file the login started against; `None` when
+    /// it started without one (unknown address or locked account). A login
+    /// whose password file has since been replaced must not finish.
+    pub credential_fingerprint: Option<[u8; 32]>,
+    /// Client IP bucket the attempt was counted under, cleared on success.
+    pub client_bucket: String,
 }
 
 /// TTL for ephemeral OPAQUE login state (seconds).

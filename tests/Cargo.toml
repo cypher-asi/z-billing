@@ -100,6 +100,11 @@ path = "integration/email_account.rs"
 harness = true
 
 [[test]]
+name = "sign_in_method_reauth"
+path = "integration/sign_in_method_reauth.rs"
+harness = true
+
+[[test]]
 name = "login_limits"
 path = "integration/login_limits.rs"
 harness = true
@@ -127,4 +132,19 @@ harness = true
 [[test]]
 name = "identity_upgrade"
 path = "integration/identity_upgrade.rs"
+harness = true
+
+[[test]]
+name = "email_sign_up"
+path = "integration/email_sign_up.rs"
+harness = true
+
+[[test]]
+name = "client_ip_limits"
+path = "integration/client_ip_limits.rs"
+harness = true
+
+[[test]]
+name = "identity_status"
+path = "integration/identity_status.rs"
 harness = true

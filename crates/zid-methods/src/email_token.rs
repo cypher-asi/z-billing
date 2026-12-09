@@ -7,6 +7,13 @@
 //!   the latest token for its purpose, identity and address, and once: the
 //!   record is flipped to `consumed` with a compare-and-swap, so racing
 //!   redemptions have exactly one winner.
+//! - Attach-email tokens are also indexed per identity
+//!   ([`PendingEmailAttachment`]); a password reset or change deletes every
+//!   one of them, so a link requested before it no longer redeems.
+//! - Issuing claims the latest-token slot with a compare-and-swap, so of
+//!   racing requests within the cooldown exactly one sends an email; each
+//!   address also receives at most [`EMAIL_TOKEN_DAILY_CAP`] emails of one
+//!   purpose per day.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -20,6 +27,10 @@ pub const RESET_TOKEN_TTL_SECS: u64 = 30 * 60;
 /// Minimum time between two emails of one purpose to one address.
 pub const EMAIL_TOKEN_COOLDOWN_SECS: u64 = 60;
 
+/// Most emails of one purpose one address receives per day, whatever the
+/// identity or the client asking.
+pub const EMAIL_TOKEN_DAILY_CAP: u32 = 10;
+
 /// What a token authorizes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -31,6 +42,15 @@ pub enum EmailTokenPurpose {
     AttachEmail,
     /// Set a new password for the address.
     ResetPassword,
+    /// Finish an email sign-up: redeeming it creates the identity. Its
+    /// password file and namespace name wait in the token
+    /// ([`PendingSignUp`]); `identity_id` is a random attempt id, so
+    /// attempts for one address never replace each other.
+    CompleteSignUp,
+    /// Notice sent instead of [`Self::CompleteSignUp`] to an address that
+    /// already has an account. It redeems for nothing and its email carries
+    /// no link; the record only paces repeated notices.
+    AccountExists,
 }
 
 impl EmailTokenPurpose {
@@ -40,15 +60,45 @@ impl EmailTokenPurpose {
             Self::VerifySignUp => "verify_sign_up",
             Self::AttachEmail => "attach_email",
             Self::ResetPassword => "reset_password",
+            Self::CompleteSignUp => "complete_sign_up",
+            Self::AccountExists => "account_exists",
         }
     }
 
-    /// How long a token of this purpose stays valid.
+    /// How long a token of this purpose stays valid. An unopened
+    /// [`Self::CompleteSignUp`] link expires after this, and the sign-up
+    /// with it: nothing was claimed, so the address stays free.
     pub fn ttl_secs(self) -> u64 {
         match self {
-            Self::VerifySignUp | Self::AttachEmail => VERIFY_TOKEN_TTL_SECS,
+            Self::VerifySignUp | Self::AttachEmail | Self::CompleteSignUp => VERIFY_TOKEN_TTL_SECS,
             Self::ResetPassword => RESET_TOKEN_TTL_SECS,
+            Self::AccountExists => EMAIL_TOKEN_COOLDOWN_SECS,
         }
+    }
+}
+
+/// What a [`EmailTokenPurpose::CompleteSignUp`] token keeps until it is
+/// redeemed. Stored JSON-encoded in [`EmailToken::pending_opaque_record`],
+/// so token records keep their stored shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PendingSignUp {
+    /// OPAQUE password file of the new email credential
+    pub(crate) opaque_record: Vec<u8>,
+    /// Name of the identity's personal namespace, if one was asked for
+    pub(crate) namespace_name: Option<String>,
+}
+
+impl PendingSignUp {
+    pub(crate) fn encode(&self) -> crate::errors::Result<Vec<u8>> {
+        serde_json::to_vec(self).map_err(|e| {
+            crate::errors::AuthMethodsError::Other(format!("encode pending sign-up: {e}"))
+        })
+    }
+
+    /// A record that does not decode is treated as an unusable token.
+    pub(crate) fn decode(bytes: &[u8]) -> crate::errors::Result<Self> {
+        serde_json::from_slice(bytes)
+            .map_err(|_| crate::errors::AuthMethodsError::InvalidEmailToken)
     }
 }
 
@@ -68,7 +118,8 @@ pub struct EmailToken {
     /// Set once the token has been redeemed
     pub consumed: bool,
     /// OPAQUE password file of an address awaiting verification
-    /// ([`EmailTokenPurpose::AttachEmail`] only)
+    /// ([`EmailTokenPurpose::AttachEmail`]), or the encoded
+    /// [`PendingSignUp`] ([`EmailTokenPurpose::CompleteSignUp`])
     pub pending_opaque_record: Option<Vec<u8>>,
 }
 
@@ -79,6 +130,16 @@ pub struct ActiveEmailToken {
     pub token_hash: [u8; 32],
     /// When it was issued (unix seconds), for the resend cooldown
     pub issued_at: u64,
+}
+
+/// Unredeemed attach-email token of an identity, so a password reset or
+/// change can find and delete it. Keyed `(identity_id, token_hash)`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingEmailAttachment {
+    /// `BLAKE3(token)` of the attach token
+    pub token_hash: [u8; 32],
+    /// When the token expires (unix seconds); the row is pruned after it
+    pub expires_at: u64,
 }
 
 /// A freshly issued token, to be emailed to `email` and then dropped.
@@ -155,5 +216,30 @@ mod tests {
     fn reset_tokens_are_short_lived() {
         assert!(EmailTokenPurpose::ResetPassword.ttl_secs() <= 30 * 60);
         assert!(EmailTokenPurpose::VerifySignUp.ttl_secs() <= 24 * 60 * 60);
+        assert!(EmailTokenPurpose::CompleteSignUp.ttl_secs() <= 24 * 60 * 60);
+    }
+
+    #[test]
+    fn pending_sign_up_round_trips_and_garbage_is_an_invalid_token() {
+        let pending = PendingSignUp {
+            opaque_record: vec![1, 2, 3],
+            namespace_name: Some("Personal".into()),
+        };
+        let decoded = PendingSignUp::decode(&pending.encode().unwrap()).unwrap();
+        assert_eq!(decoded, pending);
+        assert!(matches!(
+            PendingSignUp::decode(&[1, 2, 3]),
+            Err(crate::errors::AuthMethodsError::InvalidEmailToken)
+        ));
+    }
+
+    /// Purposes are stored by variant index; new ones go at the end so
+    /// records written before them still decode.
+    #[test]
+    fn stored_purpose_indices_are_stable() {
+        let index = |p: EmailTokenPurpose| bincode::serialize(&p).unwrap();
+        assert_eq!(index(EmailTokenPurpose::VerifySignUp), vec![0, 0, 0, 0]);
+        assert_eq!(index(EmailTokenPurpose::ResetPassword), vec![2, 0, 0, 0]);
+        assert_eq!(index(EmailTokenPurpose::AccountExists), vec![4, 0, 0, 0]);
     }
 }

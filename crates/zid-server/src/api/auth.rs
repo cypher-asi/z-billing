@@ -59,12 +59,15 @@ pub struct EmailLoginInitApiResponse {
 }
 
 /// OPAQUE login step 2 request (JSON)
+///
+/// There is no `machine_id`: a password proves no device key, so email
+/// sessions are always on the identity's login virtual machine. A
+/// `machine_id` sent by older clients is ignored.
 #[derive(Debug, Deserialize)]
 pub struct EmailLoginFinishApiRequest {
     pub login_state_id: Uuid,
     /// base64-encoded OPAQUE `CredentialFinalization`
     pub credential_finalization: String,
-    pub machine_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
@@ -188,10 +191,13 @@ pub async fn login_email_init(
 
     let result = state
         .auth_service
-        .email_login_init(EmailLoginInitRequest {
-            email: req.email.clone(),
-            credential_request,
-        })
+        .email_login_init(
+            EmailLoginInitRequest {
+                email: req.email.clone(),
+                credential_request,
+            },
+            ctx.ip_address.clone(),
+        )
         .await
         .map_err(|e| {
             tracing::warn!(
@@ -234,7 +240,6 @@ pub async fn login_email_finish(
             EmailLoginFinishRequest {
                 login_state_id: req.login_state_id,
                 credential_finalization,
-                machine_id: req.machine_id,
             },
             ctx.ip_address.clone(),
             ctx.user_agent.clone(),

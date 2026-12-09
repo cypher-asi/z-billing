@@ -1,6 +1,7 @@
 /**
  * Sign-in methods on the account page against the real local server:
- * listing, choosing the primary method and removing methods.
+ * listing, choosing the primary method and removing methods, and signing in
+ * again before adding one.
  */
 import { expect, test, type Page } from '@playwright/test'
 import { BASE_URL } from '../playwright.config'
@@ -37,7 +38,7 @@ test('wallets are listed, one is made primary and the other removed; the last on
   const second = new TestWallet()
   await installWallet(page, () => second)
   const questions = acceptPrompts(page)
-  await signInAs(page, login)
+  await signInAs(page, login, '/account', true)
 
   const firstRow = methodRow(page, walletLabel(first))
   await expect(firstRow).toContainText('Ethereum wallet')
@@ -133,4 +134,54 @@ test('a method removed elsewhere is explained and the list refreshed (404)', asy
   await page.getByRole('button', { name: `Remove ${walletLabel(wallet)}` }).click()
   await expect(page.getByText('This sign-in method is no longer on your account.')).toBeVisible()
   await expect(methodRow(page, walletLabel(wallet))).toBeVisible()
+})
+
+const CONFIRM = 'For your security, confirm it is you: sign in again'
+
+test('an older sign-in is asked to sign in again before adding a method, then comes back', async ({ page }) => {
+  const clean = watchConsole(page)
+  const { wallet, login } = await createWalletAccount()
+  await installWallet(page, () => wallet)
+  await signInAs(page, login)
+
+  // No recent sign-in: the add buttons give way to the confirm step.
+  await expect(page.getByText(CONFIRM)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add email' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Link Ethereum wallet' })).toHaveCount(0)
+  // Existing methods are still listed and managed as before.
+  await expect(methodRow(page, walletLabel(wallet)).getByText('Primary', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: `Remove ${walletLabel(wallet)}` })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Sign in again' }).click()
+  await expect(page.getByRole('heading', { name: 'Sign in again' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Wallet' }).click()
+  await page.getByRole('button', { name: 'Sign in with wallet' }).click()
+  await expect(page).toHaveURL(`${BASE_URL}/account`)
+  await expect(page.getByRole('button', { name: 'Link Ethereum wallet' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add email' })).toBeVisible()
+  await expect(page.getByText(CONFIRM)).toHaveCount(0)
+  clean()
+})
+
+test('REAUTH_REQUIRED from the server offers to sign in again and return', async ({ page }) => {
+  const { login } = await createWalletAccount()
+  await page.route('**/v1/credentials/wallet/nonce', (route) =>
+    route.fulfill({
+      status: 401,
+      json: {
+        error: { code: 'REAUTH_REQUIRED', message: 'Sign in again: this needs a sign-in from the last 300 seconds' },
+      },
+    }),
+  )
+  const wallet = new TestWallet()
+  await installWallet(page, () => wallet)
+  await signInAs(page, login, '/account', true)
+  await page.getByRole('button', { name: 'Link Ethereum wallet' }).click()
+  const refused = page.getByRole('alert').filter({ hasText: 'needs a sign-in from the last 300 seconds' })
+  await expect(refused).toBeVisible()
+  await refused.getByRole('button', { name: 'Sign in again' }).click()
+  await expect(page).toHaveURL(`${BASE_URL}/signin`)
+  await expect(page.getByRole('heading', { name: 'Sign in again' })).toBeVisible()
+  // Still signed in: only a new sign-in is asked for.
+  expect(await page.evaluate(() => localStorage.getItem('zid.session'))).not.toBeNull()
 })

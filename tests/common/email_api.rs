@@ -27,22 +27,29 @@ pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// `SERVICE_MASTER_KEY` of the servers started here.
 pub const MASTER_KEY: [u8; 32] = [7u8; 32];
 
+/// Minimum reply of enumeration-safe endpoints on test servers whose test
+/// does not measure it, so sign-ups do not wait the production padding.
+pub const FAST_REPLY: std::time::Duration = std::time::Duration::from_millis(20);
+
 /// A zid-server on a fresh Postgres database, serving on a local port.
 pub struct Api {
     pub http: Client,
     pub base: String,
+    /// Emails the server sent (empty when the test chose another provider).
+    pub outbox: CapturedEmails,
 }
 
 impl Api {
-    /// Server whose emails are only logged.
+    /// Server whose emails land in [`Api::outbox`].
     pub async fn start() -> TestResult<Self> {
         Self::start_with_email(EmailConfig::log()).await
     }
 
-    /// Server whose emails land in the returned outbox.
+    /// Server whose emails land in the returned outbox (also [`Api::outbox`]).
     pub async fn start_capturing() -> TestResult<(Self, CapturedEmails)> {
         let captured = CapturedEmails::default();
-        let email = EmailConfig::with_provider(EmailProvider::Capture(captured.clone()));
+        let mut email = EmailConfig::with_provider(EmailProvider::Capture(captured.clone()));
+        email.min_reply = FAST_REPLY;
         Ok((Self::start_with_email(email).await?, captured))
     }
 
@@ -51,13 +58,16 @@ impl Api {
         Self::start_on_database(&url, email).await
     }
 
-    /// Server on the existing database at `url`, as after a restart.
+    /// Server on the existing database at `url`, as after a restart. A
+    /// `log` provider is swapped for capture with [`FAST_REPLY`], so tests
+    /// can open the emailed links.
     pub async fn start_on_database(url: &str, email: EmailConfig) -> TestResult<Self> {
         let storage =
             zid_server::config::StorageConfig::Postgres(zid_storage::testing::test_config(url));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let mut config = zid_server::embedded_config(address, MASTER_KEY, storage);
+        let (email, outbox) = with_outbox(email);
         config.email = email;
         // Started here, so a startup failure is this call's error instead of
         // a reset connection on the first request.
@@ -66,6 +76,7 @@ impl Api {
         Ok(Self {
             http: Client::new(),
             base: format!("http://{address}"),
+            outbox,
         })
     }
 
@@ -103,6 +114,23 @@ impl Api {
             return Err(format!("GET /v1/identity returned {status}: {body}").into());
         }
         Ok(field(&body, "identity_id")?.to_string())
+    }
+}
+
+/// The config to start with and the outbox its emails land in.
+fn with_outbox(mut email: EmailConfig) -> (EmailConfig, CapturedEmails) {
+    match &email.provider {
+        EmailProvider::Capture(captured) => {
+            let captured = captured.clone();
+            (email, captured)
+        }
+        EmailProvider::Log => {
+            let captured = CapturedEmails::default();
+            email.provider = EmailProvider::Capture(captured.clone());
+            email.min_reply = FAST_REPLY;
+            (email, captured)
+        }
+        _ => (email, CapturedEmails::default()),
     }
 }
 
@@ -161,9 +189,60 @@ pub async fn register(
     api.ok(&format!("{prefix}/finish"), &finish, token).await
 }
 
-/// Email sign-up; returns the creation response (with tokens).
+/// Start an email sign-up (init + finish); returns the finish answer,
+/// `202 {"status": "accepted"}` for every address.
+pub async fn start_sign_up(
+    api: &Api,
+    email: &str,
+    password: &str,
+) -> TestResult<(StatusCode, Value)> {
+    let start = start_registration(password);
+    let init = json!({
+        "email": email,
+        "registration_request": b64(&start.message.serialize()),
+    });
+    let prefix = "/v1/identity/email/register";
+    let init = api.ok(&format!("{prefix}/init"), &init, None).await?;
+    let upload = finish_registration(start, password, &init)?;
+    let finish = json!({ "email": email, "registration_upload": b64(&upload) });
+    Ok(api.post(&format!("{prefix}/finish"), &finish, None).await)
+}
+
+/// Token of the `count`-th email (1-based) sent to `to` (any case: the
+/// server sends to the lowercased address).
+pub async fn emailed_token(api: &Api, to: &str, count: usize) -> TestResult<String> {
+    let to = to.trim().to_lowercase();
+    let timeout = std::time::Duration::from_secs(5);
+    let emails = api.outbox.wait_for(&to, count, timeout).await;
+    let email = emails
+        .get(count - 1)
+        .ok_or_else(|| format!("expected {count} emails to {to}, got {}", emails.len()))?;
+    link_token(&email.text)
+}
+
+/// Email sign-up completed the way a person does it: sign up, open the
+/// emailed link, sign in. Returns the login response plus `identity_id`.
 pub async fn sign_up(api: &Api, email: &str, password: &str) -> TestResult<Value> {
-    register(api, "/v1/identity/email/register", email, password, None).await
+    let recipient = email.trim().to_lowercase();
+    let before = api
+        .outbox
+        .all()
+        .iter()
+        .filter(|m| m.to == recipient)
+        .count();
+    let (status, body) = start_sign_up(api, email, password).await?;
+    if status != StatusCode::ACCEPTED {
+        return Err(format!("sign-up finish returned {status}: {body}").into());
+    }
+    let token = emailed_token(api, email, before + 1).await?;
+    api.ok("/v1/auth/email/verify", &json!({ "token": token }), None)
+        .await?;
+    let mut session = login_response(api, email, password).await?;
+    let identity_id = api
+        .current_identity(field(&session, "access_token")?)
+        .await?;
+    session["identity_id"] = Value::String(identity_id);
+    Ok(session)
 }
 
 /// Login step 1; returns the client state, the server's response and its state id.
@@ -198,6 +277,12 @@ pub async fn login_finish(api: &Api, state_id: &str, finalization: &[u8]) -> (St
 /// Full email login; returns the access token, or an error when the
 /// password does not open the account.
 pub async fn login(api: &Api, email: &str, password: &str) -> TestResult<String> {
+    let body = login_response(api, email, password).await?;
+    Ok(field(&body, "access_token")?.to_string())
+}
+
+/// Full email login; returns the login response.
+pub async fn login_response(api: &Api, email: &str, password: &str) -> TestResult<Value> {
     let (client, response, state_id) = login_init(api, email, password).await?;
     let finish = client.finish(
         &mut rand::rngs::OsRng,
@@ -209,7 +294,7 @@ pub async fn login(api: &Api, email: &str, password: &str) -> TestResult<String>
     if status != StatusCode::OK {
         return Err(format!("email login returned {status}: {body}").into());
     }
-    Ok(field(&body, "access_token")?.to_string())
+    Ok(body)
 }
 
 /// The token of the link in an email body.
