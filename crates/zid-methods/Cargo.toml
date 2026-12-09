@@ -42,6 +42,11 @@ rand = { workspace = true }
 # Hex encoding
 hex = { workspace = true }
 
+# PKCE (RFC 7636): S256 challenge, base64url verifier, constant-time compare
+sha2 = { workspace = true }
+base64 = { workspace = true }
+subtle = { workspace = true }
+
 # Tracing
 tracing = { workspace = true }
 
@@ -62,6 +67,8 @@ bs58 = "0.5"
 jsonwebtoken = "9.2"
 
 [dev-dependencies]
+# Fresh Postgres databases for the cross-instance machine sign-in test.
+zid-storage = { path = "../zid-storage", default-features = false, features = ["testing"] }
 tempfile = { workspace = true }
 
 [lib]

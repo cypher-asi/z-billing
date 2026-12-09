@@ -149,11 +149,19 @@ where
     }
 
     /// Validate and consume a challenge (helper for authenticate_machine).
+    ///
+    /// Each challenge is accepted once, across every server instance that
+    /// shares the storage: its nonce is claimed in `used_nonces` with
+    /// [`Storage::put_if_absent`], which the shared database makes atomic.
+    /// Of concurrent copies of one signed challenge only the claimant
+    /// proceeds; the rest fail with [`AuthMethodsError::ChallengeAlreadyUsed`]
+    /// (or [`AuthMethodsError::ChallengeNotFound`] once the claimant has
+    /// deleted the challenge). A claimed nonce stays spent even if sign-in
+    /// then fails; the client requests a fresh challenge.
     async fn validate_and_consume_challenge(
         &self,
         response: &ChallengeResponse,
     ) -> Result<Challenge> {
-        // SECURITY: We get-then-delete to prevent race conditions in challenge reuse
         let challenge: Challenge = self
             .storage
             .get(CF_CHALLENGES, &response.challenge_id)
@@ -185,35 +193,34 @@ where
             return Err(AuthMethodsError::ChallengeExpired);
         }
 
-        // SECURITY: Check if nonce has been used (additional replay protection)
-        let nonce_key = hex::encode(challenge.nonce);
-        if self.storage.exists(CF_USED_NONCES, &nonce_key).await? {
+        if !self.claim_challenge_nonce(&challenge).await? {
             warn!(
                 "Challenge nonce {} already used (replay attack detected)",
-                nonce_key
+                hex::encode(challenge.nonce)
             );
-            let _ = self
-                .storage
-                .delete(CF_CHALLENGES, &response.challenge_id)
-                .await;
             return Err(AuthMethodsError::ChallengeAlreadyUsed(
                 response.challenge_id,
             ));
         }
 
-        // SECURITY FIX: Delete challenge immediately after retrieving it
-        // This provides atomic "consume" semantics - second attempt will get NotFound
+        // The nonce is ours; the challenge record is no longer needed.
         self.storage
             .delete(CF_CHALLENGES, &response.challenge_id)
             .await?;
 
-        // Store used nonce with expiry timestamp (for cleanup)
-        let nonce_expiry = challenge.exp + 60;
-        self.storage
-            .put(CF_USED_NONCES, &nonce_key, &nonce_expiry)
-            .await?;
-
         Ok(challenge)
+    }
+
+    /// Atomically mark the challenge's nonce as used. Returns `false` when
+    /// another attempt, on any instance, claimed it first.
+    async fn claim_challenge_nonce(&self, challenge: &Challenge) -> Result<bool> {
+        let nonce_key = hex::encode(challenge.nonce);
+        // Expiry timestamp read by the cleanup task.
+        let nonce_expiry = challenge.exp + 60;
+        Ok(self
+            .storage
+            .put_if_absent(CF_USED_NONCES, &nonce_key, &nonce_expiry)
+            .await?)
     }
 
     /// Check that machine is active (helper for authenticate_machine).

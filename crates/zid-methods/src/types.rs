@@ -171,6 +171,10 @@ pub struct OAuthInitiateResponse {
 
     /// State parameter for CSRF protection
     pub state: String,
+
+    /// PKCE verifier; the browser keeps it with `state` and sends it back
+    /// on the callback. Never put it in a URL.
+    pub code_verifier: String,
 }
 
 /// OAuth complete request
@@ -184,6 +188,9 @@ pub struct OAuthCompleteRequest {
 
     /// State parameter (must match stored state)
     pub state: String,
+
+    /// PKCE verifier returned by initiate to the browser that started the flow
+    pub code_verifier: String,
 }
 
 // ============================================================================

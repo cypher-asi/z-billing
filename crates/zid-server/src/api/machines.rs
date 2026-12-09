@@ -172,15 +172,15 @@ pub async fn revoke_machine(
     ctx: crate::request_context::RequestContext,
     JsonWithErrors(req): JsonWithErrors<RevokeMachineRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let _identity_id = auth.claims.identity_id()?;
-    let revoker_machine_id = auth.claims.machine_id()?;
+    // Authorized by identity, not by the calling machine, so a user can
+    // revoke a lost device from any of their other devices.
+    let identity_id = auth.claims.identity_id()?;
 
-    // Revoke machine
     state
         .identity_service
         .revoke_machine_key(
             machine_id,
-            revoker_machine_id,
+            identity_id,
             req.reason,
             ctx.ip_address,
             ctx.user_agent,
