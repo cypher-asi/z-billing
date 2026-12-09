@@ -105,8 +105,6 @@ pub struct EmailLoginFinishRequest {
     pub login_state_id: Uuid,
     /// Serialised OPAQUE `CredentialFinalization`
     pub credential_finalization: Vec<u8>,
-    /// Machine ID (optional, for existing devices)
-    pub machine_id: Option<Uuid>,
 }
 
 /// OPAQUE email registration – step 1 request (client → server)

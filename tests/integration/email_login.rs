@@ -65,5 +65,42 @@ async fn email_login_into_self_custody_identity() -> TestResult {
 
     let email_token = login(&api, email, PASSWORD).await?;
     assert_eq!(api.current_identity(&email_token).await?, identity_id);
+    password_cannot_borrow_a_device(&api, email, &email_token).await
+}
+
+/// H1 regression: with only the password, naming a real device's
+/// `machine_id` (listed by `GET /v1/machines`) must not put the session on
+/// that device or give it the device's capabilities.
+async fn password_cannot_borrow_a_device(api: &Api, email: &str, token: &str) -> TestResult {
+    let (status, machines) = api.get("/v1/machines", Some(token)).await;
+    assert_eq!(status, StatusCode::OK, "{machines}");
+    let device = machines["machines"]
+        .as_array()
+        .and_then(|all| all.iter().find(|m| m["device_name"] == "Test Device"))
+        .ok_or("device not listed")?;
+    let device_id = field(device, "machine_id")?.to_string();
+
+    let (client, response, state_id) = login_init(api, email, PASSWORD).await?;
+    let finish = client.finish(
+        &mut rand::rngs::OsRng,
+        PASSWORD.as_bytes(),
+        response,
+        ClientLoginFinishParameters::default(),
+    )?;
+    let body = serde_json::json!({
+        "login_state_id": state_id,
+        "credential_finalization": b64(&finish.message.serialize()),
+        "machine_id": device_id,
+    });
+    let session = api.ok("/v1/auth/login/email/finish", &body, None).await?;
+    assert_ne!(field(&session, "machine_id")?, device_id);
+
+    let access_token = field(&session, "access_token")?;
+    let request = serde_json::json!({ "token": access_token });
+    let claims = api
+        .ok("/v1/auth/introspect", &request, Some(access_token))
+        .await?;
+    assert_ne!(field(&claims, "machine_id")?, device_id);
+    assert_eq!(claims["capabilities"], serde_json::json!(["AUTHENTICATE"]));
     Ok(())
 }
