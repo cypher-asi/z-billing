@@ -91,6 +91,7 @@ server_env() {
 RUN_MODE=prod
 SERVICE_MASTER_KEY=$master_key
 ADMIN_IDENTITY_IDS=$admin_identity_id
+WEBHOOK_ALLOW_HTTP_LOOPBACK=true
 CLIENT_IP_HEADER=x-vercel-forwarded-for
 CRON_SECRET=$cron_secret
 RUST_LOG=zid_server=info,tower_http=info
@@ -165,7 +166,12 @@ fi
 echo "zid-server ($mode, $storage) is ready at $base_url"
 
 status=0
+# A binary server shares this machine's loopback, so the proof can run a
+# webhook sink there; a container cannot reach it.
+webhook_sink=0
+[ "$mode" = binary ] && webhook_sink=1
 CRON_SECRET="$cron_secret" ZID_PROVE_ADMIN_IDENTITY_ID="$admin_identity_id" \
+    ZID_PROVE_WEBHOOK_SINK="$webhook_sink" \
     "$repo_root/scripts/prove-zid-server.sh" "$base_url" || status=$?
 if [ "$status" -ne 0 ]; then
     [ "$mode" = docker ] && docker logs "$server_name" >"$log_file" 2>&1

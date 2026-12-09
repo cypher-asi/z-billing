@@ -2,7 +2,6 @@
 
 use crate::types::*;
 use crate::Result;
-use tokio_stream::Stream;
 use uuid::Uuid;
 
 /// Integrations & Events subsystem trait
@@ -48,24 +47,6 @@ pub trait Integrations: Send + Sync {
         &self,
         event: RevocationEvent,
     ) -> impl std::future::Future<Output = Result<()>> + Send;
-
-    /// Stream events via SSE (backfill + live)
-    ///
-    /// # Arguments
-    /// * `service_id` - Service ID
-    /// * `last_sequence` - Last sequence number seen (0 for all events)
-    ///
-    /// # Returns
-    /// * Stream of RevocationEvents
-    ///
-    /// # Errors
-    /// * `UnknownService` - Service not found
-    /// * `ServiceRevoked` - Service has been revoked
-    fn stream_events(
-        &self,
-        service_id: Uuid,
-        last_sequence: u64,
-    ) -> impl std::future::Future<Output = Result<impl Stream<Item = RevocationEvent> + Send>> + Send;
 
     /// Update webhook configuration
     ///
