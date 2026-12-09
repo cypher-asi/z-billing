@@ -1,0 +1,80 @@
+name: Production deploy drift
+
+# Read-only check that production serves the newest green commit on main.
+# scripts/check-deploy-drift.py finds the newest main commit whose ci.yml test
+# jobs passed, reads the commit https://zpay.zero.tech/health reports, and
+# fails this run when production has been behind for longer than a release
+# takes (default 20 minutes after that commit's run finished; more while a
+# newer main run is still going). That covers the cases ci.yml shows as green:
+# a passing commit overtaken by a failing one, or a skipped release.
+#
+# It deploys nothing and changes nothing: GET requests only, to the GitHub API
+# with this run's read-only token and to /health with no credentials. It uses
+# no secrets and no environment. Start it by hand with
+#   gh workflow run deploy-drift.yml --repo cypher-asi/zpay --ref main
+# See docs/vercel-rust-preview.md ("Deploy drift check").
+on:
+  schedule:
+    # Every 30 minutes. GitHub runs schedules from the default branch only and
+    # may start them late under load.
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      grace_minutes:
+        description: Minutes after the newest green commit's CI run finished before production counts as behind
+        required: false
+        default: '20'
+        type: string
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/deploy-drift.yml
+      - scripts/check-deploy-drift.py
+      - scripts/test-check-deploy-drift.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-drift-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Pull requests that touch the check run it against a loopback stub only.
+  self-test:
+    name: Test the drift check
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test against a stub GitHub API and production host
+        run: scripts/test-check-deploy-drift.py
+
+  check:
+    name: Production serves the newest green main commit
+    if: ${{ github.event_name != 'pull_request' && github.repository == 'cypher-asi/zpay' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare production with the newest green main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GRACE_MINUTES: ${{ inputs.grace_minutes || '20' }}
+        run: |
+          case "$GRACE_MINUTES" in
+            ''|*[!0-9]*) echo "::error::grace_minutes must be a whole number, got '$GRACE_MINUTES'"; exit 2 ;;
+          esac
+          scripts/check-deploy-drift.py --production-url https://zpay.zero.tech --grace-minutes "$GRACE_MINUTES"

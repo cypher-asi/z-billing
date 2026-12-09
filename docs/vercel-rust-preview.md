@@ -200,6 +200,16 @@ What it never does or prints, and why:
 - Environment variable values are never printed. A `DATABASE_URL` value the API returns is held in memory only, to compare Production's with Preview's, and removed from every output line together with its host, user, password and database name. The script never connects to a database.
 - A variable stored in Vercel as Secret (formerly Sensitive) is write-only: the API does not return its value. If `DATABASE_URL` is stored that way the report says so, and Preview's value is not compared with it. Like every other value, it is never printed and is removed from every output line with its parts.
 
+### Deploy drift check
+
+`ci.yml` can leave production behind while every run stays green: a commit that passed but was overtaken by a commit that then failed is never released, and a skipped release job shows green too. `.github/workflows/deploy-drift.yml` catches that. Every 30 minutes, and by hand (`gh workflow run deploy-drift.yml --repo cypher-asi/zpay --ref main`, optional `-f grace_minutes=N`), it runs `scripts/check-deploy-drift.py`, which:
+
+- finds the newest `main` commit whose `ci.yml` test jobs all passed (every job except `Release gate` and `Deploy to Vercel production`, so a commit whose tests passed but whose deploy failed still counts);
+- reads the commit `https://zpay.zero.tech/health` reports (`commit`, see [Production build](#production-build-prebuilt));
+- fails the run when production is behind that commit, on a commit off `main`, or does not report one, once the commit's CI run finished more than 20 minutes ago. While a run for a newer `main` commit is still going, it waits up to 90 minutes more, since that run may release. A normal release finishes inside its run (about 5 minutes).
+
+A red run means production is behind: look at the newest `ci.yml` runs on `main`, then fix forward or release the tip by hand (see [Releasing by hand](#releasing-by-hand)). GitHub emails a failed scheduled run to whoever last changed its schedule; the run's summary names both commits. It is read-only: GET requests only, to the GitHub API with the run's read-only token (`contents: read`, `actions: read`) and to `/health` with no credentials; no secrets, no environment, no deploys. Pull requests that change it run `scripts/test-check-deploy-drift.py` against a loopback stub instead.
+
 ### Vercel Git deployments are disabled
 
 The Vercel project is linked to `cypher-asi/zpay`. With the link alone, Vercel's Git integration would deploy every push to the production branch to production and every other branch to a preview, without waiting for CI and next to the deployment `deploy-production` makes. Production has no sandbox (live Neon database, `zpay-vercel-production-env`), so deploys go only through `deploy-production`, which runs after the tests and is visible in Actions. Until 2026-12-07 17:10Z the integration did deploy every merge and every pushed branch; those deployments are still listed in Vercel. Three guards keep it off now:
