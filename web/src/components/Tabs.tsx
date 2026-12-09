@@ -51,6 +51,8 @@ export function Tabs<T extends string>({ label, tabs, selected, onSelect, childr
             size="sm"
             className="button-compact"
             selected={selected === t.id}
+            // Full opacity: ZUI dims unselected buttons below AA contrast at 12px.
+            dimUnselected={false}
             aria-selected={selected === t.id}
             aria-controls={`${baseId}-panel`}
             tabIndex={selected === t.id ? 0 : -1}

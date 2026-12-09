@@ -50,7 +50,7 @@ export function RecoveryPhrases({ identityId, phrases, onDone }: RecoveryPhrases
         ))}
       </ol>
       <div className="row">
-        <CopyButton value={all} label="Copy all" />
+        <CopyButton value={all} label="Copy all" size="md" />
         <Button variant="secondary" onClick={() => download(identityId, phrases)}>
           Download as text
         </Button>
