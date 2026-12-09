@@ -17,6 +17,9 @@ use zid_integrations::{
     Integrations, RegisterServiceRequest as CoreRegisterServiceRequest, WebhookConfig,
 };
 
+use crate::validation::{
+    ensure_max_len, ensure_optional_max_len, MAX_NAME_LENGTH, MAX_OAUTH_FIELD_LENGTH,
+};
 use crate::{deployment::DeploymentConfig, error::ApiError, state::AppState};
 
 // ============================================================================
@@ -169,6 +172,12 @@ pub async fn register_service(
     Json(req): Json<RegisterServiceRequest>,
 ) -> Result<Json<RegisterServiceResponse>, ApiError> {
     ensure_integrations_enabled(&state.config.deployment)?;
+    ensure_max_len("service_name", &req.service_name, MAX_NAME_LENGTH)?;
+    ensure_optional_max_len(
+        "webhook_url",
+        req.webhook_url.as_deref(),
+        MAX_OAUTH_FIELD_LENGTH,
+    )?;
 
     // SECURITY: Extract and validate client certificate from mTLS connection
     // This prevents attackers from providing arbitrary fingerprints in the request body

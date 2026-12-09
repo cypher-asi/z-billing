@@ -4,6 +4,7 @@
 //! - Email addresses (RFC 5322 compliant)
 //! - Password strength (entropy-based using zxcvbn)
 //! - Request IDs (UUID format validation)
+//! - Length caps on free-text request fields
 
 use crate::error::ApiError;
 use validator::ValidateEmail;
@@ -17,6 +18,69 @@ pub const MIN_PASSWORD_LENGTH: usize = 8;
 
 #[allow(dead_code)]
 pub const MAX_PASSWORD_LENGTH: usize = 128;
+
+/// Longest email address (RFC 5321 path limit).
+pub const MAX_EMAIL_LENGTH: usize = 254;
+
+/// Largest request body any route reads. OPAQUE messages, signed wallet
+/// messages and ceremonies are a few KiB at most.
+pub const MAX_REQUEST_BODY_BYTES: usize = 64 * 1024;
+
+/// Names a person picks: device names and platforms, namespace and service
+/// names.
+pub const MAX_NAME_LENGTH: usize = 128;
+
+/// Free-text reasons (machine revocation).
+pub const MAX_REASON_LENGTH: usize = 512;
+
+/// Emailed verification and reset tokens (64 hex characters when issued).
+pub const MAX_EMAIL_TOKEN_LENGTH: usize = 128;
+
+/// OAuth authorization codes, states and PKCE verifiers, and URLs.
+pub const MAX_OAUTH_FIELD_LENGTH: usize = 2048;
+
+/// Refuse `value` when it is longer than `max` characters. `field` is the
+/// request field's name, so the message is fixed and never echoes input.
+pub fn ensure_max_len(field: &str, value: &str, max: usize) -> Result<(), ApiError> {
+    if value.chars().count() > max {
+        return Err(ApiError::InvalidRequest(format!(
+            "{field} is too long (max {max} characters)"
+        )));
+    }
+    Ok(())
+}
+
+/// [`ensure_max_len`] for an optional field.
+pub fn ensure_optional_max_len(
+    field: &str,
+    value: Option<&str>,
+    max: usize,
+) -> Result<(), ApiError> {
+    value.map_or(Ok(()), |value| ensure_max_len(field, value, max))
+}
+
+/// Cap the fields of an OAuth callback before they reach the provider.
+pub fn validate_oauth_callback(
+    code: &str,
+    state: &str,
+    code_verifier: &str,
+) -> Result<(), ApiError> {
+    ensure_max_len("code", code, MAX_OAUTH_FIELD_LENGTH)?;
+    ensure_max_len("state", state, MAX_OAUTH_FIELD_LENGTH)?;
+    ensure_max_len("code_verifier", code_verifier, MAX_OAUTH_FIELD_LENGTH)
+}
+
+/// Check an email address given to sign in: present and not over the
+/// length cap. The format is checked when an address is registered, so an
+/// address accepted before stays usable for sign-in.
+pub fn validate_login_email(email: &str) -> Result<(), ApiError> {
+    if email.trim().is_empty() {
+        return Err(ApiError::InvalidRequest(
+            "Email address is required".to_string(),
+        ));
+    }
+    ensure_max_len("email", email.trim(), MAX_EMAIL_LENGTH)
+}
 
 /// Validate email address using RFC 5322 compliant validation.
 ///
@@ -33,6 +97,7 @@ pub fn validate_email(email: &str) -> Result<String, ApiError> {
             "Email address is required".to_string(),
         ));
     }
+    ensure_max_len("email", &email, MAX_EMAIL_LENGTH)?;
 
     // Use validator crate for RFC 5322 compliant validation
     if !email.validate_email() {
@@ -294,5 +359,35 @@ mod tests {
     fn test_none_request_id_generates_new() {
         let result = validate_request_id(None);
         assert!(uuid::Uuid::parse_str(&result).is_ok());
+    }
+
+    // ========================================================================
+    // Length caps
+    // ========================================================================
+
+    #[test]
+    fn emails_over_the_length_cap_are_rejected() {
+        let domain = "@example.com";
+        let longest = format!("{}{domain}", "a".repeat(MAX_EMAIL_LENGTH - domain.len()));
+        let too_long = format!("a{longest}");
+        assert!(validate_login_email(&longest).is_ok());
+        assert!(validate_login_email(&too_long).is_err());
+        assert!(validate_email(&too_long).is_err());
+    }
+
+    #[test]
+    fn login_email_needs_only_presence_and_length() {
+        assert!(validate_login_email("legacy..name@example.com").is_ok());
+        assert!(validate_login_email("  ").is_err());
+    }
+
+    #[test]
+    fn max_len_counts_characters_and_names_the_field() {
+        assert!(ensure_max_len("device_name", &"é".repeat(4), 4).is_ok());
+        let err = ensure_max_len("device_name", "abcde", 4).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Invalid request: device_name is too long (max 4 characters)"
+        );
     }
 }
