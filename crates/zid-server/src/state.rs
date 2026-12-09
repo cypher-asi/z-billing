@@ -6,8 +6,6 @@ use zid_integrations::IntegrationsService;
 use zid_methods::AuthMethodsService;
 use zid_policy::PolicyEngineImpl;
 use zid_sessions::{NoOpEventPublisher, SessionService};
-#[cfg(feature = "rocksdb")]
-use zid_storage::RocksDbStorage;
 use zid_storage::{AnyStorage, EncryptedStorage};
 
 use crate::config::{Config, StorageConfig};
@@ -58,21 +56,16 @@ pub struct AppState {
 /// builds the pool and, unless disabled in the config, applies migrations
 /// first under an advisory lock (safe when instances start together).
 pub async fn open_storage(config: &Config) -> Result<AnyStorage> {
+    let cipher = ServiceKeys::new(&config.service_master_key).storage_cipher()?;
     let storage = match &config.storage {
-        StorageConfig::Postgres(postgres) => {
-            let cipher = ServiceKeys::new(&config.service_master_key).storage_cipher()?;
-            AnyStorage::Encrypted(EncryptedStorage::postgres(postgres, cipher).await?)
-        }
+        StorageConfig::Postgres(postgres) => EncryptedStorage::postgres(postgres, cipher).await?,
+        // A directory written by an earlier release (plaintext) is migrated
+        // to the encrypted format once, on this open.
         #[cfg(feature = "rocksdb")]
-        StorageConfig::RocksDb(path) => {
-            let path = path.clone();
-            let db = tokio::task::spawn_blocking(move || RocksDbStorage::open(path)).await??;
-            AnyStorage::RocksDb(db)
-        }
+        StorageConfig::RocksDb(path) => EncryptedStorage::rocksdb(path, cipher).await?,
         StorageConfig::Memory => {
-            let cipher = ServiceKeys::new(&config.service_master_key).storage_cipher()?;
             tracing::warn!("STORAGE_BACKEND=memory: nothing is persisted (dev only)");
-            AnyStorage::Encrypted(EncryptedStorage::in_memory(cipher))
+            EncryptedStorage::in_memory(cipher)
         }
     };
     tracing::info!(backend = storage.backend_name(), "Storage opened");
@@ -91,7 +84,10 @@ pub async fn migrate_database(storage: &StorageConfig) -> Result<()> {
         }
         #[cfg(feature = "rocksdb")]
         StorageConfig::RocksDb(path) => {
-            tracing::info!(path = %path.display(), "RocksDB has no schema migrations");
+            tracing::info!(
+                path = %path.display(),
+                "RocksDB has no schema migrations; its format migration runs when the server opens it"
+            );
         }
         StorageConfig::Memory => tracing::info!("Memory storage has no schema migrations"),
     }

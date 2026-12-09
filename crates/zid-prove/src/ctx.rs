@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::api::{field, Api};
+use crate::api::{field, Api, Reply};
 use crate::keys::Machine;
 use crate::report::Report;
 
@@ -59,7 +59,26 @@ impl Session {
 
 /// Machine login: fetch a challenge for `machine_id`, sign it with
 /// `signer`'s key and exchange the signature for tokens.
+///
+/// A login that waited out the rate limit (see [`Api`]) may find its
+/// challenge expired; it then starts over once with a new challenge.
 pub async fn login_machine(api: &Api, machine_id: Uuid, signer: &Machine) -> Result<Value> {
+    let mut reply = login_attempt(api, machine_id, signer).await?;
+    if reply.error_code() == "CHALLENGE_EXPIRED" {
+        reply = login_attempt(api, machine_id, signer).await?;
+    }
+    if reply.status != 200 {
+        bail!(
+            "machine login HTTP {} {}: {}",
+            reply.status,
+            reply.error_code(),
+            crate::api::short(&reply.body)
+        );
+    }
+    Ok(reply.body)
+}
+
+async fn login_attempt(api: &Api, machine_id: Uuid, signer: &Machine) -> Result<Reply> {
     let challenge = api
         .get(&format!("/v1/auth/challenge?machine_id={machine_id}"), None)
         .await?
@@ -71,16 +90,7 @@ pub async fn login_machine(api: &Api, machine_id: Uuid, signer: &Machine) -> Res
         "machine_id": machine_id,
         "signature": signature,
     });
-    let reply = api.post("/v1/auth/login/machine", None, &body).await?;
-    if reply.status != 200 {
-        bail!(
-            "machine login HTTP {} {}: {}",
-            reply.status,
-            reply.error_code(),
-            crate::api::short(&reply.body)
-        );
-    }
-    Ok(reply.body)
+    api.post("/v1/auth/login/machine", None, &body).await
 }
 
 /// Machine login that returns a [`Session`].

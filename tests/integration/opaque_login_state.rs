@@ -9,9 +9,7 @@ use zid_identity_core::IdentityCoreService;
 use zid_methods::AuthMethodsService;
 use zid_policy::PolicyEngineImpl;
 use zid_storage::testing::{fresh_database_url, test_cipher, test_config};
-use zid_storage::{
-    EncryptedStorage, KvBackend, PostgresBackend, RocksDbStorage, Storage, CF_OPAQUE_LOGIN_STATE,
-};
+use zid_storage::{EncryptedStorage, KvBackend, PostgresBackend, Storage, CF_OPAQUE_LOGIN_STATE};
 
 struct NoEvents;
 
@@ -114,6 +112,9 @@ async fn opaque_login_state_lifecycle_on_postgres_is_sealed() {
 #[tokio::test]
 async fn opaque_login_state_lifecycle_on_rocksdb() {
     let dir = tempfile::tempdir().unwrap();
-    let storage = Arc::new(RocksDbStorage::open(dir.path()).unwrap());
+    let storage = EncryptedStorage::rocksdb(dir.path().join("db"), test_cipher())
+        .await
+        .unwrap();
+    let storage = Arc::new(storage);
     check_login_state_lifecycle(storage).await;
 }

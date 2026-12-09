@@ -2,6 +2,13 @@
 
 use crate::types::*;
 
+/// Reason of the deny decision for a frozen identity. Callers that need to
+/// tell refusals apart compare against this constant, never a substring.
+pub const IDENTITY_FROZEN_REASON: &str = "Identity is frozen";
+
+/// Reason of the deny decision for a revoked machine key.
+pub const MACHINE_REVOKED_REASON: &str = "Machine key has been revoked";
+
 /// Policy evaluator for authorization decisions
 pub struct PolicyEvaluator;
 
@@ -26,7 +33,7 @@ impl PolicyEvaluator {
         // 1. Identity frozen check (highest priority)
         if let Some(IdentityStatus::Frozen) = context.identity_status {
             audit_tags.push("identity_frozen".to_string());
-            return Self::deny("Identity is frozen", audit_tags);
+            return Self::deny(IDENTITY_FROZEN_REASON, audit_tags);
         }
 
         // 2. Identity status check
@@ -40,7 +47,7 @@ impl PolicyEvaluator {
         // 3. Machine revocation check
         if context.machine_revoked == Some(true) {
             audit_tags.push("machine_revoked".to_string());
-            return Self::deny("Machine key has been revoked", audit_tags);
+            return Self::deny(MACHINE_REVOKED_REASON, audit_tags);
         }
 
         // 4. Namespace status check

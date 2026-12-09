@@ -1,0 +1,285 @@
+use axum::{http::StatusCode, response::IntoResponse};
+use uuid::Uuid;
+use zid_identity_core::{IdentityCoreError, NamespaceRole};
+use zid_methods::AuthMethodsError;
+use zid_sessions::SessionError;
+use zid_storage::StorageError;
+
+use super::*;
+
+fn map<E: std::error::Error + Send + Sync + 'static>(error: E) -> ApiError {
+    map_service_error(anyhow::Error::new(error))
+}
+
+/// Status, code and message of the JSON answer for `error`.
+async fn answer(error: ApiError) -> (StatusCode, String, String) {
+    let response = error.into_response();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 16)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let field = |name: &str| body["error"][name].as_str().unwrap().to_string();
+    (status, field("code"), field("message"))
+}
+
+/// A policy refusal answers 403 with a code that says why, never 500, and
+/// never echoes the policy's reason.
+#[tokio::test]
+async fn policy_refusals_are_forbidden_with_fixed_messages() {
+    let cases = [
+        (
+            "Insufficient machine capabilities: missing SIGN",
+            "FORBIDDEN",
+        ),
+        (zid_policy::MACHINE_REVOKED_REASON, "MACHINE_REVOKED"),
+        (zid_policy::IDENTITY_FROZEN_REASON, "IDENTITY_FROZEN"),
+    ];
+    for (reason, code) in cases {
+        let core = IdentityCoreError::PolicyDenied(reason.to_string());
+        let methods = AuthMethodsError::PolicyDenied(reason.to_string());
+        for error in [map(core), map(methods)] {
+            let (status, got, message) = answer(error).await;
+            assert_eq!((status, got.as_str()), (StatusCode::FORBIDDEN, code));
+            assert!(!message.contains("SIGN"), "{message}");
+        }
+    }
+}
+
+/// "revoked" in a message is no longer read as a revoked machine: each
+/// revocation-flavoured error maps by its own type.
+#[tokio::test]
+async fn revoked_errors_map_by_type_not_by_word() {
+    let id = Uuid::nil();
+    let cases = [
+        (map(AuthMethodsError::MachineRevoked(id)), "MACHINE_REVOKED"),
+        (map(SessionError::MachineRevoked), "MACHINE_REVOKED"),
+        (
+            map(zid_policy::PolicyError::MachineRevoked),
+            "MACHINE_REVOKED",
+        ),
+        (map(IdentityCoreError::AlreadyRevoked(id)), "CONFLICT"),
+        (map(SessionError::TokenFamilyRevoked), "UNAUTHORIZED"),
+        (
+            map(SessionError::SessionRevoked {
+                reason: "user".into(),
+            }),
+            "UNAUTHORIZED",
+        ),
+        (map(AuthMethodsError::OAuthLinkRevoked), "FORBIDDEN"),
+        (map(AuthMethodsError::WalletCredentialRevoked), "FORBIDDEN"),
+        (
+            map(IdentityCoreError::PolicyDenied("key revoked".into())),
+            "FORBIDDEN",
+        ),
+        (
+            map(AuthMethodsError::Other("token was revoked".into())),
+            "INTERNAL_ERROR",
+        ),
+    ];
+    for (error, code) in cases {
+        let label = format!("{error:?}");
+        assert_eq!(answer(error).await.1, code, "{label}");
+    }
+}
+
+/// Ids, emails and storage details in service errors stay out of answers.
+#[tokio::test]
+async fn answers_never_echo_service_error_text() {
+    let id = Uuid::from_u128(0x1234_5678_9abc_def0_1234_5678_9abc_def0);
+    let secret = "relation users not found at 10.0.0.5";
+    let errors = [
+        map(IdentityCoreError::MachineNotFound(id)),
+        map(IdentityCoreError::IdentityNotActive {
+            status: zid_identity_core::IdentityStatus::Disabled,
+            reason: secret.into(),
+        }),
+        map(AuthMethodsError::NonceMismatch {
+            expected: "alice@example.com".into(),
+            got: "eve@example.com".into(),
+        }),
+        map(AuthMethodsError::Storage(StorageError::Database(
+            secret.into(),
+        ))),
+        map(AuthMethodsError::Other(format!("Wallet {secret}"))),
+        map(SessionError::Other(secret.into())),
+        map(AuthMethodsError::WalletMessageInvalid(secret.into())),
+    ];
+    for error in errors {
+        let (_, code, message) = answer(error).await;
+        for leaked in [&id.to_string(), "alice@", "eve@", "10.0.0.5", "relation"] {
+            assert!(!message.contains(leaked), "{code}: {message}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn storage_failures_are_internal_with_a_generic_message() {
+    let error = map(StorageError::Database("connection refused".into()));
+    let (status, code, message) = answer(error).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(code, "INTERNAL_ERROR");
+    assert_eq!(message, "An internal error occurred");
+}
+
+#[tokio::test]
+async fn session_and_rate_limit_errors_have_client_statuses() {
+    let cases = [
+        (
+            map(SessionError::RefreshTokenNotFound),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (map(SessionError::TokenExpired), StatusCode::UNAUTHORIZED),
+        (
+            map(SessionError::RefreshTokenReuse {
+                token_family_id: Uuid::nil(),
+                generation: 2,
+            }),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            map(AuthMethodsError::RateLimitExceeded),
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        (
+            map(IdentityCoreError::NotFrozen(Uuid::nil())),
+            StatusCode::CONFLICT,
+        ),
+    ];
+    for (error, expected) in cases {
+        let label = format!("{error:?}");
+        assert_eq!(answer(error).await.0, expected, "{label}");
+    }
+}
+
+/// Revoking another identity's machine must look like an unknown machine.
+#[test]
+fn machine_not_found_is_not_found() {
+    let id = Uuid::nil();
+    assert!(matches!(
+        map(IdentityCoreError::MachineNotFound(id)),
+        ApiError::NotFound(_)
+    ));
+    let not_owned = AuthMethodsError::MachineNotOwned {
+        machine_id: id,
+        identity_id: id,
+    };
+    assert!(matches!(map(not_owned), ApiError::NotFound(_)));
+}
+
+#[test]
+fn email_account_errors_map_to_client_errors() {
+    use AuthMethodsError as E;
+    assert!(matches!(map(E::EmailUnavailable), ApiError::Conflict(_)));
+    assert!(matches!(map(E::InvalidEmailToken), ApiError::InvalidToken));
+    assert!(matches!(
+        map(E::EmailNotVerified),
+        ApiError::EmailNotVerified
+    ));
+    let status = |e: ApiError| e.into_response().status();
+    assert_eq!(status(ApiError::EmailNotVerified), StatusCode::FORBIDDEN);
+    assert_eq!(status(ApiError::InvalidToken), StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn credential_errors_map_to_client_errors_without_echoing_input() {
+    use AuthMethodsError as E;
+    let missing = E::SignInMethodNotFound {
+        credential_type: "email".into(),
+        identifier: "alice@example.com".into(),
+    };
+    match map(missing) {
+        ApiError::NotFound(message) => assert!(!message.contains("alice@"), "{message}"),
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+    assert!(matches!(map(E::LastSignInMethod), ApiError::Conflict(_)));
+    assert!(matches!(
+        map(E::CredentialChangeInProgress),
+        ApiError::Conflict(_)
+    ));
+}
+
+#[test]
+fn wallet_errors_map_to_client_errors() {
+    use AuthMethodsError as E;
+    assert!(matches!(
+        map(E::WalletMessageInvalid("domain".into())),
+        ApiError::InvalidRequest(_)
+    ));
+    assert!(matches!(
+        map(E::WalletNonceInvalid),
+        ApiError::InvalidRequest(_)
+    ));
+    assert!(matches!(
+        map(E::WalletNonceExpired),
+        ApiError::ChallengeExpired
+    ));
+    let mismatch = E::WalletAddressMismatch {
+        expected: "0xa".into(),
+        recovered: "0xb".into(),
+    };
+    assert!(matches!(map(mismatch), ApiError::InvalidSignature));
+}
+
+#[test]
+fn insufficient_namespace_permissions_are_forbidden() {
+    let error = IdentityCoreError::InsufficientPermissions {
+        role: NamespaceRole::Member,
+        action: "add members".to_string(),
+    };
+    assert!(matches!(map(error), ApiError::Forbidden(_)));
+}
+
+#[test]
+fn oauth_errors_are_client_errors() {
+    use AuthMethodsError as E;
+    let status = |error: E| map(error).into_response().status();
+    let cases = [
+        (
+            E::OAuthProviderNotConfigured("epic_games".into()),
+            StatusCode::BAD_REQUEST,
+        ),
+        (E::OAuthStateInvalid, StatusCode::BAD_REQUEST),
+        (E::OAuthAccountLinkedElsewhere, StatusCode::CONFLICT),
+        (E::OAuthLinkRevoked, StatusCode::FORBIDDEN),
+        (E::MissingNonce, StatusCode::BAD_REQUEST),
+    ];
+    for (error, expected) in cases {
+        let label = error.to_string();
+        assert_eq!(status(error), expected, "{label}");
+    }
+}
+
+#[test]
+fn unconfigured_provider_message_names_the_provider() {
+    let error = AuthMethodsError::OAuthProviderNotConfigured("x".into());
+    match map(error) {
+        ApiError::InvalidRequest(message) => {
+            assert_eq!(message, "OAuth provider x is not configured")
+        }
+        other => panic!("expected InvalidRequest, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn upgrade_refusals_have_their_own_codes() {
+    let stale = map(IdentityCoreError::ReauthenticationRequired { max_age_secs: 300 });
+    let (status, code, message) = answer(stale).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED")
+    );
+    assert!(message.contains("300"), "{message}");
+    let done = map(IdentityCoreError::AlreadySelfSovereign(Uuid::nil()));
+    let (status, code, _) = answer(done).await;
+    assert_eq!(
+        (status, code.as_str()),
+        (StatusCode::CONFLICT, "ALREADY_SELF_SOVEREIGN")
+    );
+    let bad = map(IdentityCoreError::InvalidUpgradeRequest(
+        "secret detail".into(),
+    ));
+    let (status, _, message) = answer(bad).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!message.contains("secret detail"));
+}

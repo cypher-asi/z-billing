@@ -493,3 +493,18 @@ Choices made while building, one line each, with the phase that made them.
   `next` is `None`. A whole family is paged with the prefix `&()` (empty
   bincode). The trait has slow but correct defaults, so the legacy
   `RocksDbStorage` (which overrides the CAS atomically) works until P3.
+- P3: `RocksDbBackend` runs every RocksDB call on Tokio's blocking pool and
+  takes one process-wide write lock for every write (not only conditional
+  ones), so a plain `put` can never slip between a compare-and-swap's read
+  and write. Backend names come from `KvBackend::backend_name` (`memory`,
+  `postgres`, `rocksdb`).
+- P3: the plaintext reader is `rocksdb_impl::LegacyRocksDb` (crate-private,
+  read-only); `RocksDbStorage` is gone from the public API and
+  `AnyStorage` is a type alias for `EncryptedStorage`. The migration copies
+  only column families of the current schema (older ones were already
+  dropped on every start by the old opener) and seals rows with the same
+  codec as every other backend. A legacy directory is recognised by the
+  missing `zid_meta` column family, so detection never writes to it.
+- P3: the migration runs when the server opens the directory, not in
+  `--migrate`, because it needs `SERVICE_MASTER_KEY` (desktop:
+  `server_master.key`).

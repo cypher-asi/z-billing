@@ -4,18 +4,22 @@
 //!
 //! ## Backends and how one is chosen
 //!
-//! - **Hosted server (Vercel + Neon):** [`EncryptedStorage`] over
-//!   [`PostgresBackend`], selected when `DATABASE_URL` is set. Serverless
-//!   instances share nothing locally, so state lives in Postgres and is
-//!   encrypted by the application as described below.
-//! - **Desktop embedded server and self-hosted servers:** [`RocksDbStorage`]
-//!   in a local directory, so they keep working offline. It keeps the
-//!   plain bincode format of earlier releases so existing local databases
-//!   still open; the host's own disk protections apply.
-//! - **Unit tests:** [`EncryptedStorage`] over [`MemoryBackend`].
+//! Every backend is a byte store ([`KvBackend`]) underneath one
+//! [`EncryptedStorage`], so encryption, key hashing, row binding and error
+//! mapping are the same code on every database, and one conformance suite
+//! (the `conformance` module, feature `testing`) runs on each:
 //!
-//! [`AnyStorage`] wraps the two server backends in one type so the server
-//! picks one at startup without being generic over it.
+//! - **Hosted server (Vercel + Neon):** [`PostgresBackend`]. Serverless
+//!   instances share nothing locally, so state lives in Postgres.
+//! - **Desktop embedded server and self-hosted servers:**
+//!   `RocksDbBackend` (feature `rocksdb`) in a local
+//!   directory, so they keep working offline. Directories written by earlier
+//!   releases in plaintext are migrated once on open
+//!   (`EncryptedStorage::rocksdb`).
+//! - **Unit tests and dev:** [`MemoryBackend`].
+//!
+//! [`AnyStorage`] is the name the server uses for whichever was chosen at
+//! startup.
 //!
 //! ## Encrypted storage design
 //!
@@ -57,7 +61,6 @@
 
 #![warn(clippy::all)]
 
-mod any;
 pub mod backend;
 pub mod cipher;
 mod codec;
@@ -68,20 +71,24 @@ mod encrypted;
 pub mod errors;
 mod key_migration;
 #[cfg(feature = "rocksdb")]
-pub mod rocksdb_impl;
+mod rocksdb_impl;
+#[cfg(feature = "rocksdb")]
+mod rocksdb_open;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod traits;
 
-pub use any::AnyStorage;
 pub use backend::memory::MemoryBackend;
 pub use backend::postgres::{migrate, PlaintextHost, PostgresBackend, PostgresConfig};
+#[cfg(feature = "rocksdb")]
+pub use backend::rocksdb::RocksDbBackend;
 pub use backend::{BatchOp, KvBackend};
 pub use cipher::{KeyId, StorageCipher};
 pub use column_families::*;
 pub use encrypted::{EncryptedBatch, EncryptedStorage};
 pub use errors::{Result, StorageError};
 pub use key_migration::KeyMigrationReport;
-#[cfg(feature = "rocksdb")]
-pub use rocksdb_impl::RocksDbStorage;
 pub use traits::{Batch, ScanPage, Storage};
+
+/// The storage the server runs on, whichever backend was chosen at startup.
+pub type AnyStorage = EncryptedStorage;
