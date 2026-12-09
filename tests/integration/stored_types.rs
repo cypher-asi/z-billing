@@ -79,6 +79,8 @@ const COVERED: &[&str] = &[
     CF_SIGNING_KEYS,
     CF_INTEGRATION_SERVICES,
     CF_INTEGRATION_SERVICES_BY_CERT,
+    CF_INTEGRATION_API_KEYS,
+    CF_INTEGRATION_API_KEYS_BY_SERVICE,
     CF_REVOCATION_EVENTS,
     CF_PROCESSED_EVENT_IDS,
     CF_WEBHOOK_DELIVERY_LOG,
@@ -413,6 +415,25 @@ async fn integration_records() {
     let fingerprint = service.client_cert_fingerprint;
     db.round_trip(cf, &fingerprint, service_id.as_bytes(), Write::Put, b"")
         .await;
+    let key_hash = [0xA7u8; 32];
+    let api_key = api_key_record(service_id);
+    db.round_trip(
+        CF_INTEGRATION_API_KEYS,
+        &key_hash,
+        &api_key,
+        Write::Put,
+        b"",
+    )
+    .await;
+    let index_key = (service_id, api_key.key_id);
+    db.round_trip(
+        CF_INTEGRATION_API_KEYS_BY_SERVICE,
+        &index_key,
+        &key_hash,
+        Write::Put,
+        b"",
+    )
+    .await;
 
     let namespace_id = Uuid::new_v4();
     let event = revocation_event(namespace_id, 7);

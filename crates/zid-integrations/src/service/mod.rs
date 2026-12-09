@@ -1,9 +1,11 @@
 //! Integrations service implementation.
 
+mod api_keys;
 mod retention;
 mod sse;
 mod webhooks;
 
+pub use api_keys::{API_KEY_PREFIX, MAX_KEY_GRACE_SECS};
 pub use retention::IntegrationsCleanupStats;
 
 use crate::traits::Integrations;
@@ -89,48 +91,6 @@ impl<S: Storage + 'static> IntegrationsService<S> {
 }
 
 impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
-    async fn authenticate_service(&self, client_cert: Certificate) -> Result<IntegrationService> {
-        // Verify certificate validity
-        let current_time = current_timestamp();
-
-        if client_cert.not_after < current_time {
-            return Err(Error::CertificateExpired);
-        }
-
-        if client_cert.not_before > current_time {
-            return Err(Error::CertificateValidationFailed(
-                "Certificate not yet valid".to_string(),
-            ));
-        }
-
-        // Extract fingerprint
-        let fingerprint = client_cert.fingerprint();
-
-        // Lookup service by fingerprint
-        let service_id_bytes: Option<[u8; 16]> = self
-            .storage
-            .get(CF_INTEGRATION_SERVICES_BY_CERT, &fingerprint)
-            .await?;
-
-        let service_id = service_id_bytes
-            .map(Uuid::from_bytes)
-            .ok_or(Error::UnknownService)?;
-
-        // Get service
-        let service: IntegrationService = self
-            .storage
-            .get(CF_INTEGRATION_SERVICES, &service_id.as_bytes())
-            .await?
-            .ok_or(Error::UnknownService)?;
-
-        // Check revocation
-        if service.revoked {
-            return Err(Error::ServiceRevoked);
-        }
-
-        Ok(service)
-    }
-
     async fn register_service(&self, request: RegisterServiceRequest) -> Result<Uuid> {
         // Validate request
         if request.service_name.len() > 128 {
@@ -150,25 +110,12 @@ impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
             }
         }
 
-        // Check if certificate already registered
-        let existing: Option<[u8; 16]> = self
-            .storage
-            .get(
-                CF_INTEGRATION_SERVICES_BY_CERT,
-                &request.client_cert_fingerprint,
-            )
-            .await?;
-
-        if existing.is_some() {
-            return Err(Error::ServiceAlreadyRegistered);
-        }
-
         // Create service
         let service_id = Uuid::new_v4();
         let service = IntegrationService {
             service_id,
             service_name: request.service_name,
-            client_cert_fingerprint: request.client_cert_fingerprint,
+            client_cert_fingerprint: [0; 32],
             namespace_filter: request.namespace_filter,
             scopes: request.scopes,
             webhook_config: request.webhook_config,
@@ -181,15 +128,6 @@ impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
         // Store service
         self.storage
             .put(CF_INTEGRATION_SERVICES, &service_id.as_bytes(), &service)
-            .await?;
-
-        // Store cert-to-service mapping
-        self.storage
-            .put(
-                CF_INTEGRATION_SERVICES_BY_CERT,
-                &request.client_cert_fingerprint,
-                &service_id.as_bytes(),
-            )
             .await?;
 
         Ok(service_id)

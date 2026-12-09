@@ -35,5 +35,8 @@ subtle = "2.6"
 # Error handling
 thiserror = "2.0"
 
+# Logging
+tracing = { workspace = true }
+
 [dev-dependencies]
 tempfile = "3.14"

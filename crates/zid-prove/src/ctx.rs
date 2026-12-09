@@ -18,6 +18,10 @@ pub struct Ctx {
     pub cron_secret: Option<String>,
     /// The server's published token keys, once fetched.
     pub jwks: Option<Value>,
+    /// Identity the server lists in `ADMIN_IDENTITY_IDS`, if the operator
+    /// passed one (`ZID_PROVE_ADMIN_IDENTITY_ID`); the admin suite then
+    /// registers it and exercises every admin route.
+    pub admin_identity_id: Option<Uuid>,
 }
 
 impl Ctx {

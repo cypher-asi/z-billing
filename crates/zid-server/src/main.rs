@@ -66,7 +66,11 @@ ENVIRONMENT VARIABLES:
     CRON_SECRET                   When set, cleanup runs only on GET /cron/cleanup
     WEB_APP_DIR                   Built web app (web/dist) to serve at / as the
                                   fallback of the API routes (default: none)
-    INTEGRATIONS_ENABLED          true/false (default: false when VERCEL is set)
+    INTEGRATIONS_ENABLED          true/false (default: true); integration
+                                  services authenticate with API keys
+    ADMIN_IDENTITY_IDS            Comma-separated self-sovereign identity ids
+                                  allowed to call /v1/admin/* (default: none)
+    ADMIN_MAX_AUTH_AGE_SECS       Admin sign-in must be this recent (default: 300)
     CLIENT_IP_HEADER              Header with the client IP, or none
                                   (default: x-vercel-forwarded-for when VERCEL is set)
     RUST_LOG                      Log level (default: zid_server=debug)

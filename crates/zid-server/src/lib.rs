@@ -256,12 +256,9 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/auth/introspect", post(api::sessions::introspect_token))
         .route("/.well-known/jwks.json", get(api::sessions::jwks_endpoint))
-        // Integrations
-        .route(
-            "/v1/integrations/register",
-            post(api::integrations::register_service),
-        )
+        // Integrations (API key) and their administration
         .route("/v1/events/stream", get(api::integrations::event_stream))
+        .merge(admin_routes())
         // Scheduled maintenance (Vercel Cron, see vercel.json)
         .route("/cron/cleanup", get(api::cron::cleanup))
         .route(
@@ -291,6 +288,42 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         // Outermost, so rate-limit and preflight answers get them too.
         .layer(axum::middleware::from_fn(http_layers::security_headers))
         .with_state(state)
+}
+
+/// `/v1/admin/*`: every handler takes `AdminUser`, so each route refuses
+/// anyone not on `ADMIN_IDENTITY_IDS`.
+fn admin_routes() -> Router<Arc<AppState>> {
+    use api::admin;
+    Router::new()
+        .route(
+            "/v1/admin/identities/:id/disable",
+            post(admin::disable_identity),
+        )
+        .route(
+            "/v1/admin/identities/:id/enable",
+            post(admin::enable_identity),
+        )
+        .route(
+            "/v1/admin/token-families/:id/revoke",
+            post(admin::revoke_token_family),
+        )
+        .route(
+            "/v1/admin/signing-keys/rotate",
+            post(admin::rotate_signing_key),
+        )
+        .route("/v1/admin/integrations", post(admin::register_integration))
+        .route(
+            "/v1/admin/integrations/:id/keys",
+            post(admin::rotate_integration_key),
+        )
+        .route(
+            "/v1/admin/integrations/:id/revoke",
+            post(admin::revoke_integration),
+        )
+        .route(
+            "/v1/admin/integrations/:id/webhook",
+            axum::routing::put(admin::update_integration_webhook),
+        )
 }
 
 /// Name of the environment variable that switches cleanup to the cron endpoint.

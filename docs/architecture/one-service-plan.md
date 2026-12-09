@@ -527,3 +527,22 @@ Choices made while building, one line each, with the phase that made them.
   email tokens are still read whole (short-lived, small), to stay out of the
   files the email work owns. Without `CRON_SECRET` the in-process loop runs
   both cron jobs every 5 minutes.
+- P6: API keys are stored under `SHA-256(key)` in `integration_api_keys`
+  (a hashed-key family, so the stored key is `HMAC(lookup key, SHA-256)`;
+  the sealed value holds only the SHA-256, never the secret), with a
+  per-service index `integration_api_keys_by_service` for rotation. A
+  rotation caps the old keys' lifetime at `min(grace_seconds, 24 h)`;
+  registering a service issues its first key in the same call.
+- P6: `IntegrationService.client_cert_fingerprint` stays in the stored
+  record (all zeros for new services) so existing rows keep decoding;
+  `integration_services_by_cert` is no longer read or written and the
+  cleanup cron empties it. Admin settings live in
+  `DeploymentConfig.admin`; a bad UUID in `ADMIN_IDENTITY_IDS` fails
+  startup. Admin sign-in age is measured from the session's creation (a
+  refresh does not renew it).
+- P6: the proof's admin suite needs a fresh identity id the server trusts:
+  `prove-local.sh` generates one, sets it in `ADMIN_IDENTITY_IDS` and passes
+  it as `ZID_PROVE_ADMIN_IDENTITY_ID`; the suite registers it, then runs
+  every admin route (it disables and re-enables the email suite's managed
+  identity and forces one signing-key rotation). Without the variable it
+  only checks that admin routes refuse a normal session.

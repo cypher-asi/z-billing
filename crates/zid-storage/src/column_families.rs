@@ -111,8 +111,18 @@ pub const CF_SIGNING_KEYS: &str = "signing_keys";
 /// Integration services: service_id → IntegrationService
 pub const CF_INTEGRATION_SERVICES: &str = "integration_services";
 
-/// Integration services by cert: cert_fingerprint → service_id
+/// Integration services by cert: cert_fingerprint → service_id. No longer
+/// written or read (integrations authenticate with API keys); the cleanup
+/// cron empties it.
 pub const CF_INTEGRATION_SERVICES_BY_CERT: &str = "integration_services_by_cert";
+
+/// Integration API keys: SHA-256(secret) → ApiKeyRecord (key hashed again
+/// with the lookup key, see [`HASHED_KEY_COLUMN_FAMILIES`]; the secret itself
+/// is never stored)
+pub const CF_INTEGRATION_API_KEYS: &str = "integration_api_keys";
+
+/// API keys of a service: (service_id, key_id) → SHA-256(secret)
+pub const CF_INTEGRATION_API_KEYS_BY_SERVICE: &str = "integration_api_keys_by_service";
 
 /// Revocation events: (namespace_id, sequence) → RevocationEvent
 pub const CF_REVOCATION_EVENTS: &str = "revocation_events";
@@ -169,6 +179,7 @@ pub const HASHED_KEY_COLUMN_FAMILIES: &[&str] = &[
     CF_AUTH_CREDENTIALS,
     CF_AUTH_LINKS_BY_METHOD,
     CF_EMAIL_TOKENS_BY_ADDRESS,
+    CF_INTEGRATION_API_KEYS,
     CF_OAUTH_LINKS,
     CF_WALLET_CREDENTIALS,
     CF_WALLET_CREDENTIALS_BY_IDENTITY,
@@ -229,6 +240,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_SIGNING_KEYS,
         CF_INTEGRATION_SERVICES,
         CF_INTEGRATION_SERVICES_BY_CERT,
+        CF_INTEGRATION_API_KEYS,
+        CF_INTEGRATION_API_KEYS_BY_SERVICE,
         CF_REVOCATION_EVENTS,
         CF_PROCESSED_EVENT_IDS,
         CF_WEBHOOK_DELIVERY_LOG,

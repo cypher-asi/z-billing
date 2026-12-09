@@ -55,6 +55,25 @@ impl Api {
         self.send(Method::DELETE, path, token, Some(body)).await
     }
 
+    pub async fn put(&self, path: &str, token: Option<&str>, body: &Value) -> Result<Reply> {
+        self.send(Method::PUT, path, token, Some(body)).await
+    }
+
+    /// Status of a GET without reading the body, for streaming endpoints
+    /// (Server-Sent Events) whose body never ends.
+    pub async fn get_status(&self, path: &str, token: Option<&str>) -> Result<u16> {
+        let url = format!("{}{}", self.base, path);
+        let mut request = self.client.get(&url);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let response = request
+            .send()
+            .await
+            .with_context(|| format!("GET {path}: request failed"))?;
+        Ok(response.status().as_u16())
+    }
+
     /// Send a request; on HTTP 429 (the server allows 100 requests per
     /// minute per IP) wait out the window once and retry.
     async fn send(
