@@ -17,7 +17,23 @@
 use crate::errors::Result;
 use crate::stored_counter::{remove_where, update, Change};
 use serde::{Deserialize, Serialize};
+use std::net::{IpAddr, Ipv6Addr};
 use zid_storage::{Storage, CF_IP_RATE_LIMITS};
+
+/// The key a client IP is counted under: the address, or its /64 for IPv6
+/// (the block one client usually controls). IPv4-mapped IPv6 addresses
+/// count as their IPv4 address; anything unparsable is kept as given.
+pub fn client_bucket(ip: &str) -> String {
+    match ip.parse::<IpAddr>() {
+        Ok(IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => {
+            let prefix = u128::from(v6) & !((1u128 << 64) - 1);
+            format!("{}/64", Ipv6Addr::from(prefix))
+        }
+        Ok(IpAddr::V6(v6)) => v6.to_canonical().to_string(),
+        Ok(ip) => ip.to_string(),
+        Err(_) => ip.to_string(),
+    }
+}
 
 /// Requests allowed per window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +149,18 @@ mod tests {
         max_requests: 3,
         window_secs: 60,
     };
+
+    #[test]
+    fn ipv6_clients_share_their_64_and_ipv4_is_kept() {
+        assert_eq!(client_bucket("203.0.113.7"), "203.0.113.7");
+        assert_eq!(client_bucket("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+        assert_eq!(
+            client_bucket("2001:db8:1:2:bbbb::9"),
+            client_bucket("2001:db8:1:2:aaaa::1")
+        );
+        assert_eq!(client_bucket("::ffff:203.0.113.7"), "203.0.113.7");
+        assert_eq!(client_bucket("unknown"), "unknown");
+    }
 
     #[tokio::test]
     async fn admits_up_to_the_limit_then_refuses_until_the_window_ends() {

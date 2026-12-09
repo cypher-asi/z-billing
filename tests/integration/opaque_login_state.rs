@@ -41,6 +41,8 @@ fn login_state(email: &str, created_at: u64) -> OpaqueLoginState {
         server_login_bytes: b"server-login-state-bytes".to_vec(),
         email: email.to_string(),
         created_at,
+        credential_fingerprint: None,
+        client_bucket: "203.0.113.7".to_string(),
     }
 }
 
@@ -117,4 +119,38 @@ async fn opaque_login_state_lifecycle_on_rocksdb() {
         .unwrap();
     let storage = Arc::new(storage);
     check_login_state_lifecycle(storage).await;
+}
+
+/// A state in the shape written before the fingerprint and client bucket
+/// were added.
+#[derive(serde::Serialize)]
+struct EarlierLoginState {
+    server_login_bytes: Vec<u8>,
+    email: String,
+    created_at: u64,
+}
+
+#[tokio::test]
+async fn cleanup_removes_expired_states_of_the_earlier_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = EncryptedStorage::rocksdb(dir.path().join("db"), test_cipher())
+        .await
+        .unwrap();
+    let storage = Arc::new(storage);
+    let id = Uuid::new_v4();
+    let earlier = EarlierLoginState {
+        server_login_bytes: b"server-login-state-bytes".to_vec(),
+        email: "earlier@example.com".to_string(),
+        created_at: current_timestamp() - OPAQUE_LOGIN_STATE_TTL_SECS - 10,
+    };
+    storage
+        .put(CF_OPAQUE_LOGIN_STATE, &id, &earlier)
+        .await
+        .unwrap();
+    let stats = auth_methods(storage.clone())
+        .cleanup_expired_data()
+        .await
+        .unwrap();
+    assert_eq!(stats.opaque_login_states_removed, 1);
+    assert!(!storage.exists(CF_OPAQUE_LOGIN_STATE, &id).await.unwrap());
 }

@@ -8,7 +8,8 @@ use zid_storage::{EncryptedStorage, Storage};
 
 use super::email_account_tests::{attach, change_password, end_cooldown};
 use super::email_test_support::{
-    finish_registration, login, memory_service, start_registration, verified_sign_up, Service,
+    finish_registration, finish_reset, login, memory_service, start_registration, verified_sign_up,
+    Service,
 };
 use crate::email_token::*;
 use crate::errors::AuthMethodsError;
@@ -30,10 +31,7 @@ async fn reset_password(service: &Service, email: &str, password: &str) -> Uuid 
         .await
         .unwrap();
     let upload = finish_registration(start, password, &response);
-    service
-        .password_reset_finish(&token.token, &upload)
-        .await
-        .unwrap()
+    finish_reset(service, &token.token, &upload).await.unwrap()
 }
 
 async fn pending_rows(storage: &EncryptedStorage, id: Uuid) -> Vec<PendingEmailAttachment> {

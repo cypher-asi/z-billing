@@ -20,6 +20,8 @@ mod email;
 mod email_account;
 #[cfg(test)]
 mod email_account_tests;
+#[cfg(test)]
+mod email_hardening_tests;
 mod email_index;
 #[cfg(test)]
 mod email_sign_up_tests;
@@ -57,6 +59,7 @@ mod wallet_nonce;
 
 // Re-export identity creation types
 pub use identity_creation::IdentityCreationResponse;
+pub use password::PasswordUpdate;
 
 // Re-export cleanup utilities
 pub use cleanup::{start_cleanup_task, CleanupStats, DEFAULT_CLEANUP_INTERVAL_SECS};
@@ -212,8 +215,9 @@ where
     async fn email_login_init(
         &self,
         request: EmailLoginInitRequest,
+        ip_address: String,
     ) -> Result<EmailLoginInitResponse> {
-        self.email_login_init(request).await
+        self.email_login_init(request, &ip_address).await
     }
 
     async fn email_login_finish(

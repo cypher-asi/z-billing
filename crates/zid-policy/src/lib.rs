@@ -17,9 +17,9 @@ pub mod types;
 pub use engine::{PolicyEngine, PolicyEngineImpl};
 pub use errors::{PolicyError, Result};
 pub use evaluator::{PolicyEvaluator, IDENTITY_FROZEN_REASON, MACHINE_REVOKED_REASON};
-pub use ip_limits::{IpAdmission, IpLimit, IpLimiter, IpWindow};
+pub use ip_limits::{client_bucket, IpAdmission, IpLimit, IpLimiter, IpWindow};
 pub use login_limits::{
-    Admission, Backoff, LoginAttempts, LoginLimitConfig, LoginLimiter, LoginSubject,
+    Admission, Backoff, LoginAttempts, LoginKey, LoginLimitConfig, LoginLimiter, LoginSubject,
 };
 pub use rate_limit::{LimitState, RateLimiter};
 pub use types::*;

@@ -42,7 +42,8 @@ where
         Ok(methods)
     }
 
-    /// Make `target` the primary method of `identity_id`.
+    /// Make `target` the primary method of `identity_id`. Only a verified
+    /// method may be primary.
     pub async fn set_primary_sign_in_method(
         &self,
         identity_id: Uuid,
@@ -51,6 +52,7 @@ where
         let target = normalize_reference(target)?;
         let methods = self.sign_in_methods(identity_id).await?;
         ensure_listed(&methods, &target)?;
+        ensure_verified(&methods, &target)?;
         let primary = target.clone();
         self.update_sign_in_settings(identity_id, move |settings| {
             settings.primary = Some(primary.clone());
@@ -147,16 +149,18 @@ where
             .collect())
     }
 
-    /// The chosen primary if still linked, else the sign-up method if still
-    /// linked, else the oldest method.
+    /// The chosen primary if still linked and verified, else the sign-up
+    /// method if still linked, else the oldest method.
     async fn primary_method(
         &self,
         identity_id: Uuid,
         methods: &[CredentialInfo],
     ) -> Result<Option<CredentialRef>> {
         let is_listed = |r: &CredentialRef| methods.iter().any(|m| m.reference() == *r);
+        let is_verified =
+            |r: &CredentialRef| methods.iter().any(|m| m.reference() == *r && m.verified);
         let settings = self.sign_in_settings(identity_id).await?;
-        if let Some(chosen) = settings.primary.filter(|r| is_listed(r)) {
+        if let Some(chosen) = settings.primary.filter(|r| is_verified(r)) {
             return Ok(Some(chosen));
         }
         if let Some(sign_up) = self.sign_up_method(identity_id).await? {
@@ -205,6 +209,29 @@ pub(super) fn ensure_listed(methods: &[CredentialInfo], target: &CredentialRef) 
     } else {
         Err(not_found(target))
     }
+}
+
+/// Fail with [`AuthMethodsError::EmailNotVerified`] unless the listed
+/// `target` is verified (an address whose link was never opened is not).
+fn ensure_verified(methods: &[CredentialInfo], target: &CredentialRef) -> Result<()> {
+    if methods
+        .iter()
+        .any(|m| m.reference() == *target && m.verified)
+    {
+        Ok(())
+    } else {
+        Err(AuthMethodsError::EmailNotVerified)
+    }
+}
+
+/// Whether a verified method other than `target` is listed.
+pub(super) fn has_other_verified_method(
+    methods: &[CredentialInfo],
+    target: &CredentialRef,
+) -> bool {
+    methods
+        .iter()
+        .any(|m| m.verified && m.reference() != *target)
 }
 
 fn not_found(target: &CredentialRef) -> AuthMethodsError {
