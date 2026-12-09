@@ -1,47 +1,20 @@
-//! Behavior of [`EncryptedStorage`], written once and run on every backend.
-//!
-//! The `check_*` functions are shared with the Postgres backend tests.
+//! Checks on the typed [`Storage`] trait.
 
-use super::*;
+use super::{sample, TestData};
 use crate::column_families::{
-    CF_AUTH_LINKS_BY_METHOD, CF_IDENTITIES, CF_MACHINE_KEYS_BY_IDENTITY, CF_RATE_LIMITS,
+    CF_AUTH_LINKS_BY_METHOD, CF_IDENTITIES, CF_MACHINE_KEYS_BY_IDENTITY, CF_OPAQUE_SERVER_SETUP,
+    CF_RATE_LIMITS, CF_REFRESH_TOKENS,
 };
-use crate::traits::BatchExt;
-use serde::Deserialize;
+use crate::errors::StorageError;
+use crate::traits::{BatchExt, Storage};
+use std::sync::Arc;
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub(crate) struct TestData {
-    pub id: Uuid,
-    pub name: String,
-    pub value: u64,
-}
-
-pub(crate) fn sample(name: &str) -> TestData {
-    TestData {
-        id: Uuid::new_v4(),
-        name: name.to_owned(),
-        value: 42,
-    }
-}
-
-pub(crate) fn test_cipher() -> StorageCipher {
-    StorageCipher::from_master_key(&[0x42; 32]).unwrap()
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w == needle)
-}
-
-pub(crate) async fn check_put_get_exists_delete<S: Storage>(storage: &S) {
+/// Round trip of one record: absent, stored, read back, deleted.
+pub async fn put_get_exists_delete<S: Storage>(storage: Arc<S>) {
     let data = sample("round-trip");
-    assert_eq!(
-        storage
-            .get::<_, TestData>(CF_IDENTITIES, &data.id)
-            .await
-            .unwrap(),
-        None
-    );
+    let missing: Option<TestData> = storage.get(CF_IDENTITIES, &data.id).await.unwrap();
+    assert_eq!(missing, None);
     assert!(!storage.exists(CF_IDENTITIES, &data.id).await.unwrap());
 
     storage.put(CF_IDENTITIES, &data.id, &data).await.unwrap();
@@ -53,20 +26,17 @@ pub(crate) async fn check_put_get_exists_delete<S: Storage>(storage: &S) {
     assert!(!storage.exists(CF_IDENTITIES, &data.id).await.unwrap());
 }
 
-pub(crate) async fn check_batch_commit_and_rollback<S: Storage>(storage: &S) {
+/// A committed batch applies everything; a rolled-back one nothing.
+pub async fn batch_commit_and_rollback<S: Storage>(storage: Arc<S>) {
     let (one, two, dropped) = (sample("one"), sample("two"), sample("dropped"));
     let mut batch = storage.batch();
     batch.put(CF_IDENTITIES, &one.id, &one).unwrap();
     batch.put(CF_IDENTITIES, &two.id, &two).unwrap();
     batch.commit().await.unwrap();
-    assert_eq!(
-        storage.get(CF_IDENTITIES, &one.id).await.unwrap(),
-        Some(one.clone())
-    );
-    assert_eq!(
-        storage.get(CF_IDENTITIES, &two.id).await.unwrap(),
-        Some(two.clone())
-    );
+    let read_one: Option<TestData> = storage.get(CF_IDENTITIES, &one.id).await.unwrap();
+    let read_two: Option<TestData> = storage.get(CF_IDENTITIES, &two.id).await.unwrap();
+    assert_eq!(read_one, Some(one.clone()));
+    assert_eq!(read_two, Some(two));
 
     let mut batch = storage.begin_transaction().await.unwrap();
     batch.delete(CF_IDENTITIES, &one.id).unwrap();
@@ -76,7 +46,8 @@ pub(crate) async fn check_batch_commit_and_rollback<S: Storage>(storage: &S) {
     assert!(!storage.exists(CF_IDENTITIES, &dropped.id).await.unwrap());
 }
 
-pub(crate) async fn check_prefix_scans<S: Storage>(storage: &S) {
+/// `get_by_prefix` returns only keys under the prefix; `scan_all` everything.
+pub async fn prefix_scans<S: Storage>(storage: Arc<S>) {
     let (id1, id2) = (Uuid::new_v4(), Uuid::new_v4());
     let keys = [
         (id1, Uuid::new_v4()),
@@ -102,26 +73,24 @@ pub(crate) async fn check_prefix_scans<S: Storage>(storage: &S) {
     assert_eq!(all.len(), 3);
 }
 
-pub(crate) async fn check_hashed_key_families<S: Storage>(storage: &S) {
+/// Families with hashed keys still look up, scan in caller-key order and
+/// delete by the key a scan returned.
+pub async fn hashed_key_families<S: Storage>(storage: Arc<S>) {
     let method = "email:alice@example.com".to_string();
     let identity = Uuid::new_v4();
     storage
         .put(CF_AUTH_LINKS_BY_METHOD, &method, &identity)
         .await
         .unwrap();
-    assert_eq!(
-        storage.get(CF_AUTH_LINKS_BY_METHOD, &method).await.unwrap(),
-        Some(identity)
-    );
+    let read: Option<Uuid> = storage.get(CF_AUTH_LINKS_BY_METHOD, &method).await.unwrap();
+    assert_eq!(read, Some(identity));
 
-    storage
-        .put(CF_RATE_LIMITS, &"ip:10.0.0.1".to_string(), &7u64)
-        .await
-        .unwrap();
-    storage
-        .put(CF_RATE_LIMITS, &"ip:10.0.0.2".to_string(), &8u64)
-        .await
-        .unwrap();
+    for (ip, count) in [("ip:10.0.0.2", 8u64), ("ip:10.0.0.1", 7u64)] {
+        storage
+            .put(CF_RATE_LIMITS, &ip.to_string(), &count)
+            .await
+            .unwrap();
+    }
     let all: Vec<(Vec<u8>, u64)> = storage.scan_all(CF_RATE_LIMITS).await.unwrap();
     let keys: Vec<String> = all
         .iter()
@@ -136,80 +105,85 @@ pub(crate) async fn check_hashed_key_families<S: Storage>(storage: &S) {
     assert_eq!(left.len(), 1);
 }
 
-pub(crate) async fn check_put_if_absent<S: Storage>(storage: &S) {
+/// `put_if_absent` keeps the first value.
+pub async fn put_if_absent<S: Storage>(storage: Arc<S>) {
     let (first, second) = (sample("first"), sample("second"));
     let key = "setup".to_string();
-    let cf = crate::column_families::CF_OPAQUE_SERVER_SETUP;
+    let cf = CF_OPAQUE_SERVER_SETUP;
     assert!(storage.put_if_absent(cf, &key, &first).await.unwrap());
     assert!(!storage.put_if_absent(cf, &key, &second).await.unwrap());
-    assert_eq!(storage.get(cf, &key).await.unwrap(), Some(first));
+    let stored: Option<TestData> = storage.get(cf, &key).await.unwrap();
+    assert_eq!(stored, Some(first));
 }
 
-/// Raw backend rows must hold neither the value nor a hashed-cf key in plaintext.
-pub(crate) async fn check_backend_holds_no_plaintext(
-    storage: &EncryptedStorage,
-    backend: &dyn KvBackend,
-) {
-    let data = sample("plaintext-marker-value");
-    storage.put(CF_IDENTITIES, &data.id, &data).await.unwrap();
-    let email = "email:secret-person@example.com".to_string();
-    storage
-        .put(CF_AUTH_LINKS_BY_METHOD, &email, &data.id)
-        .await
-        .unwrap();
-
-    let identities = backend.scan_prefix(CF_IDENTITIES, &[]).await.unwrap();
-    assert!(!identities.is_empty());
-    for (_, value) in &identities {
-        assert!(!contains(value, b"plaintext-marker-value"));
-        assert!(!contains(value, data.id.as_bytes()));
+/// Racing `put_if_absent` calls: exactly one wins and its record is stored.
+pub async fn put_if_absent_race<S: Storage + 'static>(storage: Arc<S>) {
+    let key = "race".to_string();
+    let tasks: Vec<_> = (0..8)
+        .map(|i| {
+            let (storage, key) = (Arc::clone(&storage), key.clone());
+            tokio::spawn(async move {
+                let record = sample(&format!("writer-{i}"));
+                let won = storage
+                    .put_if_absent(CF_OPAQUE_SERVER_SETUP, &key, &record)
+                    .await
+                    .unwrap();
+                (record, won)
+            })
+        })
+        .collect();
+    let mut winners = Vec::new();
+    for task in tasks {
+        let (record, won) = task.await.unwrap();
+        if won {
+            winners.push(record);
+        }
     }
-    let links = backend
-        .scan_prefix(CF_AUTH_LINKS_BY_METHOD, &[])
-        .await
-        .unwrap();
-    assert_eq!(links.len(), 1);
-    for (key, value) in &links {
-        assert!(!contains(key, b"secret-person"));
-        assert!(!contains(value, b"secret-person"));
-    }
+    assert_eq!(winners.len(), 1);
+    let stored: Option<TestData> = storage.get(CF_OPAQUE_SERVER_SETUP, &key).await.unwrap();
+    assert_eq!(stored, winners.pop());
 }
 
-pub(crate) async fn check_unknown_cf_rejected<S: Storage>(storage: &S) {
+/// Column families outside the schema are refused.
+pub async fn unknown_cf_rejected<S: Storage>(storage: Arc<S>) {
     let err = storage.put("not_a_cf", &1u8, &1u8).await.unwrap_err();
-    assert!(matches!(err, StorageError::InvalidColumnFamily(_)));
+    assert!(
+        matches!(err, StorageError::InvalidColumnFamily(_)),
+        "{err:?}"
+    );
 }
 
-pub(crate) async fn check_compare_and_swap<S: Storage>(storage: &S) {
+/// Compare-and-swap succeeds only from the stored value, once.
+pub async fn compare_and_swap<S: Storage>(storage: Arc<S>) {
     let (first, second, third) = (sample("first"), sample("second"), sample("third"));
     let key = Uuid::new_v4();
-    let cf = crate::column_families::CF_REFRESH_TOKENS;
+    let cf = CF_REFRESH_TOKENS;
     let absent = storage.compare_and_swap(cf, &key, &first, &second);
     assert!(!absent.await.unwrap(), "swap on an absent key");
     storage.put(cf, &key, &first).await.unwrap();
     let stale = storage.compare_and_swap(cf, &key, &third, &second);
     assert!(!stale.await.unwrap(), "swap from a value not stored");
-    assert!(storage
-        .compare_and_swap(cf, &key, &first, &second)
-        .await
-        .unwrap());
-    assert_eq!(storage.get(cf, &key).await.unwrap(), Some(second));
+    let swapped = storage.compare_and_swap(cf, &key, &first, &second);
+    assert!(swapped.await.unwrap());
+    let stored: Option<TestData> = storage.get(cf, &key).await.unwrap();
+    assert_eq!(stored, Some(second));
     let replay = storage.compare_and_swap(cf, &key, &first, &third);
     assert!(!replay.await.unwrap(), "second swap from the same value");
 }
 
 /// Racing swaps from one value: exactly one wins.
-pub(crate) async fn check_compare_and_swap_race<S: Storage + 'static>(storage: Arc<S>) {
+pub async fn compare_and_swap_race<S: Storage + 'static>(storage: Arc<S>) {
     let key = Uuid::new_v4();
-    let cf = crate::column_families::CF_REFRESH_TOKENS;
     let start = sample("start");
-    storage.put(cf, &key, &start).await.unwrap();
+    storage.put(CF_REFRESH_TOKENS, &key, &start).await.unwrap();
     let tasks: Vec<_> = (0..8)
         .map(|i| {
             let (storage, start) = (Arc::clone(&storage), start.clone());
             tokio::spawn(async move {
                 let new = sample(&format!("writer-{i}"));
-                storage.compare_and_swap(cf, &key, &start, &new).await
+                storage
+                    .compare_and_swap(CF_REFRESH_TOKENS, &key, &start, &new)
+                    .await
             })
         })
         .collect();
@@ -223,7 +197,7 @@ pub(crate) async fn check_compare_and_swap_race<S: Storage + 'static>(storage: A
 }
 
 /// A batch whose insert finds its key taken applies none of its ops.
-pub(crate) async fn check_batch_insert<S: Storage>(storage: &S) {
+pub async fn batch_insert<S: Storage>(storage: Arc<S>) {
     let claim = format!("email:{}@example.com", Uuid::new_v4());
     let (first, second) = (sample("first"), sample("second"));
     let mut batch = storage.batch();
@@ -246,7 +220,7 @@ pub(crate) async fn check_batch_insert<S: Storage>(storage: &S) {
 }
 
 /// Racing batches inserting one key: exactly one commits.
-pub(crate) async fn check_batch_insert_race<S: Storage + 'static>(storage: Arc<S>) {
+pub async fn batch_insert_race<S: Storage + 'static>(storage: Arc<S>) {
     let claim = format!("email:{}@example.com", Uuid::new_v4());
     let tasks: Vec<_> = (0..8)
         .map(|i| {
@@ -270,74 +244,4 @@ pub(crate) async fn check_batch_insert_race<S: Storage + 'static>(storage: Arc<S
     assert_eq!(winners.len(), 1);
     let owner: Option<Uuid> = storage.get(CF_AUTH_LINKS_BY_METHOD, &claim).await.unwrap();
     assert_eq!(owner, Some(winners[0]));
-}
-
-#[tokio::test]
-async fn memory_batch_insert() {
-    check_batch_insert(&memory_storage().0).await;
-    check_batch_insert_race(Arc::new(memory_storage().0)).await;
-}
-
-#[tokio::test]
-async fn memory_compare_and_swap() {
-    check_compare_and_swap(&memory_storage().0).await;
-    check_compare_and_swap_race(Arc::new(memory_storage().0)).await;
-}
-
-fn memory_storage() -> (EncryptedStorage, Arc<MemoryBackend>) {
-    let backend = Arc::new(MemoryBackend::new());
-    let storage = EncryptedStorage::new(backend.clone(), test_cipher());
-    (storage, backend)
-}
-
-#[tokio::test]
-async fn memory_put_get_exists_delete() {
-    check_put_get_exists_delete(&memory_storage().0).await;
-}
-
-#[tokio::test]
-async fn memory_batch_commit_and_rollback() {
-    check_batch_commit_and_rollback(&memory_storage().0).await;
-}
-
-#[tokio::test]
-async fn memory_prefix_scans() {
-    check_prefix_scans(&memory_storage().0).await;
-}
-
-#[tokio::test]
-async fn memory_hashed_key_families() {
-    check_hashed_key_families(&memory_storage().0).await;
-}
-
-#[tokio::test]
-async fn memory_put_if_absent() {
-    check_put_if_absent(&memory_storage().0).await;
-}
-
-#[tokio::test]
-async fn memory_backend_holds_no_plaintext() {
-    let (storage, backend) = memory_storage();
-    check_backend_holds_no_plaintext(&storage, backend.as_ref()).await;
-}
-
-#[tokio::test]
-async fn memory_unknown_cf_rejected() {
-    check_unknown_cf_rejected(&memory_storage().0).await;
-}
-
-#[tokio::test]
-async fn other_master_key_cannot_read_values() {
-    let backend = Arc::new(MemoryBackend::new());
-    let writer = EncryptedStorage::new(backend.clone(), test_cipher());
-    let data = sample("x");
-    writer.put(CF_IDENTITIES, &data.id, &data).await.unwrap();
-
-    let other = StorageCipher::from_master_key(&[0x43; 32]).unwrap();
-    let reader = EncryptedStorage::new(backend, other);
-    let err = reader
-        .get::<_, TestData>(CF_IDENTITIES, &data.id)
-        .await
-        .unwrap_err();
-    assert!(matches!(err, StorageError::Crypto(_)));
 }

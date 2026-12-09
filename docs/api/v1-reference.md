@@ -548,13 +548,13 @@ List enrolled machines for the authenticated identity.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `machines` | array | List of machine info objects |
+| `machines` | array | Active machines only; a revoked machine is not listed |
 | `machines[].machine_id` | UUID | Machine ID |
 | `machines[].device_name` | string | Human-readable name |
 | `machines[].device_platform` | string | Platform identifier |
 | `machines[].created_at` | string | RFC 3339 timestamp |
 | `machines[].last_used_at` | string | RFC 3339 timestamp or `null` |
-| `machines[].revoked` | boolean | Whether the machine is revoked |
+| `machines[].revoked` | boolean | Whether the machine is revoked; always `false`, since revoked machines are left out |
 
 **Errors:**
 

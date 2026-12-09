@@ -107,6 +107,23 @@ impl Server {
             .await
             .0
     }
+
+    /// IDs of the devices `GET /v1/machines` lists; every listed one must
+    /// report `revoked: false`.
+    async fn listed_machines(&self, token: &str) -> Vec<Uuid> {
+        let (status, body) = self
+            .send(Method::GET, "/v1/machines", None, Some(token))
+            .await;
+        assert_eq!(status, StatusCode::OK, "list machines: {body}");
+        let machines = body["machines"].as_array().cloned().unwrap_or_default();
+        for machine in &machines {
+            assert_eq!(machine["revoked"], false, "listed: {machine}");
+        }
+        machines
+            .iter()
+            .filter_map(|m| m["machine_id"].as_str()?.parse().ok())
+            .collect()
+    }
 }
 
 struct Device {
@@ -230,6 +247,30 @@ async fn a_lost_device_is_revoked_from_another_device() -> TestResult {
     );
     assert!(server.login(phone).await.is_err());
     assert_eq!(server.identity_status(&laptop_token).await, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_device_leaves_the_device_list() -> TestResult {
+    let server = Server::start().await?;
+    let identity = Identity::create(&server).await?;
+    let phone = &identity.first_device;
+    let phone_token = server.login(phone).await?;
+    let laptop = identity.enroll(&server, &phone_token).await?;
+    let mut both = server.listed_machines(&phone_token).await;
+    both.sort();
+    let mut expected = vec![phone.machine_id, laptop.machine_id];
+    expected.sort();
+    assert_eq!(both, expected);
+
+    let (status, response) = server.revoke(laptop.machine_id, &phone_token).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+
+    // GET /v1/machines lists active devices only.
+    assert_eq!(
+        server.listed_machines(&phone_token).await,
+        vec![phone.machine_id]
+    );
     Ok(())
 }
 

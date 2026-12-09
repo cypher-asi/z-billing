@@ -358,54 +358,19 @@ impl Batch for RocksDbBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::encrypted::tests as conformance;
+    use crate::conformance::Fixture;
 
     fn open() -> (RocksDbStorage, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         (RocksDbStorage::open(dir.path()).unwrap(), dir)
     }
 
-    #[tokio::test]
-    async fn rocksdb_put_get_exists_delete() {
-        conformance::check_put_get_exists_delete(&open().0).await;
+    async fn rocksdb_storage() -> Fixture<RocksDbStorage> {
+        let (storage, dir) = open();
+        Fixture::with_guard(Arc::new(storage), dir)
     }
 
-    #[tokio::test]
-    async fn rocksdb_batch_commit_and_rollback() {
-        conformance::check_batch_commit_and_rollback(&open().0).await;
-    }
-
-    #[tokio::test]
-    async fn rocksdb_prefix_scans() {
-        conformance::check_prefix_scans(&open().0).await;
-    }
-
-    #[tokio::test]
-    async fn rocksdb_hashed_key_families_behave_like_plain_ones() {
-        conformance::check_hashed_key_families(&open().0).await;
-    }
-
-    #[tokio::test]
-    async fn rocksdb_put_if_absent() {
-        conformance::check_put_if_absent(&open().0).await;
-    }
-
-    #[tokio::test]
-    async fn rocksdb_compare_and_swap() {
-        conformance::check_compare_and_swap(&open().0).await;
-    }
-
-    #[tokio::test]
-    async fn rocksdb_batch_insert() {
-        let (storage, _dir) = open();
-        conformance::check_batch_insert(&storage).await;
-        conformance::check_batch_insert_race(std::sync::Arc::new(storage)).await;
-    }
-
-    #[tokio::test]
-    async fn rocksdb_unknown_cf_rejected() {
-        conformance::check_unknown_cf_rejected(&open().0).await;
-    }
+    crate::storage_conformance!(conformance, rocksdb_storage);
 
     #[tokio::test]
     async fn rocksdb_opens_the_opaque_login_state_column_family() {
