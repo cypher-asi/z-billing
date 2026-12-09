@@ -208,6 +208,46 @@ impl std::fmt::Display for FreezeReason {
     }
 }
 
+/// Message each freeze approval signs, under
+/// `SignaturePurpose::FreezeApproval`: `"freeze" || identity_id ||
+/// reason || timestamp (u64 big-endian)`. Every approval of one request
+/// signs the same timestamp, which the client chooses and sends.
+pub fn freeze_approval_message(
+    identity_id: Uuid,
+    reason: &FreezeReason,
+    timestamp: u64,
+) -> Vec<u8> {
+    let reason = reason.to_string();
+    let mut message = Vec::with_capacity(6 + 16 + reason.len() + 8);
+    message.extend_from_slice(b"freeze");
+    message.extend_from_slice(identity_id.as_bytes());
+    message.extend_from_slice(reason.as_bytes());
+    message.extend_from_slice(&timestamp.to_be_bytes());
+    message
+}
+
+/// Message each unfreeze approval signs, under
+/// `SignaturePurpose::UnfreezeApproval`: `"unfreeze" || identity_id ||
+/// timestamp (u64 big-endian)`.
+pub fn unfreeze_approval_message(identity_id: Uuid, timestamp: u64) -> Vec<u8> {
+    let mut message = Vec::with_capacity(8 + 16 + 8);
+    message.extend_from_slice(b"unfreeze");
+    message.extend_from_slice(identity_id.as_bytes());
+    message.extend_from_slice(&timestamp.to_be_bytes());
+    message
+}
+
+impl From<IdentityStatus> for zid_policy::IdentityStatus {
+    fn from(status: IdentityStatus) -> Self {
+        match status {
+            IdentityStatus::Active => Self::Active,
+            IdentityStatus::Disabled => Self::Disabled,
+            IdentityStatus::Frozen => Self::Frozen,
+            IdentityStatus::Deleted => Self::Deleted,
+        }
+    }
+}
+
 /// Revocation event type
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

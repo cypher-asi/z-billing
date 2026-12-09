@@ -191,6 +191,43 @@ async fn a_signed_login_is_accepted_once() {
     assert_one_winner(&results, &login);
 }
 
+/// M1 regression: a machine of an identity disabled after it got its
+/// challenge cannot sign in, and the policy engine sees the real status.
+#[tokio::test]
+async fn disabled_identity_cannot_sign_in_with_a_machine() {
+    let service = service(Arc::new(EncryptedStorage::open_test().unwrap()));
+    let login = signed_login(&service).await;
+    let identity_id = service
+        .identity_core
+        .get_machine_key(login.machine_id)
+        .await
+        .unwrap()
+        .identity_id;
+    service
+        .identity_core
+        .disable_identity(identity_id)
+        .await
+        .unwrap();
+
+    let result = service
+        .authenticate_machine(login.clone(), "127.0.0.1".into(), "test".into())
+        .await;
+    assert!(
+        matches!(result, Err(AuthMethodsError::IdentityNotActive { .. })),
+        "{result:?}"
+    );
+    let challenge = service
+        .create_challenge(ChallengeRequest {
+            machine_id: login.machine_id,
+            purpose: None,
+        })
+        .await;
+    assert!(matches!(
+        challenge,
+        Err(AuthMethodsError::IdentityNotActive { .. })
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_copies_of_a_login_have_one_winner() {
     let service = service(Arc::new(EncryptedStorage::open_test().unwrap()));

@@ -9,11 +9,12 @@ use crate::{errors::*, types::*};
 use tracing::{info, warn};
 use uuid::Uuid;
 use zid_crypto::current_timestamp;
-use zid_identity_core::{IdentityCore, IdentityStatus};
+use zid_identity_core::IdentityCore;
 use zid_policy::{Operation, PolicyContext, PolicyEngine, Verdict};
 use zid_storage::column_families::CF_AUTH_LINKS_BY_METHOD;
 use zid_storage::{traits::BatchExt, Storage, StorageError};
 
+use super::identity_status::{ensure_can_sign_in, policy_status};
 use super::{AuthMethodsService, CF_WALLET_CREDENTIALS, CF_WALLET_CREDENTIALS_BY_IDENTITY};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
@@ -112,13 +113,15 @@ where
     ) -> Result<AuthResult> {
         let credential = self.get_wallet_credential(wallet_address).await?;
         let identity = self
-            .check_wallet_identity_status(credential.identity_id)
+            .identity_core
+            .get_identity(credential.identity_id)
             .await?;
+        ensure_can_sign_in(&identity)?;
         let machine_id = self.create_virtual_machine(credential.identity_id).await?;
         let auth_result = self
             .evaluate_wallet_auth_policy(
                 credential.identity_id,
-                identity.identity_id,
+                &identity,
                 machine_id,
                 ip_address,
                 user_agent,
@@ -164,28 +167,15 @@ where
         Ok(credential)
     }
 
-    async fn check_wallet_identity_status(
-        &self,
-        identity_id: Uuid,
-    ) -> Result<zid_identity_core::Identity> {
-        let identity = self.identity_core.get_identity(identity_id).await?;
-        if identity.status == IdentityStatus::Frozen {
-            return Err(AuthMethodsError::IdentityFrozen {
-                identity_id,
-                reason: identity.frozen_reason,
-            });
-        }
-        Ok(identity)
-    }
-
     async fn evaluate_wallet_auth_policy(
         &self,
         identity_id: Uuid,
-        namespace_id: Uuid,
+        identity: &zid_identity_core::Identity,
         machine_id: Uuid,
         ip_address: String,
         user_agent: String,
     ) -> Result<AuthResult> {
+        let namespace_id = identity.identity_id;
         let reputation_score = self.policy.get_reputation(identity_id).await.unwrap_or(50);
         let decision = self
             .policy
@@ -201,8 +191,7 @@ where
                 timestamp: current_timestamp(),
                 reputation_score,
                 recent_failed_attempts: 0,
-                // Entity states checked separately in auth flow
-                identity_status: None,
+                identity_status: policy_status(identity),
                 machine_revoked: None,
                 machine_capabilities: None,
                 namespace_active: None,

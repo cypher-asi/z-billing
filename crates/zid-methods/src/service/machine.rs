@@ -4,10 +4,11 @@ use crate::{challenge::*, errors::*, types::*};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 use zid_crypto::{current_timestamp, verify_machine_signature, SignaturePurpose};
-use zid_identity_core::{IdentityCore, IdentityStatus};
+use zid_identity_core::IdentityCore;
 use zid_policy::{Operation, PolicyContext, PolicyEngine, Verdict};
 use zid_storage::Storage;
 
+use super::identity_status::{ensure_can_sign_in, policy_status};
 use super::{AuthMethodsService, CF_CHALLENGES, CF_USED_NONCES};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
@@ -39,15 +40,8 @@ where
             return Err(AuthMethodsError::MachineRevoked(request.machine_id));
         }
 
-        // Check identity not frozen
         let identity = self.identity_core.get_identity(machine.identity_id).await?;
-
-        if identity.status == IdentityStatus::Frozen {
-            return Err(AuthMethodsError::IdentityFrozen {
-                identity_id: identity.identity_id,
-                reason: identity.frozen_reason,
-            });
-        }
+        ensure_can_sign_in(&identity)?;
 
         // Generate challenge
         let challenge = generate_challenge(request.machine_id, request.purpose);
@@ -90,8 +84,9 @@ where
         // Step 2: Get machine key and verify it's active
         let machine = self.check_machine_active(response.machine_id).await?;
 
-        // Step 3: Check identity frozen status
-        let _identity = self.check_identity_not_frozen(machine.identity_id).await?;
+        // Step 3: Only an active identity may sign in
+        let identity = self.identity_core.get_identity(machine.identity_id).await?;
+        ensure_can_sign_in(&identity)?;
 
         // Step 4: Verify signature
         self.verify_challenge_signature(&machine, &challenge, &response)?;
@@ -117,8 +112,7 @@ where
                 timestamp: current_timestamp(),
                 reputation_score,
                 recent_failed_attempts: 0,
-                // Entity states checked separately in auth flow
-                identity_status: None,
+                identity_status: policy_status(&identity),
                 machine_revoked: None,
                 machine_capabilities: None,
                 namespace_active: None,
@@ -239,23 +233,6 @@ where
         }
 
         Ok(machine)
-    }
-
-    /// Check that identity is not frozen (helper for authenticate_machine).
-    async fn check_identity_not_frozen(
-        &self,
-        identity_id: Uuid,
-    ) -> Result<zid_identity_core::Identity> {
-        let identity = self.identity_core.get_identity(identity_id).await?;
-
-        if identity.status == IdentityStatus::Frozen {
-            return Err(AuthMethodsError::IdentityFrozen {
-                identity_id: identity.identity_id,
-                reason: identity.frozen_reason,
-            });
-        }
-
-        Ok(identity)
     }
 
     /// Verify challenge signature (helper for authenticate_machine).

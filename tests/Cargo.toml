@@ -143,3 +143,8 @@ harness = true
 name = "client_ip_limits"
 path = "integration/client_ip_limits.rs"
 harness = true
+
+[[test]]
+name = "identity_status"
+path = "integration/identity_status.rs"
+harness = true

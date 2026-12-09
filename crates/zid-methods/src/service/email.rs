@@ -6,10 +6,11 @@ use uuid::Uuid;
 use zid_crypto::{
     current_timestamp, OpaqueLoginState, ZeroAuthOpaque, OPAQUE_LOGIN_STATE_TTL_SECS,
 };
-use zid_identity_core::{IdentityCore, IdentityStatus};
+use zid_identity_core::IdentityCore;
 use zid_policy::{Operation, PolicyContext, PolicyEngine, Verdict};
 use zid_storage::Storage;
 
+use super::identity_status::{ensure_can_sign_in, policy_status};
 use super::login_limits::LoginGate;
 use super::{AuthMethodsService, CF_AUTH_CREDENTIALS, CF_OPAQUE_LOGIN_STATE};
 
@@ -89,7 +90,11 @@ where
         let credential = self
             .finish_opaque_login(request.login_state_id, &request.credential_finalization)
             .await?;
-        let identity = self.check_identity_status_opaque(&credential).await?;
+        let identity = self
+            .identity_core
+            .get_identity(credential.identity_id)
+            .await?;
+        ensure_can_sign_in(&identity)?;
 
         // A password proves no device key, so the session is always on the
         // login virtual machine; never on a device the caller merely names.
@@ -99,7 +104,7 @@ where
         let auth_result = self
             .evaluate_email_auth_policy(
                 credential.identity_id,
-                identity.identity_id,
+                &identity,
                 machine_id,
                 ip_address,
                 user_agent,
@@ -218,36 +223,18 @@ where
     // Auth-flow helpers
     // ========================================================================
 
-    async fn check_identity_status_opaque(
-        &self,
-        credential: &EmailCredential,
-    ) -> Result<zid_identity_core::Identity> {
-        let identity = self
-            .identity_core
-            .get_identity(credential.identity_id)
-            .await?;
-
-        if identity.status == IdentityStatus::Frozen {
-            return Err(AuthMethodsError::IdentityFrozen {
-                identity_id: identity.identity_id,
-                reason: identity.frozen_reason,
-            });
-        }
-
-        Ok(identity)
-    }
-
     /// Evaluate policy for email authentication.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn evaluate_email_auth_policy(
         &self,
         identity_id: Uuid,
-        namespace_id: Uuid,
+        identity: &zid_identity_core::Identity,
         machine_id: Uuid,
         ip_address: String,
         user_agent: String,
         warning: Option<String>,
     ) -> Result<AuthResult> {
+        let namespace_id = identity.identity_id;
         let reputation_score = self.policy.get_reputation(identity_id).await.unwrap_or(50);
 
         let decision = self
@@ -264,7 +251,7 @@ where
                 timestamp: current_timestamp(),
                 reputation_score,
                 recent_failed_attempts: 0,
-                identity_status: None,
+                identity_status: policy_status(identity),
                 machine_revoked: None,
                 machine_capabilities: None,
                 namespace_active: None,

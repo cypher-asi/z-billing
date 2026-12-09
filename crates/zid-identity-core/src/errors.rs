@@ -69,6 +69,15 @@ pub enum IdentityCoreError {
     #[error("Approval expired")]
     ApprovalExpired,
 
+    /// Approval timestamp too far in the future
+    #[error("Approval timestamp is in the future")]
+    ApprovalNotYetValid,
+
+    /// A ceremony request (same identity, kind and timestamp) was already
+    /// accepted once
+    #[error("Ceremony request already used: {0}")]
+    CeremonyReplayed(Uuid),
+
     /// Invalid approval signature
     #[error("Invalid approval signature")]
     InvalidApprovalSignature,

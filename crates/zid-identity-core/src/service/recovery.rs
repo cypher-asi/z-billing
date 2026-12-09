@@ -12,7 +12,8 @@
 //!
 //! # Invariants
 //!
-//! - Only self-sovereign, active identities can be recovered.
+//! - Only self-sovereign identities that are active or frozen can be
+//!   recovered; recovery keeps a freeze in place.
 //! - The timestamp must be within [`RECOVERY_MAX_SKEW_SECS`] of server time.
 //! - Each nonce is accepted once, across every server instance: it is
 //!   claimed in `used_nonces` with [`Storage::put_if_absent`], which the
@@ -84,8 +85,10 @@ where
             ));
         }
         match identity.status {
-            IdentityStatus::Active => Ok(()),
-            IdentityStatus::Frozen => Err(IdentityCoreError::IdentityFrozen(identity.identity_id)),
+            // A frozen identity may recover, and stays frozen: otherwise one
+            // whose devices are lost or stolen could never be unfrozen (see
+            // `ceremonies.rs`). The recovered machine approves the unfreeze.
+            IdentityStatus::Active | IdentityStatus::Frozen => Ok(()),
             status => Err(IdentityCoreError::IdentityNotActive {
                 status,
                 reason: "Cannot recover a non-active identity".to_string(),

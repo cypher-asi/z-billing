@@ -29,6 +29,7 @@ mod email_tokens;
 #[cfg(test)]
 mod hidden_credential_tests;
 mod identity_creation;
+mod identity_status;
 mod login_limits;
 mod machine;
 #[cfg(test)]

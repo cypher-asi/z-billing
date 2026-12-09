@@ -99,30 +99,46 @@ pub fn parse_oauth_provider(provider_str: &str) -> Result<OAuthProvider, ApiErro
     }
 }
 
+/// Most approvals one ceremony request may carry.
+const MAX_APPROVALS: usize = 16;
+
 /// Parse approval signatures into Approval structs.
 ///
-/// Validates that the number of machine IDs matches the number of signatures.
+/// Every approval of a request signs the same client-chosen `timestamp`
+/// (it is part of the signed message), so it is required whenever there are
+/// approvals. The number of machine IDs must match the number of signatures.
 pub fn parse_approvals(
     machine_ids: &[Uuid],
     signatures: &[String],
+    timestamp: Option<u64>,
 ) -> Result<Vec<Approval>, ApiError> {
     if machine_ids.len() != signatures.len() {
         return Err(ApiError::InvalidRequest(
             "Number of approvers must match number of signatures".to_string(),
         ));
     }
+    if machine_ids.len() > MAX_APPROVALS {
+        return Err(ApiError::InvalidRequest(format!(
+            "At most {MAX_APPROVALS} approvals are accepted"
+        )));
+    }
+    if machine_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let timestamp = timestamp.ok_or_else(|| {
+        ApiError::InvalidRequest("approval_timestamp is required with approvals".to_string())
+    })?;
 
-    signatures
+    machine_ids
         .iter()
-        .enumerate()
-        .map(|(i, sig_hex)| {
-            let signature_bytes = hex::decode(sig_hex)
+        .zip(signatures)
+        .map(|(machine_id, sig_hex)| {
+            let signature = hex::decode(sig_hex)
                 .map_err(|_| ApiError::InvalidRequest("Invalid hex encoding".to_string()))?;
-
             Ok(Approval {
-                machine_id: machine_ids[i],
-                signature: signature_bytes,
-                timestamp: chrono::Utc::now().timestamp() as u64,
+                machine_id: *machine_id,
+                signature,
+                timestamp,
             })
         })
         .collect()

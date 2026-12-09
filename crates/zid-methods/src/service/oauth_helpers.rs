@@ -3,10 +3,11 @@
 use crate::{errors::*, oauth::*, types::*};
 use uuid::Uuid;
 use zid_crypto::current_timestamp;
-use zid_identity_core::{Identity, IdentityCore, IdentityStatus};
+use zid_identity_core::{Identity, IdentityCore};
 use zid_policy::{Operation, PolicyContext, PolicyEngine};
 use zid_storage::Storage;
 
+use super::identity_status::{ensure_can_sign_in, policy_status};
 use super::AuthMethodsService;
 
 impl<I, P, S> AuthMethodsService<I, P, S>
@@ -17,13 +18,7 @@ where
 {
     pub(super) async fn load_active_identity(&self, identity_id: Uuid) -> Result<Identity> {
         let identity = self.identity_core.get_identity(identity_id).await?;
-        if identity.status == IdentityStatus::Frozen {
-            return Err(AuthMethodsError::IdentityFrozen {
-                identity_id,
-                reason: identity.frozen_reason,
-            });
-        }
-
+        ensure_can_sign_in(&identity)?;
         Ok(identity)
     }
 
@@ -48,8 +43,7 @@ where
             timestamp: current_timestamp(),
             reputation_score,
             recent_failed_attempts: 0,
-            // Entity states checked separately in auth flow
-            identity_status: None,
+            identity_status: policy_status(identity),
             machine_revoked: None,
             machine_capabilities: None,
             namespace_active: None,

@@ -134,6 +134,15 @@ where
         approvals: &[Approval],
         active_machines: &[MachineKey],
     ) -> Result<()> {
+        // Each approval must come from a different machine, or one machine
+        // could meet a two-approval threshold alone.
+        let mut approvers = std::collections::HashSet::with_capacity(approvals.len());
+        for approval in approvals {
+            if !approvers.insert(approval.machine_id) {
+                return Err(IdentityCoreError::DuplicateApproval(approval.machine_id));
+            }
+        }
+
         for approval in approvals {
             let machine = active_machines
                 .iter()
@@ -148,15 +157,28 @@ where
             )
             .map_err(|_| IdentityCoreError::InvalidApprovalSignature)?;
 
-            const APPROVAL_EXPIRY_SECONDS: u64 = 900;
-            let current_time = current_timestamp();
-            if current_time > approval.timestamp + APPROVAL_EXPIRY_SECONDS {
-                return Err(IdentityCoreError::ApprovalExpired);
-            }
+            check_approval_timestamp(approval.timestamp, current_timestamp())?;
         }
 
         Ok(())
     }
+}
+
+/// How long an approval stays valid after its timestamp, in seconds.
+pub const APPROVAL_EXPIRY_SECS: u64 = 900;
+
+/// How far in the future an approval timestamp may be, in seconds (clock
+/// skew). Without a bound a future-dated approval would never expire.
+pub const APPROVAL_MAX_FUTURE_SKEW_SECS: u64 = 300;
+
+fn check_approval_timestamp(timestamp: u64, now: u64) -> Result<()> {
+    if now > timestamp.saturating_add(APPROVAL_EXPIRY_SECS) {
+        return Err(IdentityCoreError::ApprovalExpired);
+    }
+    if timestamp > now.saturating_add(APPROVAL_MAX_FUTURE_SKEW_SECS) {
+        return Err(IdentityCoreError::ApprovalNotYetValid);
+    }
+    Ok(())
 }
 
 #[async_trait]
