@@ -142,9 +142,22 @@ cat > .vercel/project.json <<'JSON'
 }
 JSON
 
+# The commit GET /health reports (`commit`), compiled into the binary from
+# ZPAY_GIT_COMMIT. Defaults to the checked-out commit, which in CI is the
+# commit under test; scripts/check-deploy-drift.py compares it with the newest
+# green commit on main. A full 40-character SHA is required.
+commit="${ZPAY_GIT_COMMIT:-}"
+if [ -z "$commit" ]; then
+  commit="$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null)" ||
+    fail "cannot read the current commit; build from a git checkout or set ZPAY_GIT_COMMIT to its full SHA"
+fi
+commit="$(printf '%s' "$commit" | tr 'A-F' 'a-f')"
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || fail "ZPAY_GIT_COMMIT must be a full 40-character commit SHA, got '$commit'"
+echo "commit: $commit"
+
 # The build must not see deploy credentials or link to the real project.
 env -u VERCEL_TOKEN -u VERCEL_ORG_ID -u VERCEL_PROJECT_ID \
-  VERCEL_TELEMETRY_DISABLED=1 \
+  VERCEL_TELEMETRY_DISABLED=1 ZPAY_GIT_COMMIT="$commit" \
   "$vercel_cli" build --prod --yes
 
 out=.vercel/output
@@ -228,4 +241,10 @@ if [ "$newest" != "$max_glibc" ]; then
   fail "$binary needs glibc $needed; Vercel's runtime is checked against $max_glibc"
 fi
 echo "glibc: needs at most $needed (limit $max_glibc)"
+
+# /health must report the commit; a builder that dropped ZPAY_GIT_COMMIT on
+# the way to cargo would leave it null in production.
+grep -q --fixed-strings "$commit" "$binary" ||
+  fail "$binary does not contain commit $commit; ZPAY_GIT_COMMIT did not reach the Rust build"
+echo "commit: $commit compiled into $binary"
 echo "prebuilt output ready in $out"

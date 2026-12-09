@@ -73,7 +73,12 @@ def exercise(port, secret, token, receipts):
             expect(response.status, status)
             return response.read()
 
-    expect(json.loads(request('GET', '/health', 200))['status'], 'ok')
+    health = json.loads(request('GET', '/health', 200))
+    expect(health['status'], 'ok')
+    # null for a local build; the full commit SHA for a production build.
+    commit = health['commit']
+    if commit is not None and not (len(commit) == 40 and set(commit) <= set('0123456789abcdef')):
+        raise RuntimeError(f'/health commit must be null or a full lowercase SHA, got {commit!r}')
     request('GET', '/bridge-path-does-not-exist', 404)
     disabled = request('POST', '/internal/wilder-packs/run-scheduler', 503,
                        headers={'X-Internal-Token': token})
@@ -95,6 +100,7 @@ def exercise(port, secret, token, receipts):
     expect(receipts(), 'evt_bridge|stripe')
     expect(deliver(body, 200), {'received': True})
     expect(receipts(), 'evt_bridge|stripe')
+    return commit
 
 
 def smoke(tmp):
@@ -145,10 +151,10 @@ def smoke(tmp):
                 return (len(listeners) == 1 and listeners[0].split()[3] == f'127.0.0.1:{port}'
                         and f'pid={bridge.pid},' in listeners[0])
             wait_for(bridge, bridge_ready)
-            exercise(port, secret, token, lambda: run(*psql, '-c',
-                     'SELECT event_id, source FROM processed_webhooks'))
+            commit = exercise(port, secret, token, lambda: run(*psql, '-c',
+                              'SELECT event_id, source FROM processed_webhooks'))
             expect(bridge.poll(), None)
-            print(f'PASS: billing pid {bridge.pid} on 127.0.0.1:{port}; health 200, missing 404, '
+            print(f'PASS: billing pid {bridge.pid} on 127.0.0.1:{port}; health 200 (commit {commit}), missing 404, '
                   'scheduler disabled 503; signed 200, modified signature 400, replay 200; one stripe receipt')
 
 
