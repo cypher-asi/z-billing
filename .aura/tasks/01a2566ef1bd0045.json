@@ -1,0 +1,11 @@
+{
+  "id": "01a2566ef1bd0045",
+  "title": "COO9: Where SERVICE_API_KEY comes from",
+  "state": "closed",
+  "agent_id": "dc405d1c78e029fbeffc849d0b41e85cb091c218b9cf594123522ffb2aa1a65e",
+  "agent_name": "explorer #180",
+  "items": [],
+  "summary": "`SERVICE_API_KEY` is not issued by anyone: it is a single shared secret that zpay compares against the `X-API-Key` header. The repo holds no value for it and no pointer to one, so the user either reuses the key aura-router already sends or makes up a new one and sets it on both sides.",
+  "updated_ms": 1796746478413,
+  "created_ms": 1796746441149
+}

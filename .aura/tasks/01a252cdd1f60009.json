@@ -1,0 +1,37 @@
+{
+  "id": "01a252cdd1f60009",
+  "title": "COO9: Ship saved PostgreSQL CI patch",
+  "state": "completed",
+  "agent_id": "69ca057bd02481e6d73e2cdf6f1b1e5c6ee37b3de8e4e87dd90860dc949e4c6c",
+  "agent_name": "engineer #109",
+  "plan": ".aura/plans/ship-saved-postgresql-ci-workflow_42ec4e9b.plan.md",
+  "items": [
+    {
+      "id": "find",
+      "content": "Locate and inspect the saved patch and deletion list.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "apply",
+      "content": "Apply and verify the saved changes on current main.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "ship",
+      "content": "Attempt shipment and report GitHub's exact permission denial.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "`git_ship` retried the push of `66eba94`. GitHub rejected it: `refusing to allow a GitHub App to create or update workflow `.github/workflows/postgres-tests.yml` without `workflows` permission`.",
+  "updated_ms": 1796685613540,
+  "created_ms": 1796685550070
+}

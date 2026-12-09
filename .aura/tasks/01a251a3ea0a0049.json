@@ -1,0 +1,11 @@
+{
+  "id": "01a251a3ea0a0049",
+  "title": "COO9: Update the existing Aura project name and repository binding",
+  "state": "closed",
+  "agent_id": "10b705a71a5f4fc1f6af2c27d648264867188e33d97701a767f9a76393a60fec",
+  "agent_name": "engineer #77",
+  "items": [],
+  "summary": "**Project name:** The rename from `z-billing` to `zpay` was not confirmed. Aura returned HTTP 404 for both the update and the verification read.",
+  "updated_ms": 1796666041712,
+  "created_ms": 1796666026506
+}

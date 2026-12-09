@@ -1,0 +1,423 @@
+{
+  "id": "01a25676a347004b",
+  "title": "let's call it ZPAY_API_KEY",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [
+    {
+      "id": "render-test",
+      "content": "Superseded: do not deploy z-billing to Render.",
+      "state": "cancelled",
+      "assignee": "ENG56"
+    },
+    {
+      "id": "push-main",
+      "content": "Verify PR #14 lands on origin/master and confirm the remote SHA",
+      "state": "completed",
+      "assignee": "ENG59",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "repair",
+      "content": "Fix the account-test 401s on a fresh branch, verify the suite and ship to master",
+      "state": "completed",
+      "assignee": "RUS641",
+      "proof": {
+        "kind": "landed",
+        "merge": "52fc3c470d7bb951e18c8ef7a08a3f1af1111db7"
+      }
+    },
+    {
+      "id": "reference",
+      "content": "Verify the archive and document the billing contract",
+      "state": "completed",
+      "assignee": "EXP148",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "port",
+      "content": "Finish the Rust compatibility port and tests using verified contracts; identify any remaining reference gaps.",
+      "state": "completed",
+      "assignee": "RUS649",
+      "proof": {
+        "kind": "landed",
+        "merge": "c17226d9562c2d10da39977e01af4bab435357dc"
+      }
+    },
+    {
+      "id": "review",
+      "content": "Review the port against the reference and verify the test results",
+      "state": "completed",
+      "assignee": "REV80",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "config",
+      "content": "Identify operator configuration for Stripe, Render and dependencies from source; distinguish staging and production.",
+      "state": "completed",
+      "assignee": "EXP149",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "handoff",
+      "content": "Mount the original ZIP in the cloud checkout (unavailable; verify remaining contracts against the local archive instead).",
+      "state": "cancelled",
+      "assignee": "EXP148",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "vercel",
+      "content": "Update onboarding plan for Vercel as the Rust runtime host; verify runtime fit and connection status.",
+      "state": "completed",
+      "assignee": "ENG67",
+      "proof": {
+        "kind": "shipped",
+        "branches": [
+          "aura/engineer-146770b6"
+        ]
+      }
+    },
+    {
+      "id": "vercel-test",
+      "content": "Vercel sandbox deployment superseded by Render target",
+      "state": "cancelled"
+    },
+    {
+      "id": "replay",
+      "content": "Fix duplicate event handling and verify with isolated PostgreSQL",
+      "state": "completed",
+      "assignee": "RUS649",
+      "proof": {
+        "kind": "landed",
+        "merge": "da66585f44f7b91236b839f867066df32abc6261"
+      }
+    },
+    {
+      "id": "adapter",
+      "content": "Verify the offline build and signed webhook handling on the landed SHA",
+      "state": "completed",
+      "assignee": "ENG67",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "gate",
+      "content": "Re-review merged fixes once both are ready",
+      "state": "completed",
+      "assignee": "REV83",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "land-adapter",
+      "content": "Land the billing adapter PR #30.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "repo-access",
+      "content": "Retry repository mapping and workflow-access checks",
+      "state": "completed",
+      "assignee": "ENG75",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "ship-ci",
+      "content": "Land PR/main CI and manually gated production deployment",
+      "state": "completed",
+      "assignee": "ENG87",
+      "proof": {
+        "kind": "shipped",
+        "branches": [
+          "aura/ci-vercel-sandbox-workflow-b104afa7"
+        ]
+      }
+    },
+    {
+      "id": "env-check",
+      "content": "Verify sandbox environment and isolation without deploying",
+      "state": "completed",
+      "assignee": "EXP154",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "sandbox-confirm",
+      "content": "Confirm the Vercel sandbox target before deploy is enabled: zpay-vercel-production-env holds sandbox-only credentials, separate non-production database, Stripe test-mode keys, Git deploys off",
+      "state": "cancelled"
+    },
+    {
+      "id": "prod-fixes",
+      "content": "Fix REV83's pre-production findings: atomic native webhook idempotency (no duplicate invoice.paid credits) with a concurrent test, logging in api/billing.rs, .vercelignore",
+      "state": "completed",
+      "assignee": "RUS676",
+      "proof": {
+        "kind": "shipped",
+        "branches": [
+          "aura/rust-engineer-004d1d47",
+          "aura/vercel-function-logging-004d1d47",
+          "aura/atomic-native-stripe-webhooks-004d1d47"
+        ]
+      }
+    },
+    {
+      "id": "prod-fixes-review",
+      "content": "Review the pre-production fixes once landed",
+      "state": "completed",
+      "assignee": "REV87",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "actions-check",
+      "content": "Verify GitHub Actions CI and production dispatch prerequisites without deploying",
+      "state": "completed",
+      "assignee": "ENG98",
+      "proof": {
+        "kind": "landed",
+        "merge": "16a26943d669168670f6221bffa67101b8806ad7"
+      }
+    },
+    {
+      "id": "prod-dispatch",
+      "content": "Dispatch reviewed main through production Actions workflow after green CI; verify run and read-only health check",
+      "state": "cancelled"
+    },
+    {
+      "id": "local-sync",
+      "content": "Confirm primary checkout sync after successful stash and fast-forward",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "queue-cloud",
+      "content": "Move the #zpay merge queue runner from this computer back to a cloud runner",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "vercel-autodeploy-off",
+      "content": "Turn off Vercel Git auto-deploy for zpay in the Vercel dashboard and report what production deployments already exist",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "vercel-git-guard",
+      "content": "Ship the Vercel fix's ten non-workflow files, with its ci.yml change saved as a patch under docs/ci/ next to the Postgres one",
+      "state": "completed",
+      "assignee": "EXP178",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "vercel-existing-deploys",
+      "content": "Check the Vercel Deployments page for any earlier Production deployment that built successfully (it would carry the pre-fix webhook code)",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "monthly-double-grant",
+      "content": "Fix the monthly allowance being granted twice at renewal (the lazy monthly grant plus invoice.paid subscription_cycle), per REV87 item 1",
+      "state": "completed",
+      "assignee": "RUS694",
+      "proof": {
+        "kind": "landed",
+        "merge": "171fbb1f24cd3cca3b867846b9dbf50484d8c0df"
+      }
+    },
+    {
+      "id": "put-account-overwrite",
+      "content": "Stop put_account full-row writes from overwriting balance and lifetime totals (lazy grants, auto-refill, subscription setup), per REV87 item 2",
+      "state": "completed",
+      "assignee": "RUS695",
+      "proof": {
+        "kind": "landed",
+        "merge": "aa10f6b1a492de3325bae6d4c6accd42a750fede"
+      }
+    },
+    {
+      "id": "db-tests-ci",
+      "content": "Real concurrent HTTP test for the q26 event claim, and a CI step that runs the #[ignore] PostgreSQL tests, per REV87 item 3",
+      "state": "completed",
+      "assignee": "RUS696",
+      "proof": {
+        "kind": "landed",
+        "merge": "b04f34fb8edd89d5592f2e483791cda2a297790b"
+      }
+    },
+    {
+      "id": "env-branch-policy",
+      "content": "With the GitHub login already on this computer: restrict zpay-vercel-production-env to the main branch and set the VERCEL_PRODUCTION_URL variable the patched deploy job requires; read both back",
+      "state": "completed",
+      "assignee": "ENG112",
+      "proof": {
+        "kind": "landed",
+        "merge": "1c9b3ab48ca95b27a77df1d53300c3b9a014cbda"
+      }
+    },
+    {
+      "id": "prod-db-migrations",
+      "content": "Establish whether the production database has every migration main expects; it could not be read by the inspection (DATABASE_URL is write-only in Vercel), so ENG114 reports what the first deploy shows and what the user would have to supply if it stays unknown (needs you: Run `sqlx migrate run --source crates/z-billing-store/migrations` with DATABASE_URL set to the production database (it applies only what is missing), or confirm the database is already migrated. Nobody else can: the URL is a Sensitive variable Vercel never returns.)",
+      "state": "closed"
+    },
+    {
+      "id": "prod-secrets",
+      "content": "Confirm by name that VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID are on GitHub where the deploy job can read them (the user says they already are)",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "ci-pg-workflow",
+      "content": "Apply both saved workflow patches (Postgres CI and Vercel ci.yml) from docs/ci/ on a branch pushed with the user's own git login from this computer, open the PR and report its checks",
+      "state": "completed",
+      "assignee": "ENG111",
+      "proof": {
+        "kind": "shipped",
+        "branches": [
+          "aura/engineer-c475db95",
+          "land-ci-workflows"
+        ]
+      }
+    },
+    {
+      "id": "flaky-customer-test",
+      "content": "Investigate the one-off failure of compat::customers::tests::concurrent_requests_share_one_customer against a just-started Postgres: real race (duplicate Stripe customer) or test setup issue; fix",
+      "state": "completed",
+      "assignee": "RUS697",
+      "proof": {
+        "kind": "shipped",
+        "branches": [
+          "aura/flaky-concurrent-customer-test-2-rus697"
+        ]
+      }
+    },
+    {
+      "id": "local-sync-fix",
+      "content": "Set aside the two edited .aura/tasks files in the user's checkout, keeping them recoverable, so local main can fast-forward (needs you: Run the one revert command for the two .aura/tasks files in /home/n3o/code/zpay; members are refused writes to that working tree. The edits are kept at refs/kept/main-task-edits-20261207.)",
+      "state": "closed",
+      "assignee": "ENG116"
+    },
+    {
+      "id": "access-survey",
+      "content": "Find out which of the user-only items (Vercel deployments, environment branch rule and secrets, production migrations, local checkout edits) a member on this computer can check or do with access already on it, and do the read-only checks",
+      "state": "completed",
+      "assignee": "EXP179",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "vercel-inspect-workflow",
+      "content": "Read-only, manually dispatched Actions workflow that uses the environment's Vercel secrets to report Production deployments (state, commit), the project's Git and Root Directory settings, and which migrations the production database has",
+      "state": "completed",
+      "assignee": "ENG114",
+      "proof": {
+        "kind": "shipped",
+        "branches": [
+          "aura/vercel-production-inspection-eng114",
+          "aura/inspection-follow-up-eng114",
+          "aura/auto-deploy-main-eng114",
+          "aura/mask-deployment-host-eng114",
+          "aura/migration-note-wording-eng114"
+        ]
+      }
+    },
+    {
+      "id": "auto-deploy",
+      "content": "Deploy to Vercel production automatically for every commit that lands on main and passes CI; verify the first automatic deploy and its health check",
+      "state": "completed",
+      "assignee": "ENG114",
+      "proof": {
+        "kind": "shipped",
+        "branches": [
+          "aura/vercel-production-inspection-eng114",
+          "aura/inspection-follow-up-eng114",
+          "aura/auto-deploy-main-eng114",
+          "aura/mask-deployment-host-eng114",
+          "aura/migration-note-wording-eng114"
+        ]
+      }
+    },
+    {
+      "id": "service-api-key",
+      "content": "Set SERVICE_API_KEY on the Vercel project (Production) so the usage and grant endpoints stop answering 401, then release again (needs you: Copy the value of `Z_BILLING_API_KEY` from aura-router's Render service (Environment), not `INTERNAL_SERVICE_TOKEN`, and set it in Vercel → Project → Settings → Environment Variables (Production). Name it `SERVICE_API_KEY` now, or `ZPAY_API_KEY` once the rename has landed (both names will be read). The next merge to main, or a manual re-release, picks it up.)",
+      "state": "closed"
+    },
+    {
+      "id": "service-api-key-source",
+      "content": "Find out from the code and docs where SERVICE_API_KEY's value comes from: a secret the user generates, or one that must match what calling services already send",
+      "state": "completed",
+      "assignee": "EXP180",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "aura-router-key-name",
+      "content": "Find out which aura-router setting holds the key it sends to zpay as X-API-Key, and whether that is INTERNAL_SERVICE_TOKEN",
+      "state": "completed",
+      "assignee": "EXP181",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "zpay-api-key-rename",
+      "content": "Rename zpay's service key setting to ZPAY_API_KEY, keeping SERVICE_API_KEY as a fallback, and bring the live test and current docs in line",
+      "state": "completed",
+      "assignee": "RUS710",
+      "proof": {
+        "kind": "shipped",
+        "branches": [
+          "aura/rename-service-key-setting-to-zpay-api-k-rus710"
+        ]
+      }
+    }
+  ],
+  "summary": "The rename is landing on main now, as PR #52 in the merge queue. I'll keep RUS710 around until the merge is confirmed, in case the queue sends anything back.",
+  "updated_ms": 1796747303663,
+  "created_ms": 1796746945351
+}

@@ -1,0 +1,11 @@
+{
+  "id": "01a251a2fb130045",
+  "title": "COO9: Find the admin-side GitHub reconnect procedure",
+  "state": "closed",
+  "agent_id": "ec396a9e141e1f7a526ae8c8dc20de47948fbe5b27f436ec1946da02a152e2c5",
+  "agent_name": "explorer #155",
+  "items": [],
+  "summary": "I found no documented Aura admin UI path or command for reconnecting background GitHub checkpoints in the project README, `docs/`, or installed man pages. The local execution policy blocked `aura --help`, so I could not verify whether the CLI offers a reconnect command. I did not inspect credentials, change settings, or touch ENG75.",
+  "updated_ms": 1796665983207,
+  "created_ms": 1796665965331
+}

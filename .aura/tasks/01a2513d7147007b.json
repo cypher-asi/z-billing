@@ -1,0 +1,36 @@
+{
+  "id": "01a2513d7147007b",
+  "title": "COO9: Verify Rust test deployment settings",
+  "state": "completed",
+  "agent_id": "94a294c5316f6221aa60d25762275de91a387f3e74014f9e39e84c6f750646c2",
+  "agent_name": "explorer #150",
+  "items": [
+    {
+      "id": "a",
+      "content": "Identify main revision and boot settings",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "b",
+      "content": "Trace deployment and purchase requirements",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "c",
+      "content": "Report verified checklist and gaps",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "Verified remote `main` at `23e7844`: the default Rust service needs only a reachable, migration-capable `DATABASE_URL` to boot. A green `/health` does not prove a credit purchase works; the acceptance check is a paid test checkout that credits the intended account exactly once.",
+  "updated_ms": 1796659379454,
+  "created_ms": 1796659310919
+}

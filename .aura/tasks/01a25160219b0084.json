@@ -1,0 +1,11 @@
+{
+  "id": "01a25160219b0084",
+  "title": "COO9: Verify runtime environment variables",
+  "state": "closed",
+  "agent_id": "27482791f7ae85e8df062d0b3a04e3acdda5421953cbcd035979f1857feac372",
+  "agent_name": "explorer #151",
+  "items": [],
+  "summary": "Verified `origin/main` at `488ddb9` against the remote. **`DATABASE_URL` is the only required environment variable for a default build to start.** For a Stripe webhook test, the planned Render service also needs `STRIPE_API_KEY` and its **own** `STRIPE_WEBHOOK_SECRET`; Vercel settings do not propagate to Render.",
+  "updated_ms": 1796661669554,
+  "created_ms": 1796661584283
+}

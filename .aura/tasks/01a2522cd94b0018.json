@@ -1,0 +1,11 @@
+{
+  "id": "01a2522cd94b0018",
+  "title": "let's take all inactive/idle tasks and either archive or move to cloud vms to finish them",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "I archived the five idle members: ENG67, ENG87, REV83, ENG97 and ENG98. All their work was already saved, so nothing was lost.",
+  "updated_ms": 1796675017024,
+  "created_ms": 1796675000651
+}

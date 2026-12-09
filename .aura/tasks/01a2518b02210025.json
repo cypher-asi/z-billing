@@ -1,0 +1,138 @@
+{
+  "id": "01a2518b02210025",
+  "title": "github actons should be configured here. How do we set it up so that main deployments automatically push to vercel? htt…",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [
+    {
+      "id": "render-test",
+      "content": "Superseded: do not deploy z-billing to Render.",
+      "state": "cancelled",
+      "assignee": "ENG56"
+    },
+    {
+      "id": "push-main",
+      "content": "Verify PR #14 lands on origin/master and confirm the remote SHA",
+      "state": "completed",
+      "assignee": "ENG59",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "repair",
+      "content": "Fix the account-test 401s on a fresh branch, verify the suite and ship to master",
+      "state": "completed",
+      "assignee": "RUS641",
+      "proof": {
+        "kind": "landed",
+        "merge": "52fc3c470d7bb951e18c8ef7a08a3f1af1111db7"
+      }
+    },
+    {
+      "id": "reference",
+      "content": "Verify the archive and document the billing contract",
+      "state": "completed",
+      "assignee": "EXP148",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "port",
+      "content": "Finish the Rust compatibility port and tests using verified contracts; identify any remaining reference gaps.",
+      "state": "completed",
+      "assignee": "RUS649",
+      "proof": {
+        "kind": "landed",
+        "merge": "c17226d9562c2d10da39977e01af4bab435357dc"
+      }
+    },
+    {
+      "id": "review",
+      "content": "Review the port against the reference and verify the test results",
+      "state": "completed",
+      "assignee": "REV80",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "config",
+      "content": "Identify operator configuration for Stripe, Render and dependencies from source; distinguish staging and production.",
+      "state": "completed",
+      "assignee": "EXP149",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "handoff",
+      "content": "Mount the original ZIP in the cloud checkout (unavailable; verify remaining contracts against the local archive instead).",
+      "state": "cancelled",
+      "assignee": "EXP148",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "vercel",
+      "content": "Update onboarding plan for Vercel as the Rust runtime host; verify runtime fit and connection status.",
+      "state": "completed",
+      "assignee": "ENG67",
+      "proof": {
+        "kind": "landed",
+        "merge": "191136c42bc01af19c95d4c45c6156bbd3a2eb67"
+      }
+    },
+    {
+      "id": "vercel-test",
+      "content": "Deploy reviewed revision to Vercel with Stripe test mode and verify health and billing before any production cutover. (needs you: Explicitly release the reviewed revision for a Vercel sandbox deployment.)",
+      "state": "closed"
+    },
+    {
+      "id": "replay",
+      "content": "Fix duplicate event handling and verify with isolated PostgreSQL",
+      "state": "completed",
+      "assignee": "RUS649",
+      "proof": {
+        "kind": "landed",
+        "merge": "da66585f44f7b91236b839f867066df32abc6261"
+      }
+    },
+    {
+      "id": "adapter",
+      "content": "Verify the offline build and signed webhook handling on the landed SHA",
+      "state": "closed",
+      "assignee": "ENG67"
+    },
+    {
+      "id": "gate",
+      "content": "Re-review merged fixes once both are ready",
+      "state": "closed"
+    },
+    {
+      "id": "land-adapter",
+      "content": "Land the queued adapter revision (q19)",
+      "state": "closed"
+    },
+    {
+      "id": "repo-access",
+      "content": "Confirm the queue targets cypher-asi/zpay and its GitHub App can write workflows there (needs you: A repository maintainer must verify the repository mapping and grant missing GitHub App access.)",
+      "state": "closed"
+    },
+    {
+      "id": "ship-ci",
+      "content": "Retry shipping the reviewed workflow after repository access is verified",
+      "state": "closed"
+    }
+  ],
+  "summary": "I paused the merge queue so q19 won’t land against an unverified repository. A maintainer needs to confirm that the queue targets [`cypher-asi/zpay`](https://github.com/cypher-asi/zpay) and that its GitHub App has **Contents** and **Workflows** write access there.",
+  "updated_ms": 1796671271279,
+  "created_ms": 1796664394273
+}

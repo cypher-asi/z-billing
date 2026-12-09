@@ -1,0 +1,37 @@
+{
+  "id": "01a2517a8f4a0014",
+  "title": "COO9: Rename project to zpay",
+  "state": "completed",
+  "agent_id": "3cfe6cfda1a6660e50a0018da68b1672eaef1f79c2104377dba3f7a7d706a07e",
+  "agent_name": "engineer #71",
+  "plan": ".aura/plans/rename-current-project-branding_73af935b.plan.md",
+  "items": [
+    {
+      "id": "inspect",
+      "content": "Check project settings and inventory current naming.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "update",
+      "content": "Apply scoped settings and documentation updates.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "verify",
+      "content": "Verify scope and ship changes.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "Repository branding now uses **zpay** in commit `2bf8c9f`, queued for merge. The project display name remains unverified: both the settings lookup and rename returned HTTP 404.",
+  "updated_ms": 1796663405441,
+  "created_ms": 1796663316298
+}

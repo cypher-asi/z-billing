@@ -1,0 +1,11 @@
+{
+  "id": "01a2520c33f3003c",
+  "title": "Did the workflows get on?",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "No, the workflows aren't on yet. ENG87 is still building the CI and sandbox deploy workflow. It has two files changed but not yet committed, and nothing is in the merge queue. The last thing to land was ENG67's packaging fix (q21, merge `0ef015e3`), and that didn't include any workflow.",
+  "updated_ms": 1796672867285,
+  "created_ms": 1796672861171
+}

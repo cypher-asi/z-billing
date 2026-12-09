@@ -1,0 +1,12 @@
+{
+  "id": "01a252539da50030",
+  "title": "COO9: Stop put_account overwriting balances",
+  "state": "closed",
+  "agent_id": "f10b261a2f9c2e8d0df9fe28d29512852f2c5676c28b392bf21c1fff8cadefa0",
+  "agent_name": "rust-engineer #695",
+  "plan": ".aura/plans/stop-put-account-overwriting-balances_ee2781e0.plan.md",
+  "items": [],
+  "summary": "Account writes can no longer lose a concurrent grant, usage charge or refill. I removed `put_account`, and the change is in the merge queue on `aura/stop-put-account-overwriting-balances-rus695` (commit faf43a3). It's built on main after RUS694's q27 landed.",
+  "updated_ms": 1796679277625,
+  "created_ms": 1796677541285
+}

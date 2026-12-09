@@ -1,0 +1,11 @@
+{
+  "id": "01a2523910de0029",
+  "title": "COO9: Stop Vercel Git auto-deploys from the repo side",
+  "state": "closed",
+  "agent_id": "3d46589d080efcbd6965f493bf5ef72129a0a9499debb8324b40602b2b1c8855",
+  "agent_name": "engineer #102",
+  "items": [],
+  "summary": "I tried to ship again and GitHub rejected the push again, so this is still not in the merge queue and CI hasn't run. The cause hasn't changed: the Aura GitHub App lacks the `workflows` permission, so any push that changes `.github/workflows/ci.yml` is refused.",
+  "updated_ms": 1796676802905,
+  "created_ms": 1796675801310
+}

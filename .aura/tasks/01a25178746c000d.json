@@ -1,0 +1,11 @@
+{
+  "id": "01a25178746c000d",
+  "title": "what does the postgres database do/store here?",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "Stripe processes the payment. **Postgres stores what that payment means for `zbilling`**: which order is paid or delivered, the account’s subscription status, and whether purchased credits have already been applied. That state persists between Vercel requests.",
+  "updated_ms": 1796663189637,
+  "created_ms": 1796663178348
+}

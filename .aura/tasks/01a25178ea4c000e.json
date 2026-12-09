@@ -1,0 +1,11 @@
+{
+  "id": "01a25178ea4c000e",
+  "title": "COO9: Verify what Postgres stores",
+  "state": "closed",
+  "agent_id": "ecae7d0870900513320a446233d9ee41dbb7c4aed8bc89918f2a3010e00b7071",
+  "agent_name": "explorer #153",
+  "items": [],
+  "summary": "Postgres stores billing history and Stripe identifiers; Stripe handles the card details. I verified the merged schema and write paths at `da66585`, not live customer rows.",
+  "updated_ms": 1796663250413,
+  "created_ms": 1796663208524
+}

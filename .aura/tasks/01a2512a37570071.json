@@ -1,0 +1,36 @@
+{
+  "id": "01a2512a37570071",
+  "title": "COO9: Identify launch configuration",
+  "state": "completed",
+  "agent_id": "a28a0c576d4531a6eb23d9c9039e2d8c864c6d37769227877729a32487c446a8",
+  "agent_name": "explorer #149",
+  "items": [
+    {
+      "id": "a",
+      "content": "Locate launch sources and dependency configuration",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "b",
+      "content": "Trace payment, webhook and server behavior",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "c",
+      "content": "Report operator settings and cutover gates",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "The default Render build requires PostgreSQL and reads `LISTEN_ADDR`, not Render’s `PORT`. Stripe has no sandbox/live switch: the API key, recurring Price IDs and webhook signing secret must all belong to the same account and mode. This was a source-only review at `90b6d56`; no secrets were read and no settings changed.",
+  "updated_ms": 1796658106407,
+  "created_ms": 1796658050903
+}

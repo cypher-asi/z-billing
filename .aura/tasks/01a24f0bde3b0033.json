@@ -1,0 +1,34 @@
+{
+  "id": "01a24f0bde3b0033",
+  "title": "COO9: Push the deployment test to origin/main",
+  "state": "open",
+  "agent_id": "ba87c6b5376ac83998dacb88039b09739b506b09218759513394811d37cc14b6",
+  "agent_name": "engineer #59",
+  "plan": ".aura/plans/verify-and-target-main-only_3cfc5c71.plan.md",
+  "items": [
+    {
+      "id": "refs",
+      "content": "Verify repository, remote refs and ancestry.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "safety",
+      "content": "Check deployment storage and skip-marker safety.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "ship",
+      "content": "Evaluate authorized queue route to main and verify outcome.",
+      "state": "pending"
+    }
+  ],
+  "summary": "Queued the no-code test commit `65394317` for `origin/master` in [PR #14](https://github.com/cypher-asi/z-billing/pull/14). At verification, `master` was still at `6015af27`; the test had not landed. The commit and PR title include `[skip render]` to skip Render auto-deploy.",
+  "updated_ms": 1796622885603,
+  "created_ms": 1796622507579
+}

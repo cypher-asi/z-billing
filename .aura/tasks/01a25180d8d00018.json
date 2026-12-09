@@ -1,0 +1,11 @@
+{
+  "id": "01a25180d8d00018",
+  "title": "zpay_production_db is live on vercel/neon",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "I’ll treat `zpay_production_db` as production and keep it out of sandbox builds, migrations, and webhook tests. Those checks will use an isolated database with synthetic customers and orders, with the scheduler disabled.",
+  "updated_ms": 1796663734749,
+  "created_ms": 1796663728336
+}

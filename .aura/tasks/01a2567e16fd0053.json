@@ -1,0 +1,11 @@
+{
+  "id": "01a2567e16fd0053",
+  "title": "COO9: Release with service key and verify",
+  "state": "closed",
+  "agent_id": "bbbbfab5e0acf2ec745f3ba2f16e1eb35e4903f3fc2ebc0f8e430ebab233f464",
+  "agent_name": "engineer #117",
+  "items": [],
+  "summary": "I couldn't confirm the service key is active. Production was redeployed later than you thought, at 16:32 UTC, but I can't prove the variable was already set by then, and I have no way to see Vercel. I changed no code, triggered no deploy and called no state-changing endpoint.",
+  "updated_ms": 1796747616502,
+  "created_ms": 1796747433725
+}

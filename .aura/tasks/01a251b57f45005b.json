@@ -1,0 +1,11 @@
+{
+  "id": "01a251b57f45005b",
+  "title": "COO9: Publish workflow via the adapter’s queue route",
+  "state": "closed",
+  "agent_id": "c7c99649b99090b4f22618c783b9b1863b8ab858c6943b4a1a934de44aabbc52",
+  "agent_name": "engineer #75",
+  "items": [],
+  "summary": "[PR #30](https://github.com/cypher-asi/zpay/pull/30) was the adapter PR. It merged into `cypher-asi/zpay:main` at `3017655`; it did not publish the workflow.",
+  "updated_ms": 1796667207534,
+  "created_ms": 1796667178821
+}

@@ -1,0 +1,33 @@
+{
+  "id": "01a251192f86005d",
+  "title": "COO9: Verify reference API from source",
+  "state": "closed",
+  "agent_id": "5acf38f7d77bdc9443c344e9cfd6c1ef7de97b8d897d0aaf35d0f41c0f9a3482",
+  "agent_name": "explorer #147",
+  "items": [
+    {
+      "id": "access",
+      "content": "Check repository access and available source integrations.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "inventory",
+      "content": "Pin and inspect source if accessible.",
+      "state": "cancelled"
+    },
+    {
+      "id": "handoff",
+      "content": "Identify reproducible access or exact unblock.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "Read access to `zer0-os/zero-payments-server` is blocked. I could not pin the default HEAD or verify the API, auth, storage, side effects, or tests from source.",
+  "updated_ms": 1796656972883,
+  "created_ms": 1796656934790
+}

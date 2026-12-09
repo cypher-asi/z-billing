@@ -1,0 +1,36 @@
+{
+  "id": "01a252cbce5a0005",
+  "title": "COO9: Retry PostgreSQL CI workflow push",
+  "state": "completed",
+  "agent_id": "0953eee7e5366858f2955f44c23dd59d1c50c565dadf77a3c163fac6ecb804f2",
+  "agent_name": "implement #268",
+  "items": [
+    {
+      "id": "inspect",
+      "content": "Compare current main and the saved workflow patch.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "verify",
+      "content": "Apply the workflow and check Postgres isolation and selected tests.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "ship",
+      "content": "Report shipping blocker; leave the verified workflow and patch-doc deletions staged together.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "Blocked before GitHub: the runtime rejected the shell push and requires `git_ship`, which is not callable in this session. No push, PR, or deploy occurred.",
+  "updated_ms": 1796685495828,
+  "created_ms": 1796685418074
+}

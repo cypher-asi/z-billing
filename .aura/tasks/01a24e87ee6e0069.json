@@ -1,0 +1,17 @@
+{
+  "id": "01a24e87ee6e0069",
+  "title": "why stop",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [
+    {
+      "id": "gateway-trace",
+      "content": "Trace balance checks and charges from gateway request handlers (needs you: Open the aura-gateway project or share a readable gateway checkout.)",
+      "state": "closed"
+    }
+  ],
+  "summary": "This project’s sandbox denied access to both gateway checkout paths EXP134 tried. Please open the `aura-gateway` project or share a readable checkout so we can trace which requests check a balance and which actually submit a charge.",
+  "updated_ms": 1796615028066,
+  "created_ms": 1796613860974
+}

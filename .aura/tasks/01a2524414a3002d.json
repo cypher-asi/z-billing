@@ -1,0 +1,12 @@
+{
+  "id": "01a2524414a3002d",
+  "title": "COO9: Fix double monthly allowance at renewal",
+  "state": "closed",
+  "agent_id": "1569e6828de00c44736a36c222de04492c0e62f7f63fab0fe22f257ebc5670cd",
+  "agent_name": "rust-engineer #694",
+  "plan": ".aura/plans/fix-double-monthly-allowance-at-renewal_1c31e900.plan.md",
+  "items": [],
+  "summary": "The renewal double-grant is fixed and the change is in the merge queue on branch `aura/fix-double-monthly-allowance-at-renewal-rus694` (commit df77aa0). CI hasn't run yet; the queue runs it before merging. Each subscription period now gets its monthly allowance exactly once, whichever of the balance-check grant and `invoice.paid` arrives first.",
+  "updated_ms": 1796677477345,
+  "created_ms": 1796676523171
+}

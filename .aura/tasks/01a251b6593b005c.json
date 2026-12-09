@@ -1,0 +1,45 @@
+{
+  "id": "01a251b6593b005c",
+  "title": "COO9: Land workflow with deployment disabled in code",
+  "state": "open",
+  "agent_id": "c7c99649b99090b4f22618c783b9b1863b8ab858c6943b4a1a934de44aabbc52",
+  "agent_name": "engineer #75",
+  "items": [
+    {
+      "id": "ci",
+      "content": "Create CI-only workflow",
+      "state": "completed",
+      "assignee": "implement",
+      "proof": {
+        "kind": "reported"
+      }
+    },
+    {
+      "id": "docs",
+      "content": "Document release hold",
+      "state": "completed",
+      "assignee": "implement",
+      "proof": {
+        "kind": "reported"
+      }
+    },
+    {
+      "id": "verify",
+      "content": "Verify and queue CI-only Vercel-era revision (superseded by Render assignment; do not queue it).",
+      "state": "cancelled"
+    },
+    {
+      "id": "render",
+      "content": "Implement, verify and queue the replacement Render workflow in an agent-owned worktree.",
+      "state": "cancelled"
+    },
+    {
+      "id": "vercel",
+      "content": "Branch from main in an agent-owned worktree, then land the PR/main CI with Vercel sandbox deployment disabled. (needs you: Provide an agent-owned cypher-asi/zpay worktree, and confirm the sandbox GitHub environment name: zpay-vercel-production-env reads as production.)",
+      "state": "pending"
+    }
+  ],
+  "summary": "I've dropped Render and switched back to Vercel, but I'm blocked: `git_start_task` still won't branch in the user's checkout, so no PR exists and no checks have run. No Render files were ever written, so there was nothing to remove. I made no file changes here.",
+  "updated_ms": 1796671540384,
+  "created_ms": 1796667234619
+}

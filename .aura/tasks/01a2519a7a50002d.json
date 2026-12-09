@@ -1,0 +1,11 @@
+{
+  "id": "01a2519a7a50002d",
+  "title": "this is the github env: zpay-vercel-production-env",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "Noted: the GitHub environment is `zpay-vercel-production-env`. The name alone doesn’t determine where Vercel deploys. Before using it, please confirm that `VERCEL_PROJECT_ID` points to the dedicated **sandbox** project and that the project uses Stripe test mode and an isolated Neon database, not `zpay_production_db`. No secret values are needed.",
+  "updated_ms": 1796665415557,
+  "created_ms": 1796665408080
+}
