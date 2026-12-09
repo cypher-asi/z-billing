@@ -201,7 +201,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         token_record: &RefreshTokenRecord,
     ) -> Result<SessionTokens> {
         let machine = self.identity_core.get_machine_key(machine_id).await?;
-        let capabilities = vec![format!("{:?}", machine.capabilities)];
+        let capabilities = machine.capabilities.to_string_vec();
         let scope = vec![
             format!("namespace:{}:*", machine.namespace_id),
             "session:refresh".to_string(),
