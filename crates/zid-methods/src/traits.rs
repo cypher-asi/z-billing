@@ -24,10 +24,13 @@ pub trait AuthMethods: Send + Sync {
 
     /// OPAQUE email login – step 1.
     ///
-    /// Returns a `CredentialResponse` and an ephemeral login state ID.
+    /// Returns a `CredentialResponse` and an ephemeral login state ID. The
+    /// attempt is counted against the address and account from the client
+    /// IP bucket of `ip_address`.
     async fn email_login_init(
         &self,
         request: EmailLoginInitRequest,
+        ip_address: String,
     ) -> Result<EmailLoginInitResponse>;
 
     /// OPAQUE email login – step 2.

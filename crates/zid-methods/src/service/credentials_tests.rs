@@ -322,6 +322,39 @@ async fn the_last_method_cannot_be_removed() {
     assert_eq!(listed(&service, id).await, vec![entry("wallet", EVM, true)]);
 }
 
+/// An address whose link was never opened is no way back in: it neither
+/// keeps another method removable nor can it become primary.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unverified_email_does_not_count_as_a_sign_in_method() {
+    let (service, _) = memory_service();
+    let email = "unverified@example.com";
+    let upload = registration(&service, email, None).await;
+    let id = service
+        .create_unverified_email_identity(finish_request(email, upload))
+        .await
+        .unwrap()
+        .identity_id;
+    link_oauth(&service, id, OAuthProvider::Google, "g-unverified").await;
+    let (unverified, google) = (
+        CredentialRef::email(email),
+        CredentialRef::oauth(OAuthProvider::Google),
+    );
+
+    let primary = service.set_primary_sign_in_method(id, &unverified).await;
+    assert!(matches!(primary, Err(AuthMethodsError::EmailNotVerified)));
+    let refused = service.remove_sign_in_method(id, &google).await;
+    assert!(matches!(refused, Err(AuthMethodsError::LastSignInMethod)));
+
+    service
+        .remove_sign_in_method(id, &unverified)
+        .await
+        .unwrap();
+    assert_eq!(
+        listed(&service, id).await,
+        vec![entry("oauth", "google", true)]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_methods_are_not_found() {
     let (service, _) = memory_service();

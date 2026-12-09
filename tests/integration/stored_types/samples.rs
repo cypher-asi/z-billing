@@ -168,5 +168,7 @@ pub fn opaque_login_state() -> OpaqueLoginState {
         server_login_bytes: vec![0x6B; 320],
         email: EMAIL.to_string(),
         created_at: NOW,
+        credential_fingerprint: Some([0x3C; 32]),
+        client_bucket: "2001:db8:1:2::/64".to_string(),
     }
 }

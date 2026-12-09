@@ -138,14 +138,15 @@ where
         report.await.map_err(AuthMethodsError::Storage)
     }
 
-    /// OPAQUE login states live for 60 seconds.
+    /// OPAQUE login states live for 60 seconds. Rows are read through
+    /// [`OpaqueLoginStateExpiry`], so every stored version is removed.
     async fn sweep_opaque_login_states(&self, now: u64, deadline: Instant) -> Result<SweepReport> {
-        use zid_crypto::{OpaqueLoginState, OPAQUE_LOGIN_STATE_TTL_SECS};
+        use zid_crypto::OPAQUE_LOGIN_STATE_TTL_SECS;
         let report = sweep(
             &*self.storage,
             CF_OPAQUE_LOGIN_STATE,
             deadline,
-            |_, state: &OpaqueLoginState| {
+            |_, state: &OpaqueLoginStateExpiry| {
                 (now > state.created_at + OPAQUE_LOGIN_STATE_TTL_SECS).then(Vec::new)
             },
         );
@@ -192,6 +193,15 @@ struct OAuthStateExpiry {
     _nonce: String,
     _identity_id: Option<uuid::Uuid>,
     _provider: crate::types::OAuthProvider,
+    created_at: u64,
+}
+
+/// The leading fields of a stored `OpaqueLoginState`, shared by every
+/// version (see [`OAuthStateExpiry`] for why trailing fields are ignored).
+#[derive(serde::Deserialize)]
+struct OpaqueLoginStateExpiry {
+    _server_login_bytes: Vec<u8>,
+    _email: String,
     created_at: u64,
 }
 

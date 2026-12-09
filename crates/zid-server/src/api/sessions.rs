@@ -143,82 +143,76 @@ pub async fn revoke_all_sessions(
 }
 
 /// POST /v1/auth/introspect
+///
+/// Ownership is checked whether or not the token is still active: only its
+/// owner sees its details. Another identity's active token is refused; its
+/// expired or revoked token is answered like an unreadable one.
 pub async fn introspect_token(
     State(state): State<Arc<AppState>>,
     auth: AuthenticatedUser,
     Json(req): Json<IntrospectTokenRequest>,
 ) -> Result<Json<IntrospectTokenResponse>, ApiError> {
     let requester_identity_id = auth.claims.identity_id()?;
-
-    // Introspect the token using session service
-    match state
+    let Ok(result) = state
         .session_service
         .introspect_token(req.token.clone(), None)
         .await
-    {
-        Ok(result) => {
-            if result.active && result.identity_id != requester_identity_id {
-                return Err(ApiError::Forbidden(
-                    "Token does not belong to authenticated identity".to_string(),
-                ));
-            }
-
-            // If operation_type is provided, perform additional authorization checks
-            if let Some(op_type) = req.operation_type {
-                // Check if operation requires specific capabilities
-                let required_capability = match op_type.as_str() {
-                    "vault:read" => Some("VAULT_OPERATIONS"),
-                    "vault:write" => Some("VAULT_OPERATIONS"),
-                    "sign" => Some("SIGN"),
-                    "encrypt" => Some("ENCRYPT"),
-                    "svk_unwrap" => Some("SVK_UNWRAP"),
-                    "mls_messaging" => Some("MLS_MESSAGING"),
-                    _ => None,
-                };
-
-                if let Some(cap) = required_capability {
-                    let has_capability = result.capabilities.iter().any(|c| c == cap);
-
-                    if !has_capability {
-                        // Token is active but doesn't have required capability
-                        return Ok(Json(IntrospectTokenResponse {
-                            active: false, // Set to false since insufficient privileges
-                            identity_id: Some(result.identity_id),
-                            machine_id: Some(result.machine_id),
-                            namespace_id: Some(result.namespace_id),
-                            capabilities: Some(result.capabilities.clone()),
-                            scope: Some(result.scopes.clone()),
-                            revocation_epoch: Some(result.revocation_epoch),
-                            exp: Some(result.expires_at),
-                        }));
-                    }
-                }
-            }
-
-            // Return full introspection result
-            Ok(Json(IntrospectTokenResponse {
-                active: result.active,
-                identity_id: Some(result.identity_id),
-                machine_id: Some(result.machine_id),
-                namespace_id: Some(result.namespace_id),
-                capabilities: Some(result.capabilities),
-                scope: Some(result.scopes),
-                revocation_epoch: Some(result.revocation_epoch),
-                exp: Some(result.expires_at),
-            }))
+    else {
+        // Invalid or expired beyond reading: nothing to tell.
+        return Ok(Json(IntrospectTokenResponse::unknown()));
+    };
+    if result.identity_id != requester_identity_id {
+        if !result.active {
+            // Someone else's dead token is answered like an unreadable one.
+            return Ok(Json(IntrospectTokenResponse::unknown()));
         }
-        Err(_) => {
-            // Token is invalid or expired
-            Ok(Json(IntrospectTokenResponse {
-                active: false,
-                identity_id: None,
-                machine_id: None,
-                namespace_id: None,
-                capabilities: None,
-                scope: None,
-                revocation_epoch: None,
-                exp: None,
-            }))
+        return Err(ApiError::Forbidden(
+            "Token does not belong to authenticated identity".to_string(),
+        ));
+    }
+    // A token without the capability an operation needs is reported
+    // inactive for that operation.
+    let permitted = req
+        .operation_type
+        .as_deref()
+        .and_then(required_capability)
+        .is_none_or(|cap| result.capabilities.iter().any(|c| c == cap));
+    Ok(Json(IntrospectTokenResponse {
+        active: result.active && permitted,
+        identity_id: Some(result.identity_id),
+        machine_id: Some(result.machine_id),
+        namespace_id: Some(result.namespace_id),
+        capabilities: Some(result.capabilities),
+        scope: Some(result.scopes),
+        revocation_epoch: Some(result.revocation_epoch),
+        exp: Some(result.expires_at),
+    }))
+}
+
+/// The capability an operation type requires, if any.
+fn required_capability(operation_type: &str) -> Option<&'static str> {
+    match operation_type {
+        "vault:read" | "vault:write" => Some("VAULT_OPERATIONS"),
+        "sign" => Some("SIGN"),
+        "encrypt" => Some("ENCRYPT"),
+        "svk_unwrap" => Some("SVK_UNWRAP"),
+        "mls_messaging" => Some("MLS_MESSAGING"),
+        _ => None,
+    }
+}
+
+impl IntrospectTokenResponse {
+    /// The answer for a token that cannot be read at all.
+    fn unknown() -> Self {
+        Self {
+            active: false,
+            identity_id: None,
+            machine_id: None,
+            namespace_id: None,
+            capabilities: None,
+            scope: None,
+            revocation_epoch: None,
+            exp: None,
         }
     }
 }
