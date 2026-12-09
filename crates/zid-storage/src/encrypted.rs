@@ -123,6 +123,30 @@ impl Storage for EncryptedStorage {
         self.backend.put_if_absent(cf, &stored_key, &sealed).await
     }
 
+    async fn compare_and_swap<K, V>(&self, cf: &str, key: &K, expected: &V, new: &V) -> Result<bool>
+    where
+        K: Serialize + Send + Sync,
+        V: Serialize + DeserializeOwned + Send + Sync,
+    {
+        let key = serialize_key(key)?;
+        let stored_key = self.codec.stored_key(cf, &key)?;
+        let Some(current_sealed) = self.backend.get(cf, &stored_key).await? else {
+            return Ok(false);
+        };
+        let current = self.codec.open(cf, &stored_key, &current_sealed)?;
+        if current.value != serialize_value(expected)? {
+            return Ok(false);
+        }
+        // Every seal uses a fresh random nonce, so the sealed bytes identify
+        // this exact write: swapping on them fails if anyone wrote since.
+        let sealed = self
+            .codec
+            .seal(cf, &key, &stored_key, &serialize_value(new)?)?;
+        self.backend
+            .compare_and_swap(cf, &stored_key, &current_sealed, &sealed)
+            .await
+    }
+
     async fn delete<K>(&self, cf: &str, key: &K) -> Result<()>
     where
         K: Serialize + Send + Sync,

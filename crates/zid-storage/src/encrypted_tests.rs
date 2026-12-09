@@ -180,6 +180,54 @@ pub(crate) async fn check_unknown_cf_rejected<S: Storage>(storage: &S) {
     assert!(matches!(err, StorageError::InvalidColumnFamily(_)));
 }
 
+pub(crate) async fn check_compare_and_swap<S: Storage>(storage: &S) {
+    let (first, second, third) = (sample("first"), sample("second"), sample("third"));
+    let key = Uuid::new_v4();
+    let cf = crate::column_families::CF_REFRESH_TOKENS;
+    let absent = storage.compare_and_swap(cf, &key, &first, &second);
+    assert!(!absent.await.unwrap(), "swap on an absent key");
+    storage.put(cf, &key, &first).await.unwrap();
+    let stale = storage.compare_and_swap(cf, &key, &third, &second);
+    assert!(!stale.await.unwrap(), "swap from a value not stored");
+    assert!(storage
+        .compare_and_swap(cf, &key, &first, &second)
+        .await
+        .unwrap());
+    assert_eq!(storage.get(cf, &key).await.unwrap(), Some(second));
+    let replay = storage.compare_and_swap(cf, &key, &first, &third);
+    assert!(!replay.await.unwrap(), "second swap from the same value");
+}
+
+/// Racing swaps from one value: exactly one wins.
+pub(crate) async fn check_compare_and_swap_race<S: Storage + 'static>(storage: Arc<S>) {
+    let key = Uuid::new_v4();
+    let cf = crate::column_families::CF_REFRESH_TOKENS;
+    let start = sample("start");
+    storage.put(cf, &key, &start).await.unwrap();
+    let tasks: Vec<_> = (0..8)
+        .map(|i| {
+            let (storage, start) = (Arc::clone(&storage), start.clone());
+            tokio::spawn(async move {
+                let new = sample(&format!("writer-{i}"));
+                storage.compare_and_swap(cf, &key, &start, &new).await
+            })
+        })
+        .collect();
+    let mut wins = 0;
+    for task in tasks {
+        if task.await.unwrap().unwrap() {
+            wins += 1;
+        }
+    }
+    assert_eq!(wins, 1);
+}
+
+#[tokio::test]
+async fn memory_compare_and_swap() {
+    check_compare_and_swap(&memory_storage().0).await;
+    check_compare_and_swap_race(Arc::new(memory_storage().0)).await;
+}
+
 fn memory_storage() -> (EncryptedStorage, Arc<MemoryBackend>) {
     let backend = Arc::new(MemoryBackend::new());
     let storage = EncryptedStorage::new(backend.clone(), test_cipher());
