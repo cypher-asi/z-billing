@@ -31,15 +31,14 @@ where
             email_hash_for_log(&request.email)
         );
 
-        let email_lower = request.email.to_lowercase();
+        let email_lower = request.email.trim().to_lowercase();
         let credential: Option<EmailCredential> =
             self.storage.get(CF_AUTH_CREDENTIALS, &email_lower).await?;
 
         let password_file = credential
             .as_ref()
-            .map(|c| opaque_ke::ServerRegistration::<ZeroAuthOpaque>::deserialize(&c.opaque_record))
-            .transpose()
-            .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
+            .map(|c| decode_password_file(&c.opaque_record))
+            .transpose()?;
 
         let credential_request = opaque_ke::CredentialRequest::<ZeroAuthOpaque>::deserialize(
             &request.credential_request,
@@ -154,7 +153,7 @@ where
         request: EmailRegisterInitRequest,
     ) -> Result<EmailRegisterInitResponse> {
         let _identity = self.identity_core.get_identity(identity_id).await?;
-        let email_lower = request.email.to_lowercase();
+        let email_lower = request.email.trim().to_lowercase();
 
         if self
             .storage
@@ -176,7 +175,7 @@ where
         request: EmailRegisterFinishRequest,
     ) -> Result<()> {
         let _identity = self.identity_core.get_identity(identity_id).await?;
-        let email_lower = request.email.to_lowercase();
+        let email_lower = request.email.trim().to_lowercase();
 
         if self
             .storage
@@ -238,7 +237,10 @@ where
         })
     }
 
-    /// Run the server side of OPAQUE registration finish — returns serialised password file.
+    /// Run the server side of OPAQUE registration finish.
+    ///
+    /// Returns the password file in opaque-ke's binary encoding, the format
+    /// [`decode_password_file`] reads at login.
     pub(crate) fn opaque_register_finish(
         &self,
         registration_upload_bytes: &[u8],
@@ -248,8 +250,7 @@ where
                 .map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))?;
 
         let record = opaque_ke::ServerRegistration::<ZeroAuthOpaque>::finish(upload);
-
-        serde_json::to_vec(&record).map_err(|e| AuthMethodsError::OpaqueProtocol(format!("{e}")))
+        Ok(record.serialize().to_vec())
     }
 
     // ========================================================================
@@ -363,7 +364,64 @@ where
     }
 }
 
+/// Read a stored OPAQUE password file.
+///
+/// Records are written in opaque-ke's binary encoding. Earlier builds wrote
+/// them as JSON, which login could not read (HTTP 500 on every email login
+/// after sign-up); those records are still accepted so the accounts work.
+pub(crate) fn decode_password_file(
+    bytes: &[u8],
+) -> Result<opaque_ke::ServerRegistration<ZeroAuthOpaque>> {
+    opaque_ke::ServerRegistration::<ZeroAuthOpaque>::deserialize(bytes).or_else(|binary_err| {
+        serde_json::from_slice(bytes).map_err(|json_err| {
+            AuthMethodsError::OpaqueProtocol(format!(
+                "stored password file is unreadable (binary: {binary_err}; json: {json_err})"
+            ))
+        })
+    })
+}
+
 fn email_hash_for_log(email: &str) -> String {
     let hash = blake3_hash(email.as_bytes());
     hex::encode(&hash[..8])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opaque_ke::{ClientRegistration, ClientRegistrationFinishParameters, ServerRegistration};
+
+    fn registered_password_file() -> ServerRegistration<ZeroAuthOpaque> {
+        let mut rng = rand::rngs::OsRng;
+        let setup = zid_crypto::generate_server_setup();
+        let start = ClientRegistration::<ZeroAuthOpaque>::start(&mut rng, b"pw").unwrap();
+        let response = ServerRegistration::start(&setup, start.message, b"a@example.com").unwrap();
+        let finish = start
+            .state
+            .finish(
+                &mut rng,
+                b"pw",
+                response.message,
+                ClientRegistrationFinishParameters::default(),
+            )
+            .unwrap();
+        ServerRegistration::finish(finish.message)
+    }
+
+    #[test]
+    fn password_file_decodes_from_binary_and_legacy_json() {
+        let record = registered_password_file();
+        let binary = record.serialize().to_vec();
+        let json = serde_json::to_vec(&record).unwrap();
+        for stored in [binary.as_slice(), json.as_slice()] {
+            let decoded = decode_password_file(stored).unwrap();
+            assert_eq!(decoded.serialize(), record.serialize());
+        }
+    }
+
+    #[test]
+    fn unreadable_password_file_is_an_opaque_error() {
+        let err = decode_password_file(b"not a record").unwrap_err();
+        assert!(matches!(err, AuthMethodsError::OpaqueProtocol(_)));
+    }
 }
