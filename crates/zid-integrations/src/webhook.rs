@@ -1,10 +1,10 @@
 //! Webhook signing and delivery implementation.
 
 use crate::types::*;
+use crate::webhook_target::{check_webhook_url, pinned_client};
 use crate::{Error, Result};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
-use std::time::Duration;
 use subtle::ConstantTimeEq;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -62,22 +62,23 @@ pub fn verify_webhook_signature(
     signature.as_bytes().ct_eq(expected.as_bytes()).into()
 }
 
-/// Deliver webhook with retry logic
+/// Deliver `event` once to the configured webhook.
+///
+/// The URL is checked again and its host resolved and checked (see
+/// [`crate::webhook_target`]); the request goes only to those addresses and
+/// follows no redirect. A refused target fails with
+/// [`Error::InvalidWebhookUrl`]; a redirect counts as a client error.
 pub async fn deliver_webhook(
     event: &RevocationEvent,
     webhook_config: &WebhookConfig,
+    allow_loopback: bool,
 ) -> Result<DeliveryStatus> {
-    // Sign payload
     let signature = sign_webhook(event, &webhook_config.secret)?;
-
-    // Build HTTP client with timeout
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()?;
-
-    // Send webhook POST request
+    let target = check_webhook_url(&webhook_config.url, allow_loopback)?;
+    let addrs = target.resolve(allow_loopback).await?;
+    let client = pinned_client(&target, addrs)?;
     let response = client
-        .post(&webhook_config.url)
+        .post(target.url().clone())
         .header("Content-Type", "application/json")
         .header("X-ZeroAuth-Event-Id", event.event_id.to_string())
         .header("X-ZeroAuth-Signature", signature)
@@ -87,16 +88,18 @@ pub async fn deliver_webhook(
         .json(event)
         .send()
         .await?;
+    Ok(delivery_status(response.status()))
+}
 
-    // Check response status
-    let status = response.status();
-
+/// 2xx is delivered; 3xx (redirects are not followed) and 4xx are the
+/// receiver's configuration and not retried; the rest is retried.
+fn delivery_status(status: reqwest::StatusCode) -> DeliveryStatus {
     if status.is_success() {
-        Ok(DeliveryStatus::Success)
-    } else if status.is_client_error() {
-        Ok(DeliveryStatus::ClientError)
+        DeliveryStatus::Success
+    } else if status.is_redirection() || status.is_client_error() {
+        DeliveryStatus::ClientError
     } else {
-        Ok(DeliveryStatus::ServerError)
+        DeliveryStatus::ServerError
     }
 }
 
