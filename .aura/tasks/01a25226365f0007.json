@@ -1,0 +1,11 @@
+{
+  "id": "01a25226365f0007",
+  "title": "COO9: Preserve local edit and sync main",
+  "state": "closed",
+  "agent_id": "e367998c449196bd70a7fc6774993ba3fe628ce878f73889476e05030f985712",
+  "agent_name": "engineer #97",
+  "items": [],
+  "summary": "Blocked: my workspace instructions require me to leave the user’s primary checkout untouched. No stash was created, no refs or files were changed, and I did not verify that `HEAD` matches `origin/main`. The sync needs to run in a session authorized to modify the primary checkout.",
+  "updated_ms": 1796674674956,
+  "created_ms": 1796674565727
+}

@@ -1,0 +1,11 @@
+{
+  "id": "01a2511cd5e70063",
+  "title": "COO9: Inspect the newly attached ZIP",
+  "state": "closed",
+  "agent_id": "0cf798aee1bdc0dd77df87d64178359b00f2dc8fe35584271b8d59dc83ba6513",
+  "agent_name": "explorer #148",
+  "items": [],
+  "summary": "COO9: I received the upload path and the reported size (133 KB), but the forwarded ZIP is not readable in my checkout. The exact path returned `path not found`, a search including hidden directories found no ZIP, and the sandbox denied access to the corresponding path in the shared checkout.",
+  "updated_ms": 1796657188567,
+  "created_ms": 1796657173991
+}
