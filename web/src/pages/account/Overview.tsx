@@ -1,5 +1,8 @@
+import { Code } from '@cypher-asi/zui'
 import { AsyncView } from '@/components/AsyncView'
 import { CopyButton } from '@/components/CopyButton'
+import { Fact, Facts } from '@/components/Facts'
+import { Section } from '@/components/Section'
 import { getMyIdentity, getTier } from '@/api/zid'
 import { formatDate, tierLabel } from '@/lib/format'
 import { useLoad } from '@/lib/hooks'
@@ -17,27 +20,22 @@ export function Overview() {
   const [state, reload] = useLoad(() => Promise.all([getMyIdentity(call), getTier(call)]), [call])
 
   return (
-    <section className="card" aria-labelledby="overview-title">
-      <h2 id="overview-title">Account</h2>
+    <Section title="Account">
       <AsyncView state={state} onRetry={reload}>
         {([identity, tier]) => (
-          <dl className="facts">
-            <dt>Account ID</dt>
-            <dd>
+          <Facts>
+            <Fact label="Account ID">
               <div className="row">
-                <code>{identity.identity_id}</code>
+                <Code>{identity.identity_id}</Code>
                 <CopyButton value={identity.identity_id} />
               </div>
-            </dd>
-            <dt>Keys</dt>
-            <dd>{tierLabel(tier.tier)}</dd>
-            <dt>Status</dt>
-            <dd>{STATUS_LABELS[identity.status] ?? identity.status}</dd>
-            <dt>Created</dt>
-            <dd>{formatDate(identity.created_at)}</dd>
-          </dl>
+            </Fact>
+            <Fact label="Keys">{tierLabel(tier.tier)}</Fact>
+            <Fact label="Status">{STATUS_LABELS[identity.status] ?? identity.status}</Fact>
+            <Fact label="Created">{formatDate(identity.created_at)}</Fact>
+          </Facts>
         )}
       </AsyncView>
-    </section>
+    </Section>
   )
 }

@@ -1,8 +1,12 @@
 import { useState } from 'react'
+import { Code, Select, Text } from '@cypher-asi/zui'
 import { removeMember, updateMember } from '@/api/namespaces'
 import type { Namespace, NamespaceMember, NamespaceRole } from '@/api/types'
 import { Alert } from '@/components/Alert'
+import { Badge } from '@/components/Badge'
 import { Button } from '@/components/Button'
+import { ItemList, ItemRow } from '@/components/ItemList'
+import { Section } from '@/components/Section'
 import { formatDate } from '@/lib/format'
 import { useAction } from '@/lib/hooks'
 import { assignableRoles, canManage, ROLE_LABELS } from '@/lib/namespaces'
@@ -42,16 +46,15 @@ export function MemberList({ namespace, members, role, me, onChanged, onLeft }: 
   }
 
   return (
-    <section className="card" aria-labelledby="members-title">
-      <h2 id="members-title">Members</h2>
+    <Section title="Members">
       {error && <Alert kind="error">{error}</Alert>}
       {notice && <Alert kind="success">{notice}</Alert>}
-      <ul className="list">
+      <ItemList>
         {members.map((m) => (
           <MemberRow key={m.identity_id} member={m} role={role} me={me} busy={busy} onRole={changeRole} onRemove={remove} />
         ))}
-      </ul>
-    </section>
+      </ItemList>
+    </Section>
   )
 }
 
@@ -69,38 +72,41 @@ function MemberRow({ member, role, me, busy, onRole, onRemove }: MemberRowProps)
   const manageable = !self && canManage(role, member.role)
   const roles = assignableRoles(role)
   return (
-    <li>
-      <div>
-        <div className="row">
-          <code>{member.identity_id}</code>
-          {self && <span className="badge badge-accent">You</span>}
-        </div>
-        <span className="muted small">Joined {formatDate(member.joined_at)}</span>
-      </div>
+    <ItemRow
+      actions={
+        <>
+          {manageable && roles.length > 1 ? (
+            <Select
+              size="sm"
+              aria-label={`Role of ${member.identity_id}`}
+              value={member.role}
+              disabled={busy}
+              onChange={(e) => onRole(member, e.target.value as NamespaceRole)}
+            >
+              {roles.map((r) => (
+                <option key={r} value={r}>
+                  {ROLE_LABELS[r]}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <Badge>{ROLE_LABELS[member.role]}</Badge>
+          )}
+          {(manageable || (self && member.role !== 'owner')) && (
+            <Button variant="danger" size="sm" busy={busy} onClick={() => onRemove(member)}>
+              {self ? 'Leave' : 'Remove'}
+            </Button>
+          )}
+        </>
+      }
+    >
       <div className="row">
-        {manageable && roles.length > 1 ? (
-          <select
-            className="inline-select"
-            aria-label={`Role of ${member.identity_id}`}
-            value={member.role}
-            disabled={busy}
-            onChange={(e) => onRole(member, e.target.value as NamespaceRole)}
-          >
-            {roles.map((r) => (
-              <option key={r} value={r}>
-                {ROLE_LABELS[r]}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <span className="badge">{ROLE_LABELS[member.role]}</span>
-        )}
-        {(manageable || (self && member.role !== 'owner')) && (
-          <Button variant="danger" busy={busy} onClick={() => onRemove(member)}>
-            {self ? 'Leave' : 'Remove'}
-          </Button>
-        )}
+        <Code>{member.identity_id}</Code>
+        {self && <Badge tone="accent">You</Badge>}
       </div>
-    </li>
+      <Text as="span" variant="muted" size="sm">
+        Joined {formatDate(member.joined_at)}
+      </Text>
+    </ItemRow>
   )
 }

@@ -1,9 +1,13 @@
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Code, Text } from '@cypher-asi/zui'
 import { getNamespace, listMembers } from '@/api/namespaces'
 import type { Namespace, NamespaceMember, NamespaceRole } from '@/api/types'
 import { AsyncView } from '@/components/AsyncView'
 import { CopyButton } from '@/components/CopyButton'
+import { Fact, Facts } from '@/components/Facts'
 import { Layout } from '@/components/Layout'
+import { PageTitle } from '@/components/PageTitle'
+import { Section } from '@/components/Section'
 import { formatDate } from '@/lib/format'
 import { useLoad } from '@/lib/hooks'
 import { tokenNamespace, tokenSubject } from '@/lib/jwt'
@@ -33,15 +37,15 @@ export function NamespaceDetail() {
 
   return (
     <Layout>
-      <p className="small">
+      <Text size="sm">
         <Link to="/account/namespaces">← All namespaces</Link>
-      </p>
+      </Text>
       <AsyncView state={state} onRetry={reload}>
         {({ namespace, members }) => {
           const role = roleOf(namespace, members, me)
           return (
             <>
-              <h1>{namespace.name}</h1>
+              <PageTitle>{namespace.name}</PageTitle>
               <NamespaceFacts namespace={namespace} role={role} />
               {members ? (
                 <>
@@ -49,7 +53,7 @@ export function NamespaceDetail() {
                   <AddMemberForm namespace={namespace} role={role} onAdded={reload} />
                 </>
               ) : (
-                <p className="muted">This namespace is deactivated. Its members can't be listed or changed until it is reactivated.</p>
+                <Text variant="muted">This namespace is deactivated. Its members can't be listed or changed until it is reactivated.</Text>
               )}
               {role === 'owner' && (
                 <NamespaceSettings
@@ -70,24 +74,19 @@ export function NamespaceDetail() {
 
 function NamespaceFacts({ namespace, role }: { namespace: Namespace; role: NamespaceRole | null }) {
   return (
-    <section className="card" aria-labelledby="ns-facts-title">
-      <h2 id="ns-facts-title">Details</h2>
-      <dl className="facts">
-        <dt>Namespace ID</dt>
-        <dd>
+    <Section title="Details">
+      <Facts>
+        <Fact label="Namespace ID">
           <div className="row">
-            <code>{namespace.namespace_id}</code>
+            <Code>{namespace.namespace_id}</Code>
             <CopyButton value={namespace.namespace_id} />
           </div>
-        </dd>
-        <dt>Status</dt>
-        <dd>{namespace.active ? 'Active' : 'Deactivated'}</dd>
-        <dt>Your role</dt>
-        <dd>{role ? ROLE_LABELS[role] : '—'}</dd>
-        <dt>Created</dt>
-        <dd>{formatDate(namespace.created_at)}</dd>
-      </dl>
-    </section>
+        </Fact>
+        <Fact label="Status">{namespace.active ? 'Active' : 'Deactivated'}</Fact>
+        <Fact label="Your role">{role ? ROLE_LABELS[role] : '—'}</Fact>
+        <Fact label="Created">{formatDate(namespace.created_at)}</Fact>
+      </Facts>
+    </Section>
   )
 }
 

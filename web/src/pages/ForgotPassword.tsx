@@ -1,7 +1,9 @@
 import { Link, useLocation } from 'react-router-dom'
+import { Text } from '@cypher-asi/zui'
 import { requestPasswordReset } from '@/api/emailAccount'
 import { EmailLinkForm } from '@/components/EmailLinkForm'
 import { Layout } from '@/components/Layout'
+import { PageTitle } from '@/components/PageTitle'
 
 /** /forgot-password: email a password-reset link. */
 export function ForgotPassword() {
@@ -10,10 +12,10 @@ export function ForgotPassword() {
 
   return (
     <Layout narrow>
-      <h1>Reset your password</h1>
-      <p className="muted">
+      <PageTitle>Reset your password</PageTitle>
+      <Text variant="muted">
         Enter the email address you sign in with. We'll email you a link to choose a new password.
-      </p>
+      </Text>
       <EmailLinkForm
         initialEmail={typeof prefill === 'string' ? prefill : ''}
         submitLabel="Email me a reset link"
@@ -23,9 +25,9 @@ export function ForgotPassword() {
           `If an account signs in with ${email}, we've emailed it a link to reset the password. The link works once, for 30 minutes.`
         }
       />
-      <p className="muted small">
+      <Text variant="muted" size="sm">
         Remembered it? <Link to="/signin">Back to sign in</Link>
-      </p>
+      </Text>
     </Layout>
   )
 }
