@@ -152,14 +152,7 @@ impl<S: Storage + 'static> Integrations for IntegrationsService<S> {
         if event.timestamp == 0 {
             event.timestamp = current_timestamp();
         }
-        event.sequence = self.next_sequence(event.namespace_id).await?;
-        self.storage
-            .put(
-                CF_REVOCATION_EVENTS,
-                &events::event_key(event.namespace_id, event.sequence),
-                &event,
-            )
-            .await?;
+        self.append_event(&mut event).await?;
         // Delivery happens only from the outbox drain (cron), never here.
         self.enqueue_webhooks(&event).await
     }

@@ -16,6 +16,7 @@ mod service;
 pub mod traits;
 pub mod types;
 pub mod webhook;
+mod webhook_target;
 
 pub use errors::{Error, Result};
 pub use service::{

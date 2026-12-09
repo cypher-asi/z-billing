@@ -11,7 +11,8 @@ use crate::{Error, Result};
 use uuid::Uuid;
 use zid_storage::column_families::{CF_EVENT_SEQUENCES, CF_REVOCATION_EVENTS};
 use zid_storage::sweep::key_bytes;
-use zid_storage::Storage;
+use zid_storage::traits::BatchExt;
+use zid_storage::{Storage, StorageError};
 
 use super::{has_event_scope, should_deliver_event, IntegrationsService};
 
@@ -21,8 +22,8 @@ pub const MAX_EVENTS_PAGE: usize = 500;
 /// Byte length of an event key after bincode's length word.
 const EVENT_KEY_LEN: u64 = 24;
 
-/// Attempts at claiming the next sequence before giving up; each failed
-/// attempt means another instance published in the same namespace.
+/// Attempts at storing an event under the next sequence before giving up;
+/// each failed attempt means another publisher took that sequence first.
 const SEQUENCE_ATTEMPTS: usize = 32;
 
 /// Storage key of the event `sequence` in `namespace_id`.
@@ -34,23 +35,39 @@ pub(crate) fn event_key(namespace_id: Uuid, sequence: u64) -> Vec<u8> {
 }
 
 impl<S: Storage + 'static> IntegrationsService<S> {
-    /// Claim the next sequence of `namespace_id` with compare-and-swap, so
-    /// concurrent publishers on any instance get distinct, increasing values.
-    pub(crate) async fn next_sequence(&self, namespace_id: Uuid) -> Result<u64> {
+    /// Store `event` under the next sequence of its namespace, setting
+    /// `event.sequence`.
+    ///
+    /// The event row and the namespace counter are written in one batch,
+    /// and the event row is insert-if-absent: of two publishers that read
+    /// the same counter, one commits and the other gets `AlreadyExists` and
+    /// retries from the new counter. So event N+1 is only ever committed
+    /// after the counter reads N, which happens once event N is committed:
+    /// a reader that sees N+1 also sees N, and a poller advancing its
+    /// cursor never skips an event.
+    ///
+    /// Assumes a slot is not freed while a publisher is between reading the
+    /// counter and committing; retention removes only events older than its
+    /// window (days), far longer than one publish.
+    pub(crate) async fn append_event(&self, event: &mut RevocationEvent) -> Result<()> {
+        let namespace_id = event.namespace_id;
         for _ in 0..SEQUENCE_ATTEMPTS {
             let current: Option<u64> = self.storage.get(CF_EVENT_SEQUENCES, &namespace_id).await?;
-            let next = current.unwrap_or(0) + 1;
-            let claimed = self
-                .storage
-                .compare_and_swap_entry(
-                    CF_EVENT_SEQUENCES,
-                    &namespace_id,
-                    current.as_ref(),
-                    Some(&next),
-                )
-                .await?;
-            if claimed {
-                return Ok(next);
+            event.sequence = current
+                .unwrap_or(0)
+                .checked_add(1)
+                .ok_or(Error::SequenceGenerationFailed)?;
+            let mut batch = self.storage.batch();
+            batch.insert(
+                CF_REVOCATION_EVENTS,
+                &event_key(namespace_id, event.sequence),
+                &*event,
+            )?;
+            batch.put(CF_EVENT_SEQUENCES, &namespace_id, &event.sequence)?;
+            match batch.commit().await {
+                Ok(()) => return Ok(()),
+                Err(StorageError::AlreadyExists) => continue,
+                Err(error) => return Err(error.into()),
             }
         }
         Err(Error::SequenceGenerationFailed)
