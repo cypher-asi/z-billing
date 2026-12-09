@@ -14,7 +14,9 @@ import { LinkWalletButton } from './LinkWalletButton'
 /**
  * Sign-in methods. What the server supports today decides what is shown:
  * - GET /v1/credentials lists only connected (OAuth) accounts, not email
- *   addresses or wallets, so those appear only as "added" notices.
+ *   addresses or wallets, so those appear only as notices. An added email
+ *   is attached only once the link emailed to it is opened, so the notice
+ *   asks the user to check that inbox.
  * - Removal works for connected accounts; the server refuses to remove
  *   email credentials, and its set-primary route changes nothing, so
  *   neither action is offered.
@@ -25,10 +27,9 @@ export function SignInMethods() {
   const [adding, setAdding] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
-  const onEmailAdded = () => {
+  const onEmailAdded = (email: string) => {
     setAdding(false)
-    setNotice('Email sign-in added.')
-    reload()
+    setNotice(`Check ${email} for a link to confirm this address. It becomes a way to sign in once you open the link.`)
   }
 
   return (

@@ -33,7 +33,8 @@ export function EmailSignUp({ onBack }: { onBack: () => void }) {
     const created = await run(async () => ((await valid()) ? signUpWithEmail(email, password.secret) : undefined))
     if (!created) return
     signIn(created, 'email')
-    navigate('/account', { replace: true, state: { welcome: true } })
+    const verifyEmail = created.email_verified === false ? email.trim() : undefined
+    navigate('/account', { replace: true, state: { welcome: true, verifyEmail } })
   }
 
   return (

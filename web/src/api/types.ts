@@ -15,6 +15,14 @@ export interface IdentityCreationResponse extends LoginResponse {
   tier: string
   auth_method: string
   primary_identifier: string
+  /** Email sign-ups: false until the emailed link is opened. */
+  email_verified?: boolean
+}
+
+/** GET /v1/auth/email/status */
+export interface EmailStatus {
+  email: string
+  email_verified: boolean
 }
 
 export interface CreateIdentityResponse {

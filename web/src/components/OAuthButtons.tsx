@@ -4,6 +4,7 @@ import { beginOAuth, isProviderUnavailable, unavailableMessage } from '@/flows/o
 import { providerName } from '@/lib/format'
 import { useAction } from '@/lib/hooks'
 import { useSession } from '@/session/useSession'
+import { ActionError } from './ActionError'
 import { Alert } from './Alert'
 import { Button } from './Button'
 
@@ -16,7 +17,7 @@ interface OAuthButtonsProps {
 /** One button per OAuth provider; each leaves for the provider. */
 export function OAuthButtons({ purpose, returnTo = '/account' }: OAuthButtonsProps) {
   const { call } = useSession()
-  const { busy, error, setError, run } = useAction()
+  const { busy, error, errorCode, setError, run } = useAction()
   const [pending, setPending] = useState<OAuthProvider | null>(null)
   const [unavailable, setUnavailable] = useState<string | null>(null)
 
@@ -38,7 +39,7 @@ export function OAuthButtons({ purpose, returnTo = '/account' }: OAuthButtonsPro
   return (
     <div className="stack">
       {unavailable && <Alert kind="info">{unavailable}</Alert>}
-      {error && <Alert kind="error">{error}</Alert>}
+      <ActionError error={error} code={errorCode} />
       <div className="oauth-buttons">
         {OAUTH_PROVIDERS.map((provider) => (
           <Button key={provider} variant="secondary" busy={busy && pending === provider} disabled={busy} onClick={() => start(provider)}>
