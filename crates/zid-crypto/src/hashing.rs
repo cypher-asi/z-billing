@@ -15,6 +15,12 @@ pub fn blake3_hash(data: &[u8]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
+/// Keyed BLAKE3 hash (a MAC): without `key`, outputs cannot be recomputed,
+/// so hashing guessable values such as emails does not let them be guessed.
+pub fn blake3_keyed_hash(key: &[u8; 32], data: &[u8]) -> [u8; 32] {
+    blake3::keyed_hash(key, data).into()
+}
+
 /// Derive a key ID from a public key using BLAKE3
 /// Returns first 16 bytes of BLAKE3 hash as key identifier
 pub fn derive_key_id(public_key: &[u8; 32]) -> [u8; 16] {
@@ -100,6 +106,20 @@ pub fn constant_time_compare(a: &[u8], b: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyed_hash_depends_on_the_key() {
+        let data = b"someone@example.com";
+        assert_eq!(
+            blake3_keyed_hash(&[1; 32], data),
+            blake3_keyed_hash(&[1; 32], data)
+        );
+        assert_ne!(
+            blake3_keyed_hash(&[1; 32], data),
+            blake3_keyed_hash(&[2; 32], data)
+        );
+        assert_ne!(blake3_keyed_hash(&[1; 32], data), blake3_hash(data));
+    }
 
     #[test]
     fn test_blake3_hash_deterministic() {

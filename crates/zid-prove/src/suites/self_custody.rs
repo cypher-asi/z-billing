@@ -139,6 +139,27 @@ async fn by_id(ctx: &Ctx, keys: &SelfCustody, session: &Session) -> Result<Strin
     Ok(format!("created_at {}", field(&body, "created_at")?))
 }
 
+/// Another identity's id must answer like an unknown one: GET
+/// /v1/identity/:id serves only the caller's own identity.
+pub async fn other_identity_hidden(
+    ctx: &Ctx,
+    caller: &Session,
+    other_identity_id: &str,
+) -> Result<String> {
+    let path = format!("/v1/identity/{other_identity_id}");
+    let other = ctx
+        .api
+        .get(&path, caller.token())
+        .await?
+        .expect_error(404)?;
+    let unknown = format!("/v1/identity/{}", uuid::Uuid::new_v4());
+    ctx.api
+        .get(&unknown, caller.token())
+        .await?
+        .expect_error(404)?;
+    Ok(format!("{other}, same as an unknown id"))
+}
+
 fn offline_verify(ctx: &Ctx, keys: &SelfCustody, session: &Session) -> Result<String> {
     let Some(jwks) = &ctx.jwks else {
         bail!("JWKS unavailable (see the JWKS step)");

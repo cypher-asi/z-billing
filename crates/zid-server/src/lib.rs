@@ -11,6 +11,7 @@ mod embedded;
 mod error;
 mod extractors;
 mod ip_limits;
+mod log_privacy;
 mod middleware;
 mod opaque_setup;
 mod request_context;

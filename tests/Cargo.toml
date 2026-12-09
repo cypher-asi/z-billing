@@ -103,3 +103,8 @@ harness = true
 name = "login_limits"
 path = "integration/login_limits.rs"
 harness = true
+
+[[test]]
+name = "identity_lookup"
+path = "integration/identity_lookup.rs"
+harness = true

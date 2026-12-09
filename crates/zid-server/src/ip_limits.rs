@@ -103,8 +103,11 @@ pub async fn anonymous_endpoint_limit_middleware(
     match admission {
         Ok(IpAdmission::Allowed { .. }) => next.run(req).await,
         Ok(IpAdmission::Limited { retry_after_secs }) => {
-            // No client IP in logs; the request log carries its pseudonym.
-            tracing::warn!(class = endpoint.class, "Per-IP endpoint limit exceeded");
+            tracing::warn!(
+                ip_pseudonym = %state.log_pseudonyms.ip(&ip),
+                class = endpoint.class,
+                "Per-IP endpoint limit exceeded"
+            );
             ApiError::RateLimited { retry_after_secs }.into_response()
         }
         Err(zid_policy::PolicyError::RateLimitExceeded(_)) => ApiError::RateLimited {

@@ -11,6 +11,7 @@ use zid_storage::RocksDbStorage;
 use zid_storage::{AnyStorage, EncryptedStorage, StorageCipher};
 
 use crate::config::{Config, StorageConfig};
+use crate::log_privacy::LogPseudonyms;
 use crate::opaque_setup::load_or_generate_opaque_setup;
 
 /// No-op event publisher for identity core (we'll use integrations for real events)
@@ -48,6 +49,8 @@ pub struct AppState {
     pub policy_engine: Arc<PolicyEngine>,
     /// Sends verification and password-reset emails.
     pub mailer: crate::email::Mailer,
+    /// Keyed pseudonyms for emails and IP addresses in logs.
+    pub(crate) log_pseudonyms: LogPseudonyms,
 }
 
 /// Open the configured backend (see [`StorageConfig`]). For Postgres this
@@ -149,9 +152,11 @@ impl AppState {
         let integrations_service = Arc::new(IntegrationsService::new(storage.clone()));
 
         let mailer = crate::email::Mailer::from_config(&config.email);
+        let log_pseudonyms = LogPseudonyms::from_master_key(&config.service_master_key)?;
 
         Ok(AppState {
             mailer,
+            log_pseudonyms,
             config,
             storage,
             identity_service,
