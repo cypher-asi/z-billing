@@ -245,3 +245,141 @@ pub async fn batch_insert_race<S: Storage + 'static>(storage: Arc<S>) {
     let owner: Option<Uuid> = storage.get(CF_AUTH_LINKS_BY_METHOD, &claim).await.unwrap();
     assert_eq!(owner, Some(winners[0]));
 }
+
+/// `compare_and_swap_entry` inserts if absent, replaces and deletes only
+/// from the expected state.
+pub async fn compare_and_swap_entry<S: Storage>(storage: Arc<S>) {
+    let (first, second) = (sample("first"), sample("second"));
+    let key = Uuid::new_v4();
+    let cf = CF_REFRESH_TOKENS;
+    let none: Option<&TestData> = None;
+    let swap = |expected: Option<&TestData>, new: Option<&TestData>| {
+        let (storage, expected, new) = (Arc::clone(&storage), expected.cloned(), new.cloned());
+        async move {
+            storage
+                .compare_and_swap_entry(cf, &key, expected.as_ref(), new.as_ref())
+                .await
+                .unwrap()
+        }
+    };
+    assert!(swap(none, none).await, "absence check on an absent key");
+    assert!(!swap(Some(&first), Some(&second)).await);
+    assert!(swap(none, Some(&first)).await, "insert if absent");
+    assert!(
+        !swap(none, Some(&second)).await,
+        "insert over a present key"
+    );
+    assert!(
+        !swap(Some(&second), none).await,
+        "delete from a value not stored"
+    );
+    assert!(swap(Some(&first), Some(&second)).await);
+    let stored: Option<TestData> = storage.get(cf, &key).await.unwrap();
+    assert_eq!(stored, Some(second.clone()));
+    assert!(swap(Some(&second), none).await, "delete if unchanged");
+    assert!(!storage.exists(cf, &key).await.unwrap());
+}
+
+/// Racing inserts-if-absent through `compare_and_swap_entry`: one wins.
+pub async fn compare_and_swap_entry_race<S: Storage + 'static>(storage: Arc<S>) {
+    let key = Uuid::new_v4();
+    let tasks: Vec<_> = (0..8)
+        .map(|i| {
+            let storage = Arc::clone(&storage);
+            tokio::spawn(async move {
+                let new = sample(&format!("writer-{i}"));
+                storage
+                    .compare_and_swap_entry(CF_REFRESH_TOKENS, &key, None, Some(&new))
+                    .await
+                    .unwrap()
+            })
+        })
+        .collect();
+    let mut wins = 0;
+    for task in tasks {
+        if task.await.unwrap() {
+            wins += 1;
+        }
+    }
+    assert_eq!(wins, 1);
+}
+
+/// Walk every page of `prefix` in `cf`; returns the caller keys seen.
+async fn walk_pages<S, K, V>(storage: &S, cf: &str, prefix: &K, limit: usize) -> Vec<Vec<u8>>
+where
+    S: Storage,
+    K: serde::Serialize + Send + Sync,
+    V: serde::de::DeserializeOwned + Send,
+{
+    let (mut seen, mut after) = (Vec::new(), None::<Vec<u8>>);
+    for _ in 0..100 {
+        let page = storage
+            .scan_page::<K, V>(cf, prefix, after.as_deref(), limit)
+            .await
+            .unwrap();
+        assert!(page.entries.len() <= limit);
+        seen.extend(page.entries.into_iter().map(|(key, _)| key));
+        match page.next {
+            Some(next) => after = Some(next),
+            None => return seen,
+        }
+    }
+    panic!("paging did not finish");
+}
+
+/// Paging a plain family returns each entry once, in key order, the same
+/// set as `get_by_prefix`.
+pub async fn scan_page_walks_every_entry<S: Storage>(storage: Arc<S>) {
+    let (owner, other) = (Uuid::new_v4(), Uuid::new_v4());
+    for identity in [owner, owner, owner, owner, owner, other] {
+        let key = (identity, Uuid::new_v4());
+        storage
+            .put(CF_MACHINE_KEYS_BY_IDENTITY, &key, &())
+            .await
+            .unwrap();
+    }
+    let cf = CF_MACHINE_KEYS_BY_IDENTITY;
+    let all: Vec<(Vec<u8>, ())> = storage.get_by_prefix(cf, &owner).await.unwrap();
+    let mut expected: Vec<Vec<u8>> = all.into_iter().map(|(key, _)| key).collect();
+    expected.sort();
+    for limit in [1, 2, 5, 6, 100] {
+        assert_eq!(
+            walk_pages::<_, _, ()>(storage.as_ref(), cf, &owner, limit).await,
+            expected
+        );
+    }
+    assert_eq!(
+        walk_pages::<_, _, ()>(storage.as_ref(), cf, &(), 4)
+            .await
+            .len(),
+        6
+    );
+}
+
+/// Paging a hashed-key family still returns each matching entry once.
+pub async fn scan_page_hashed_family<S: Storage>(storage: Arc<S>) {
+    for i in 0..5 {
+        let key = format!("ip:10.0.0.{i}");
+        storage
+            .put(CF_RATE_LIMITS, &key, &(i as u64))
+            .await
+            .unwrap();
+    }
+    storage
+        .put(CF_RATE_LIMITS, &"id:someone".to_string(), &9u64)
+        .await
+        .unwrap();
+    let mut seen: Vec<String> = walk_pages::<_, _, u64>(storage.as_ref(), CF_RATE_LIMITS, &(), 2)
+        .await
+        .iter()
+        .map(|key| bincode::deserialize(key).unwrap())
+        .collect();
+    seen.sort();
+    assert_eq!(seen.len(), 6);
+    assert_eq!(seen[0], "id:someone");
+    let page = storage
+        .scan_page::<_, u64>(CF_RATE_LIMITS, &(), None, 100)
+        .await
+        .unwrap();
+    assert_eq!((page.entries.len(), page.next), (6, None));
+}
