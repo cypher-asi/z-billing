@@ -36,6 +36,8 @@ base64 = "0.21"
 chrono = "0.4"
 tempfile = "3.8"
 argon2 = "0.5"
+# Wallet keys for the wallet sign-in tests
+k256 = { version = "0.13", features = ["ecdsa"] }
 
 [[test]]
 name = "identity_creation"
@@ -70,4 +72,9 @@ harness = true
 [[test]]
 name = "cron_cleanup"
 path = "integration/cron_cleanup.rs"
+harness = true
+
+[[test]]
+name = "wallet_auth"
+path = "integration/wallet_auth.rs"
 harness = true

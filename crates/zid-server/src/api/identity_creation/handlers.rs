@@ -7,21 +7,25 @@ use axum::{
 use base64::prelude::*;
 use std::sync::Arc;
 use zid_identity_core::IdentityCore;
-use zid_methods::{AuthMethods, EmailRegisterFinishRequest, EmailRegisterInitRequest};
+use zid_methods::{
+    AuthMethods, EmailRegisterFinishRequest, EmailRegisterInitRequest, WalletNoncePurpose,
+};
 use zid_sessions::SessionManager;
 
 use super::helpers::{
-    format_expires_at, parse_hex_32, parse_oauth_provider, parse_wallet_type,
-    provider_display_name, truncate_wallet_address,
+    format_expires_at, parse_hex_32, parse_oauth_provider, provider_display_name,
+    truncate_wallet_address,
 };
 use super::types::{
     CompleteWalletIdentityRequest, CreateEmailIdentityFinishRequest,
     CreateEmailIdentityInitRequest, CreateEmailIdentityInitResponse, IdentityCreationResponse,
-    InitiateWalletIdentityRequest, InitiateWalletResponse, OAuthIdentityCallbackRequest,
-    OAuthIdentityInitiateResponse, TierStatusResponse, UpgradeIdentityRequest,
-    UpgradeIdentityResponse,
+    OAuthIdentityCallbackRequest, OAuthIdentityInitiateResponse, TierStatusResponse,
+    UpgradeIdentityRequest, UpgradeIdentityResponse,
 };
 use crate::api::helpers::{parse_hex_signature, parse_hex_verifying_key};
+use crate::api::wallet_proof::{
+    issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse,
+};
 use crate::{
     error::{map_service_error, ApiError},
     extractors::JsonWithErrors,
@@ -225,23 +229,12 @@ pub async fn complete_oauth_identity(
     }))
 }
 
-/// POST /v1/identity/wallet/challenge - Initiate wallet identity creation
+/// POST /v1/identity/wallet/challenge - Nonce and message for wallet sign-up
 pub async fn initiate_wallet_identity(
     State(state): State<Arc<AppState>>,
-    JsonWithErrors(req): JsonWithErrors<InitiateWalletIdentityRequest>,
-) -> Result<Json<InitiateWalletResponse>, ApiError> {
-    let wallet_type = parse_wallet_type(&req.wallet_type)?;
-
-    let (challenge_id, message) = state
-        .auth_service
-        .initiate_wallet_identity_creation(wallet_type, req.address)
-        .await
-        .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
-
-    Ok(Json(InitiateWalletResponse {
-        challenge_id,
-        message_to_sign: message,
-    }))
+    JsonWithErrors(body): JsonWithErrors<WalletNonceBody>,
+) -> Result<Json<WalletNonceResponse>, ApiError> {
+    issue_nonce(&state, body, WalletNoncePurpose::SignUp, None).await
 }
 
 /// POST /v1/identity/wallet/verify - Complete wallet identity creation (auto-login)
@@ -250,31 +243,21 @@ pub async fn complete_wallet_identity(
     ctx: RequestContext,
     JsonWithErrors(req): JsonWithErrors<CompleteWalletIdentityRequest>,
 ) -> Result<Json<IdentityCreationResponse>, ApiError> {
-    let wallet_type = parse_wallet_type(&req.wallet_type)?;
+    tracing::info!(ip = %ctx.ip_address, "Wallet identity creation attempt");
 
-    tracing::info!(
-        ip = %ctx.ip_address,
-        wallet_type = ?wallet_type,
-        "Wallet identity creation attempt"
-    );
-
-    let auth_method = format!("wallet:{}", req.wallet_type.to_lowercase());
-    let wallet_address = req.address.clone();
-
-    let signature = hex::decode(&req.signature)
-        .map_err(|_| ApiError::InvalidRequest("Invalid hex encoding for signature".to_string()))?;
-
-    let response = state
+    let proof = SignedWalletMessage {
+        message: req.message,
+        signature: req.signature,
+    }
+    .into_proof()?;
+    let (response, wallet) = state
         .auth_service
-        .complete_wallet_identity_creation(
-            wallet_type,
-            req.address,
-            req.challenge_id,
-            signature,
-            req.namespace_name,
-        )
+        .sign_up_with_wallet(proof, req.namespace_name)
         .await
         .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
+    let wallet_type = wallet.wallet_type;
+    let auth_method = format!("wallet:{}", wallet_type.as_str());
+    let wallet_address = wallet.address;
 
     let machine = state
         .identity_service

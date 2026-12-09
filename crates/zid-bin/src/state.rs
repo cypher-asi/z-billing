@@ -228,6 +228,8 @@ pub enum AppMessage {
     // Credentials
     CredentialsLoaded(Vec<CredentialViewModel>),
     CredentialLinked(CredentialViewModel),
+    /// EIP-4361 message the wallet must sign to be linked
+    WalletLinkMessage(String),
     CredentialRevoked {
         method_type: String,
         method_id: String,
@@ -399,6 +401,7 @@ pub struct AppState {
     pub add_email_password: String,
     pub add_wallet_address: String,
     pub add_wallet_signature: String,
+    pub add_wallet_message: String,
 
     // Freeze dialog
     pub show_freeze_dialog: bool,
@@ -500,6 +503,7 @@ impl AppState {
             add_email_password: String::new(),
             add_wallet_address: String::new(),
             add_wallet_signature: String::new(),
+            add_wallet_message: String::new(),
             show_freeze_dialog: false,
             freeze_reason: FreezeReason::UserRequested,
             settings,
@@ -665,7 +669,14 @@ impl AppState {
                 self.show_add_credential_dialog = false;
                 self.add_email_address.clear();
                 self.add_email_password.clear();
+                self.add_wallet_message.clear();
+                self.add_wallet_signature.clear();
                 self.add_toast(ToastLevel::Success, "Credential linked".into());
+            }
+
+            AppMessage::WalletLinkMessage(message) => {
+                self.add_wallet_message = message;
+                self.add_wallet_signature.clear();
             }
 
             AppMessage::CredentialRevoked {

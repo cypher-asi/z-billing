@@ -105,14 +105,17 @@ impl AppState {
         let opaque_server_setup =
             load_or_generate_opaque_setup(storage.as_ref(), &config.service_master_key).await?;
 
-        let auth_service = Arc::new(AuthMethodsService::with_oauth_configs(
-            identity_service.clone(),
-            policy_engine.clone(),
-            storage.clone(),
-            config.service_master_key,
-            oauth_configs(&config),
-            Arc::new(opaque_server_setup),
-        ));
+        let auth_service = Arc::new(
+            AuthMethodsService::with_oauth_configs(
+                identity_service.clone(),
+                policy_engine.clone(),
+                storage.clone(),
+                config.service_master_key,
+                oauth_configs(&config),
+                Arc::new(opaque_server_setup),
+            )
+            .with_wallet_auth_config(config.wallet_auth.clone()),
+        );
 
         let session_service = Arc::new(SessionService::with_event_publisher(
             storage.clone(),

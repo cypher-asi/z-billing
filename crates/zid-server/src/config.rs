@@ -63,6 +63,9 @@ pub struct Config {
 
     /// Hosting-specific switches (integrations, client IP header)
     pub deployment: crate::deployment::DeploymentConfig,
+
+    /// Domain, chains and nonce lifetime of wallet sign-in messages
+    pub wallet_auth: zid_methods::WalletAuthConfig,
 }
 
 /// Where the server keeps its records: Postgres with application-level
@@ -128,6 +131,7 @@ impl Config {
             cors_allowed_origins,
             trusted_proxies,
             deployment: crate::deployment::DeploymentConfig::from_env()?,
+            wallet_auth: crate::wallet_auth_config::wallet_auth_config_from_env()?,
         })
     }
 

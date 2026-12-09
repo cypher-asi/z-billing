@@ -19,6 +19,7 @@ mod identity_creation;
 mod machine;
 mod oauth;
 mod wallet;
+mod wallet_nonce;
 
 // Re-export identity creation types
 pub use identity_creation::IdentityCreationResponse;
@@ -31,7 +32,7 @@ pub use cleanup::{start_cleanup_task, CleanupStats, DEFAULT_CLEANUP_INTERVAL_SEC
 pub(crate) use zid_storage::column_families::{
     CF_AUTH_CREDENTIALS, CF_CHALLENGES, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY,
     CF_OAUTH_STATES, CF_OPAQUE_LOGIN_STATE, CF_USED_NONCES, CF_WALLET_CREDENTIALS,
-    CF_WALLET_CREDENTIALS_BY_IDENTITY,
+    CF_WALLET_CREDENTIALS_BY_IDENTITY, CF_WALLET_NONCES,
 };
 
 /// OAuth provider configuration
@@ -72,6 +73,8 @@ where
     pub(self) service_master_key: Zeroizing<[u8; 32]>,
     /// Node-local OPAQUE `ServerSetup` shared across all email auth operations.
     pub(self) opaque_server_setup: Arc<opaque_ke::ServerSetup<zid_crypto::ZeroAuthOpaque>>,
+    /// Domain, chains and nonce lifetime of wallet sign-in messages.
+    pub(self) wallet_auth: crate::wallet_auth::WalletAuthConfig,
 }
 
 impl<I, P, S> Drop for AuthMethodsService<I, P, S>
@@ -126,7 +129,14 @@ where
             oauth_configs,
             service_master_key: Zeroizing::new(service_master_key),
             opaque_server_setup,
+            wallet_auth: crate::wallet_auth::WalletAuthConfig::default(),
         }
+    }
+
+    /// Use `config` for wallet sign-in messages instead of the defaults.
+    pub fn with_wallet_auth_config(mut self, config: crate::wallet_auth::WalletAuthConfig) -> Self {
+        self.wallet_auth = config;
+        self
     }
 
     /// Create a virtual machine for email-only authentication
@@ -310,36 +320,6 @@ where
         self.revoke_oauth_link(identity_id, provider).await
     }
 
-    async fn authenticate_wallet(
-        &self,
-        signature: WalletSignature,
-        ip_address: String,
-        user_agent: String,
-    ) -> Result<AuthResult> {
-        self.authenticate_wallet(signature, ip_address, user_agent)
-            .await
-    }
-
-    async fn authenticate_wallet_by_address(
-        &self,
-        wallet_address: String,
-        ip_address: String,
-        user_agent: String,
-    ) -> Result<AuthResult> {
-        self.authenticate_wallet_by_address(wallet_address, ip_address, user_agent)
-            .await
-    }
-
-    async fn attach_wallet_credential(
-        &self,
-        identity_id: Uuid,
-        wallet_address: String,
-        chain: String,
-    ) -> Result<()> {
-        self.attach_wallet_credential(identity_id, wallet_address, chain)
-            .await
-    }
-
     async fn revoke_wallet_credential(
         &self,
         identity_id: Uuid,
@@ -395,3 +375,7 @@ where
         Ok(credentials)
     }
 }
+
+#[cfg(test)]
+#[path = "wallet_tests.rs"]
+mod wallet_tests;

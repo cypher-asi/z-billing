@@ -57,6 +57,7 @@ const COVERED: &[&str] = &[
     CF_AUTH_CREDENTIALS,
     CF_CHALLENGES,
     CF_USED_NONCES,
+    CF_WALLET_NONCES,
     CF_OAUTH_STATES,
     CF_OAUTH_LINKS,
     CF_OAUTH_LINKS_BY_IDENTITY,
@@ -196,7 +197,8 @@ async fn auth_method_records() {
     assert_eq!(read, Some(primary));
 }
 
-/// Short-lived login records: challenges, used nonces, OAuth and OPAQUE state.
+/// Short-lived login records: challenges, used nonces, wallet nonces, OAuth
+/// and OPAQUE state.
 #[tokio::test]
 async fn login_state_records() {
     let db = Db::new().await;
@@ -216,6 +218,28 @@ async fn login_state_records() {
         &recovery_key,
         &(expiry + 1),
         Write::Batch,
+        b"",
+    )
+    .await;
+
+    // Wallet sign-in: nonce record, then its single-use claim.
+    let nonce = hex::encode([0x3Bu8; 16]);
+    let record = wallet_nonce_record(identity_id);
+    db.round_trip(
+        CF_WALLET_NONCES,
+        &nonce,
+        &record,
+        Write::PutIfAbsent,
+        WALLET.as_bytes(),
+    )
+    .await;
+    let claim = format!("wallet:{nonce}");
+    let claim_expiry = record.expires_at + 60;
+    db.round_trip(
+        CF_USED_NONCES,
+        &claim,
+        &claim_expiry,
+        Write::PutIfAbsent,
         b"",
     )
     .await;
@@ -380,4 +404,16 @@ async fn policy_and_server_records() {
     let cf = CF_OPAQUE_SERVER_SETUP;
     db.round_trip(cf, &setup_key, &blob, Write::PutIfAbsent, b"")
         .await;
+}
+
+fn wallet_nonce_record(identity_id: Uuid) -> zid_methods::wallet_auth::WalletNonceRecord {
+    zid_methods::wallet_auth::WalletNonceRecord {
+        purpose: zid_methods::WalletNoncePurpose::Link,
+        wallet_type: zid_methods::WalletType::Ethereum,
+        address: WALLET.to_string(),
+        chain_id: "1".to_string(),
+        identity_id: Some(identity_id),
+        issued_at: 1_750_000_000,
+        expires_at: 1_750_000_300,
+    }
 }

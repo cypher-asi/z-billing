@@ -1,17 +1,20 @@
-//! EVM wallet authentication methods.
+//! Wallet sign-in, linking and revocation.
+//!
+//! Every path that trusts a wallet address first proves ownership with a
+//! signed EIP-4361 message over a server-issued nonce (see
+//! [`crate::wallet_auth`] and `service::wallet_nonce`).
 
-use crate::{challenge::*, errors::*, types::*, wallet::verify_wallet_signature};
-use tracing::{info, warn};
+use crate::wallet_auth::{ExpectedProof, VerifiedWallet, WalletNoncePurpose, WalletProof};
+use crate::{errors::*, types::*};
+use tracing::info;
 use uuid::Uuid;
 use zid_crypto::current_timestamp;
 use zid_identity_core::{IdentityCore, IdentityStatus};
 use zid_policy::{Operation, PolicyContext, PolicyEngine, Verdict};
+use zid_storage::column_families::CF_AUTH_LINKS_BY_METHOD;
 use zid_storage::Storage;
 
-use super::{
-    AuthMethodsService, CF_CHALLENGES, CF_USED_NONCES, CF_WALLET_CREDENTIALS,
-    CF_WALLET_CREDENTIALS_BY_IDENTITY,
-};
+use super::{AuthMethodsService, CF_WALLET_CREDENTIALS, CF_WALLET_CREDENTIALS_BY_IDENTITY};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
 where
@@ -19,143 +22,89 @@ where
     P: PolicyEngine,
     S: Storage,
 {
-    /// Authenticate using an EVM wallet signature.
-    ///
-    /// # Arguments
-    ///
-    /// * `signature` - Wallet signature containing challenge ID, wallet address, and signature
-    /// * `ip_address` - Client IP address for policy evaluation
-    /// * `user_agent` - Client user agent for policy evaluation
-    ///
-    /// # Returns
-    ///
-    /// Authentication result with identity and machine information
-    pub(super) async fn authenticate_wallet(
+    /// Sign in with a wallet: `proof` must be a message signed over a
+    /// sign-in nonce by a wallet linked to an identity.
+    pub async fn sign_in_with_wallet(
         &self,
-        signature: WalletSignature,
+        proof: WalletProof,
         ip_address: String,
         user_agent: String,
     ) -> Result<AuthResult> {
-        info!("Authenticating wallet {}", signature.wallet_address);
-
-        // Step 1: Get and validate challenge
-        let challenge = self
-            .validate_and_consume_wallet_challenge(&signature)
-            .await?;
-
-        // Step 2: Verify wallet signature
-        self.verify_wallet_signature_internal(&challenge, &signature)?;
-
-        // Step 3: Get wallet credential
-        let credential = self
-            .get_wallet_credential(&signature.wallet_address)
-            .await?;
-
-        // Step 4: Check identity status
-        let identity = self
-            .check_wallet_identity_status(credential.identity_id)
-            .await?;
-
-        // Step 5: Create virtual machine
-        let machine_id = self.create_virtual_machine(credential.identity_id).await?;
-
-        // Step 6: Evaluate policy
-        let auth_result = self
-            .evaluate_wallet_auth_policy(
-                credential.identity_id,
-                identity.identity_id,
-                machine_id,
-                ip_address,
-                user_agent,
-            )
-            .await?;
-
-        // Step 7: Update credential last_used_at
-        self.update_wallet_credential_usage(&signature.wallet_address, &credential)
-            .await?;
-
-        info!(
-            "Wallet authentication successful for identity {}",
-            credential.identity_id
-        );
-
-        Ok(auth_result)
+        let expected = ExpectedProof {
+            purpose: WalletNoncePurpose::SignIn,
+            identity_id: None,
+        };
+        let wallet = self.verify_wallet_proof(&proof, expected).await?;
+        self.authenticate_verified_wallet(&wallet.address, ip_address, user_agent)
+            .await
     }
 
-    /// Attach a wallet credential to an identity.
-    ///
-    /// # Arguments
-    ///
-    /// * `identity_id` - The identity to attach the wallet to
-    /// * `wallet_address` - The EVM wallet address
-    /// * `chain` - The blockchain chain (e.g., "ethereum", "polygon")
-    ///
-    /// # Returns
-    ///
-    /// `Ok(())` if successful, error otherwise
-    pub(super) async fn attach_wallet_credential(
+    /// Link a wallet to `identity_id`: `proof` must be a message signed over
+    /// a link nonce issued to that identity.
+    pub async fn link_wallet(
         &self,
         identity_id: Uuid,
-        wallet_address: String,
-        chain: String,
+        proof: WalletProof,
+    ) -> Result<VerifiedWallet> {
+        let expected = ExpectedProof {
+            purpose: WalletNoncePurpose::Link,
+            identity_id: Some(identity_id),
+        };
+        let wallet = self.verify_wallet_proof(&proof, expected).await?;
+        self.identity_core.get_identity(identity_id).await?;
+        self.ensure_wallet_unlinked(wallet.wallet_type, &wallet.address)
+            .await?;
+        self.store_wallet_credential(identity_id, &wallet).await?;
+        info!("Wallet credential linked for identity {}", identity_id);
+        Ok(wallet)
+    }
+
+    /// Fail if the wallet is already linked to any identity, through either
+    /// the wallet credential or the auth-link index.
+    pub(super) async fn ensure_wallet_unlinked(
+        &self,
+        wallet_type: WalletType,
+        address: &str,
     ) -> Result<()> {
-        info!(
-            "Attaching wallet credential {} for identity {}",
-            wallet_address, identity_id
-        );
+        let method_key = format!("{}:{}", wallet_type.to_auth_method_type().as_str(), address);
+        let linked = self.storage.exists(CF_WALLET_CREDENTIALS, &address).await?
+            || self
+                .storage
+                .exists(CF_AUTH_LINKS_BY_METHOD, &method_key)
+                .await?;
+        if linked {
+            return Err(AuthMethodsError::Other(
+                "Wallet already linked to an identity".to_string(),
+            ));
+        }
+        Ok(())
+    }
 
-        // Verify identity exists
-        let _identity = self.identity_core.get_identity(identity_id).await?;
-
-        // Normalize wallet address
-        let wallet_address_lower = wallet_address.to_lowercase();
-
-        // Check if wallet already exists
-        if self
+    /// Store the credential and its identity index. Two concurrent links of
+    /// one wallet cannot both succeed: the credential insert is atomic.
+    pub(super) async fn store_wallet_credential(
+        &self,
+        identity_id: Uuid,
+        wallet: &VerifiedWallet,
+    ) -> Result<()> {
+        let credential = new_wallet_credential(identity_id, wallet);
+        if !self
             .storage
-            .exists(CF_WALLET_CREDENTIALS, &wallet_address_lower)
+            .put_if_absent(CF_WALLET_CREDENTIALS, &wallet.address, &credential)
             .await?
         {
             return Err(AuthMethodsError::Other(
                 "Wallet already linked to an identity".to_string(),
             ));
         }
-
-        // Create credential
-        let credential = WalletCredential {
-            identity_id,
-            wallet_type: WalletType::Ethereum, // Default to Ethereum for legacy attach_wallet_credential
-            wallet_address: wallet_address_lower.clone(),
-            public_key: None,
-            chain,
-            created_at: current_timestamp(),
-            last_used_at: current_timestamp(),
-            revoked: false,
-            revoked_at: None,
-        };
-
-        // Store credential
-        self.storage
-            .put(CF_WALLET_CREDENTIALS, &wallet_address_lower, &credential)
-            .await?;
-
-        // Store identity index
-        let identity_index_key = format!("{}:{}", identity_id, wallet_address_lower);
+        let identity_index_key = format!("{}:{}", identity_id, wallet.address);
         self.storage
             .put(CF_WALLET_CREDENTIALS_BY_IDENTITY, &identity_index_key, &())
             .await?;
-
-        info!("Wallet credential attached for identity {}", identity_id);
-
         Ok(())
     }
 
     /// Revoke a wallet credential.
-    ///
-    /// # Arguments
-    ///
-    /// * `identity_id` - The identity that owns the wallet
-    /// * `wallet_address` - The wallet address to revoke
     ///
     /// # Returns
     ///
@@ -171,133 +120,74 @@ where
         );
 
         let wallet_address_lower = wallet_address.to_lowercase();
-
-        // Get credential
         let mut credential: WalletCredential = self
             .storage
             .get(CF_WALLET_CREDENTIALS, &wallet_address_lower)
             .await?
             .ok_or_else(|| AuthMethodsError::Other("Wallet credential not found".to_string()))?;
 
-        // Verify ownership
         if credential.identity_id != identity_id {
             return Err(AuthMethodsError::Other(
                 "Wallet does not belong to this identity".to_string(),
             ));
         }
 
-        // Mark as revoked
         credential.revoked = true;
         credential.revoked_at = Some(current_timestamp());
-
-        // Update credential
         self.storage
             .put(CF_WALLET_CREDENTIALS, &wallet_address_lower, &credential)
             .await?;
 
         info!("Wallet credential revoked for identity {}", identity_id);
-
         Ok(())
     }
 
-    /// Validate and consume wallet challenge (helper for authenticate_wallet).
-    async fn validate_and_consume_wallet_challenge(
+    /// Log in the identity a proven wallet is linked to. Callers must have
+    /// verified ownership of `wallet_address` first.
+    async fn authenticate_verified_wallet(
         &self,
-        signature: &WalletSignature,
-    ) -> Result<Challenge> {
-        // SECURITY: We get-then-delete to prevent race conditions in challenge reuse
-        let challenge: Challenge = self
-            .storage
-            .get(CF_CHALLENGES, &signature.challenge_id)
-            .await?
-            .ok_or(AuthMethodsError::ChallengeNotFound(signature.challenge_id))?;
-
-        if challenge.used {
-            warn!("Challenge {} already used", signature.challenge_id);
-            let _ = self
-                .storage
-                .delete(CF_CHALLENGES, &signature.challenge_id)
-                .await;
-            return Err(AuthMethodsError::ChallengeAlreadyUsed(
-                signature.challenge_id,
-            ));
-        }
-
-        if is_challenge_expired(&challenge) {
-            warn!("Challenge {} expired", signature.challenge_id);
-            let _ = self
-                .storage
-                .delete(CF_CHALLENGES, &signature.challenge_id)
-                .await;
-            return Err(AuthMethodsError::ChallengeExpired);
-        }
-
-        // SECURITY: Check if nonce has been used (additional replay protection)
-        let nonce_key = hex::encode(challenge.nonce);
-        if self.storage.exists(CF_USED_NONCES, &nonce_key).await? {
-            warn!(
-                "Challenge nonce {} already used (replay attack detected)",
-                nonce_key
-            );
-            let _ = self
-                .storage
-                .delete(CF_CHALLENGES, &signature.challenge_id)
-                .await;
-            return Err(AuthMethodsError::ChallengeAlreadyUsed(
-                signature.challenge_id,
-            ));
-        }
-
-        // SECURITY FIX: Delete challenge immediately after retrieving it
-        self.storage
-            .delete(CF_CHALLENGES, &signature.challenge_id)
+        wallet_address: &str,
+        ip_address: String,
+        user_agent: String,
+    ) -> Result<AuthResult> {
+        let credential = self.get_wallet_credential(wallet_address).await?;
+        let identity = self
+            .check_wallet_identity_status(credential.identity_id)
             .await?;
-
-        // Store used nonce with expiry timestamp
-        let nonce_expiry = challenge.exp + 60;
-        self.storage
-            .put(CF_USED_NONCES, &nonce_key, &nonce_expiry)
+        let machine_id = self.create_virtual_machine(credential.identity_id).await?;
+        let auth_result = self
+            .evaluate_wallet_auth_policy(
+                credential.identity_id,
+                identity.identity_id,
+                machine_id,
+                ip_address,
+                user_agent,
+            )
             .await?;
-
-        Ok(challenge)
+        self.update_wallet_credential_usage(wallet_address, &credential)
+            .await?;
+        info!(
+            "Wallet authentication successful for identity {}",
+            credential.identity_id
+        );
+        Ok(auth_result)
     }
 
-    /// Verify wallet signature (helper for authenticate_wallet).
-    fn verify_wallet_signature_internal(
-        &self,
-        challenge: &Challenge,
-        signature: &WalletSignature,
-    ) -> Result<()> {
-        let sig_bytes: [u8; 65] = signature.signature.as_slice().try_into().map_err(|_| {
-            AuthMethodsError::WalletSignatureInvalid("Invalid signature length".to_string())
-        })?;
-
-        verify_wallet_signature(challenge, &signature.wallet_address, &sig_bytes)?;
-
-        Ok(())
-    }
-
-    /// Get wallet credential (helper for authenticate_wallet).
     async fn get_wallet_credential(&self, wallet_address: &str) -> Result<WalletCredential> {
-        let wallet_address_lower = wallet_address.to_lowercase();
         let credential: WalletCredential = self
             .storage
-            .get(CF_WALLET_CREDENTIALS, &wallet_address_lower)
+            .get(CF_WALLET_CREDENTIALS, &wallet_address)
             .await?
             .ok_or_else(|| {
                 AuthMethodsError::Other("Wallet not linked to any identity".to_string())
             })?;
 
         if credential.revoked {
-            return Err(AuthMethodsError::Other(
-                "Wallet credential is revoked".to_string(),
-            ));
+            return Err(AuthMethodsError::WalletCredentialRevoked);
         }
-
         Ok(credential)
     }
 
-    /// Check identity status for wallet auth (helper for authenticate_wallet).
     async fn check_wallet_identity_status(
         &self,
         identity_id: Uuid,
@@ -309,11 +199,9 @@ where
                 reason: identity.frozen_reason,
             });
         }
-
         Ok(identity)
     }
 
-    /// Evaluate policy for wallet authentication (helper for authenticate_wallet).
     async fn evaluate_wallet_auth_policy(
         &self,
         identity_id: Uuid,
@@ -322,9 +210,7 @@ where
         ip_address: String,
         user_agent: String,
     ) -> Result<AuthResult> {
-        // Get reputation score
         let reputation_score = self.policy.get_reputation(identity_id).await.unwrap_or(50);
-
         let decision = self
             .policy
             .evaluate(PolicyContext {
@@ -350,8 +236,6 @@ where
         if decision.verdict != Verdict::Allow {
             return Err(AuthMethodsError::PolicyDenied(decision.reason));
         }
-
-        // Record successful attempt
         self.policy
             .record_attempt(identity_id, Operation::Login, true)
             .await?;
@@ -365,79 +249,41 @@ where
         })
     }
 
-    /// Update wallet credential usage timestamp (helper for authenticate_wallet).
     async fn update_wallet_credential_usage(
         &self,
         wallet_address: &str,
         credential: &WalletCredential,
     ) -> Result<()> {
-        let wallet_address_lower = wallet_address.to_lowercase();
         let mut updated_credential = credential.clone();
         updated_credential.last_used_at = current_timestamp();
         self.storage
-            .put(
-                CF_WALLET_CREDENTIALS,
-                &wallet_address_lower,
-                &updated_credential,
-            )
+            .put(CF_WALLET_CREDENTIALS, &wallet_address, &updated_credential)
             .await?;
-
         Ok(())
     }
+}
 
-    /// Authenticate using a pre-verified wallet address (message-based auth).
-    ///
-    /// This is used when the caller has already verified the wallet signature
-    /// (e.g., EIP-191 message-based authentication). Skips challenge validation.
-    ///
-    /// # Arguments
-    ///
-    /// * `wallet_address` - Verified wallet address
-    /// * `ip_address` - Client IP address for policy evaluation
-    /// * `user_agent` - Client user agent for policy evaluation
-    ///
-    /// # Returns
-    ///
-    /// Authentication result with identity and machine information
-    pub async fn authenticate_wallet_by_address(
-        &self,
-        wallet_address: String,
-        ip_address: String,
-        user_agent: String,
-    ) -> Result<AuthResult> {
-        info!("Authenticating wallet by address {}", wallet_address);
-
-        // Step 1: Get wallet credential
-        let credential = self.get_wallet_credential(&wallet_address).await?;
-
-        // Step 2: Check identity status
-        let identity = self
-            .check_wallet_identity_status(credential.identity_id)
-            .await?;
-
-        // Step 3: Create virtual machine
-        let machine_id = self.create_virtual_machine(credential.identity_id).await?;
-
-        // Step 4: Evaluate policy
-        let auth_result = self
-            .evaluate_wallet_auth_policy(
-                credential.identity_id,
-                identity.identity_id,
-                machine_id,
-                ip_address,
-                user_agent,
-            )
-            .await?;
-
-        // Step 5: Update credential last_used_at
-        self.update_wallet_credential_usage(&wallet_address, &credential)
-            .await?;
-
-        info!(
-            "Wallet authentication by address successful for identity {}",
-            credential.identity_id
-        );
-
-        Ok(auth_result)
+/// A fresh, unrevoked credential for a proven wallet.
+fn new_wallet_credential(identity_id: Uuid, wallet: &VerifiedWallet) -> WalletCredential {
+    let now = current_timestamp();
+    WalletCredential {
+        identity_id,
+        wallet_type: wallet.wallet_type,
+        wallet_address: wallet.address.clone(),
+        public_key: solana_public_key(wallet),
+        chain: wallet.wallet_type.as_str().to_string(),
+        created_at: now,
+        last_used_at: now,
+        revoked: false,
+        revoked_at: None,
     }
+}
+
+/// Solana addresses are the Ed25519 public key.
+fn solana_public_key(wallet: &VerifiedWallet) -> Option<[u8; 32]> {
+    if wallet.wallet_type != WalletType::Solana {
+        return None;
+    }
+    let bytes = bs58::decode(&wallet.address).into_vec().ok()?;
+    bytes.try_into().ok()
 }
