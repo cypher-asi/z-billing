@@ -1,5 +1,6 @@
 //! Proof suites, one per area of zid-server.
 
+pub mod credentials;
 pub mod email;
 pub mod linking;
 pub mod machines;

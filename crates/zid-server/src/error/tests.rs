@@ -182,6 +182,24 @@ fn email_account_errors_map_to_client_errors() {
 }
 
 #[test]
+fn credential_errors_map_to_client_errors_without_echoing_input() {
+    use AuthMethodsError as E;
+    let missing = E::SignInMethodNotFound {
+        credential_type: "email".into(),
+        identifier: "alice@example.com".into(),
+    };
+    match map(missing) {
+        ApiError::NotFound(message) => assert!(!message.contains("alice@"), "{message}"),
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+    assert!(matches!(map(E::LastSignInMethod), ApiError::Conflict(_)));
+    assert!(matches!(
+        map(E::CredentialChangeInProgress),
+        ApiError::Conflict(_)
+    ));
+}
+
+#[test]
 fn wallet_errors_map_to_client_errors() {
     use AuthMethodsError as E;
     assert!(matches!(

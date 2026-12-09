@@ -75,7 +75,8 @@ fn auth_methods(error: &AuthMethodsError) -> Option<ApiError> {
             .or_else(|| oauth(error))
             .or_else(|| oidc(error))
             .or_else(|| wallet(error))
-            .or_else(|| email_account(error)),
+            .or_else(|| email_account(error))
+            .or_else(|| sign_in_methods(error)),
     }
 }
 
@@ -163,6 +164,21 @@ fn email_account(error: &AuthMethodsError) -> Option<ApiError> {
         E::EmailUnavailable => conflict("This email address cannot be used"),
         E::InvalidEmailToken => Some(ApiError::InvalidToken),
         E::EmailNotVerified => Some(ApiError::EmailNotVerified),
+        _ => None,
+    }
+}
+
+/// Listing, removing and choosing sign-in methods.
+fn sign_in_methods(error: &AuthMethodsError) -> Option<ApiError> {
+    use AuthMethodsError as E;
+    match error {
+        E::SignInMethodNotFound { .. } => not_found("Sign-in method not found"),
+        E::LastSignInMethod => {
+            conflict("Cannot remove the last sign-in method; add another one first")
+        }
+        E::CredentialChangeInProgress => {
+            conflict("Another sign-in method change is in progress; try again")
+        }
         _ => None,
     }
 }
