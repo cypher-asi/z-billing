@@ -120,7 +120,7 @@ test('Google linking runs on the signed-in account', async ({ page }) => {
     expectExchange(route, started)
     await route.fulfill({ json: { message: 'OAuth credential linked successfully' } })
   })
-  await signInAs(page, login)
+  await signInAs(page, login, '/account', true)
   await page.getByRole('button', { name: 'Link Google' }).click()
   await expect(page.getByText('Your Google account is linked.')).toBeVisible()
   await expect(page.getByRole('button', { name: /^Link (X|Epic Games)$/ })).toHaveCount(0)

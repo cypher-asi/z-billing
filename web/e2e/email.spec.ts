@@ -169,7 +169,7 @@ test('a signed-in user changes their password and stays signed in', async ({ pag
 test('an email added from the account attaches once its link is opened', async ({ page }) => {
   const clean = watchConsole(page)
   const { login } = await createWalletAccount()
-  await signInAs(page, login)
+  await signInAs(page, login, '/account', true)
   const email = freshEmail('attach')
   const password = freshPassword()
 
