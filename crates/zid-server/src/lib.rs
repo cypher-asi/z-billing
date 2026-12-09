@@ -10,6 +10,7 @@ mod database_config;
 mod embedded;
 mod error;
 mod extractors;
+mod http_layers;
 mod middleware;
 mod opaque_setup;
 mod request_context;
@@ -17,47 +18,19 @@ mod validation;
 mod wallet_auth_config;
 
 use axum::{
-    http::{HeaderValue, Method},
+    extract::DefaultBodyLimit,
     routing::{delete, get, patch, post},
     Router,
 };
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tower_http::{
-    cors::CorsLayer,
-    trace::{DefaultMakeSpan, TraceLayer},
-};
+use tower_http::trace::{DefaultMakeSpan, TraceLayer};
 
 use config::Config;
 use state::AppState;
 
 #[cfg(feature = "rocksdb")]
 pub use embedded::{serve_embedded, start_embedded};
-
-fn build_cors_layer(allowed_origins: &[String]) -> CorsLayer {
-    use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
-
-    let mut cors = CorsLayer::new()
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::DELETE,
-            Method::PUT,
-            Method::OPTIONS,
-        ])
-        .allow_headers([AUTHORIZATION, CONTENT_TYPE])
-        .allow_credentials(true);
-
-    for origin in allowed_origins {
-        if let Ok(header_value) = origin.parse::<HeaderValue>() {
-            cors = cors.allow_origin(header_value);
-        } else {
-            tracing::warn!("Invalid CORS origin: {}", origin);
-        }
-    }
-
-    cors
-}
 
 pub fn create_router(state: Arc<AppState>) -> Router {
     Router::new()
@@ -278,7 +251,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/cron/cleanup", get(api::cron::cleanup))
         // Middleware (order matters: last added = first executed)
         .layer(TraceLayer::new_for_http().make_span_with(DefaultMakeSpan::default()))
-        .layer(build_cors_layer(&state.config.cors_allowed_origins))
+        .layer(DefaultBodyLimit::max(validation::MAX_REQUEST_BODY_BYTES))
+        .layer(http_layers::build_cors_layer(
+            &state.config.cors_allowed_origins,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::middleware::rate_limit_middleware,
@@ -287,6 +263,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             state.clone(),
             crate::middleware::request_id_middleware,
         ))
+        // Outermost, so rate-limit and preflight answers get them too.
+        .layer(axum::middleware::from_fn(http_layers::security_headers))
         .with_state(state)
 }
 

@@ -26,7 +26,11 @@ impl std::fmt::Debug for OAuthProviderConfig {
 }
 
 /// Server configuration
-#[derive(Debug, Clone)]
+///
+/// `Debug` is written by hand so the service master key never reaches logs;
+/// the other secrets (OAuth client secrets, database URLs, the email API
+/// key) redact themselves in their own `Debug`.
+#[derive(Clone)]
 pub struct Config {
     /// Address to bind the server to
     pub bind_address: SocketAddr,
@@ -69,6 +73,47 @@ pub struct Config {
 
     /// Email provider and link base for verification and reset emails
     pub email: crate::email::EmailConfig,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destructured so a new field cannot be added without deciding here
+        // whether it is a secret.
+        let Config {
+            bind_address,
+            storage,
+            service_master_key: _,
+            jwt_issuer,
+            jwt_audience,
+            access_token_expiry,
+            refresh_token_expiry,
+            oauth_google,
+            oauth_x,
+            oauth_epic,
+            cors_allowed_origins,
+            trusted_proxies,
+            deployment,
+            wallet_auth,
+            email,
+        } = self;
+        f.debug_struct("Config")
+            .field("bind_address", bind_address)
+            .field("storage", storage)
+            .field("service_master_key", &"[REDACTED]")
+            .field("jwt_issuer", jwt_issuer)
+            .field("jwt_audience", jwt_audience)
+            .field("access_token_expiry", access_token_expiry)
+            .field("refresh_token_expiry", refresh_token_expiry)
+            .field("oauth_google", oauth_google)
+            .field("oauth_x", oauth_x)
+            .field("oauth_epic", oauth_epic)
+            .field("cors_allowed_origins", cors_allowed_origins)
+            .field("trusted_proxies", trusted_proxies)
+            .field("deployment", deployment)
+            .field("wallet_auth", wallet_auth)
+            .field("email", email)
+            .finish()
+    }
 }
 
 /// Where the server keeps its records: Postgres with application-level
@@ -368,5 +413,32 @@ mod tests {
         // Other fields should be visible
         assert!(debug_output.contains("test_client_id"));
         assert!(debug_output.contains("https://example.com/callback"));
+    }
+
+    #[test]
+    fn config_debug_redacts_secrets() {
+        let key = [0xab; 32];
+        let storage = StorageConfig::Postgres(PostgresConfig::new(
+            "postgres://zid:db-password-123@db.example/zid",
+        ));
+        let mut config = crate::embedded_config("127.0.0.1:0".parse().unwrap(), key, storage);
+        config.oauth_google = Some(OAuthProviderConfig {
+            client_id: "google-client".into(),
+            client_secret: "google-secret-456".into(),
+            redirect_uri: "https://zauth.zero.tech/oauth/google/callback".into(),
+        });
+
+        let debug_output = format!("{config:?}");
+
+        for secret in [
+            hex::encode(key).as_str(),
+            "db-password-123",
+            "google-secret-456",
+        ] {
+            assert!(!debug_output.contains(secret), "{debug_output}");
+        }
+        assert!(!debug_output.contains("171, 171"), "{debug_output}");
+        assert!(debug_output.contains("service_master_key: \"[REDACTED]\""));
+        assert!(debug_output.contains("google-client"));
     }
 }

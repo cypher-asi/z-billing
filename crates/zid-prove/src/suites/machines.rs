@@ -79,6 +79,22 @@ async fn list(
     Ok(format!("{} machine(s)", all.len()))
 }
 
+/// The server lists only active devices, so a revoked one is either gone
+/// from the list or, should the list ever show revoked devices, flagged.
+async fn ensure_not_listed_active(
+    ctx: &Ctx,
+    identity: &SelfCustodyRun,
+    machine: &Machine,
+) -> Result<()> {
+    let all = machines(ctx, identity).await?;
+    let id = machine.machine_id.to_string();
+    let entry = all.iter().find(|m| m["machine_id"] == id.as_str());
+    if entry.is_some_and(|m| m["revoked"] != true) {
+        bail!("revoked machine {id} is still listed as active");
+    }
+    Ok(())
+}
+
 async fn revoke(ctx: &Ctx, identity: &SelfCustodyRun, machine: &Machine) -> Result<String> {
     let path = format!("/v1/machines/{}", machine.machine_id);
     let body = json!({ "reason": format!("{} cleanup", ctx.label()) });
@@ -93,9 +109,11 @@ async fn revoke(ctx: &Ctx, identity: &SelfCustodyRun, machine: &Machine) -> Resu
             short(&reply.body)
         );
     }
-    list(ctx, identity, machine, true).await?;
+    ensure_not_listed_active(ctx, identity, machine).await?;
     match machine_session(&ctx.api, machine).await {
         Ok(_) => bail!("revoked machine still logs in"),
-        Err(error) => Ok(format!("listed as revoked; login refused ({error:#})")),
+        Err(error) => Ok(format!(
+            "no longer listed as active; login refused ({error:#})"
+        )),
     }
 }

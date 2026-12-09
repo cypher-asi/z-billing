@@ -10,6 +10,7 @@ use zid_identity_core::{
     MachineKey, RecoveryRequest, RotationRequest,
 };
 
+use crate::validation::{ensure_max_len, MAX_NAME_LENGTH};
 use crate::{
     error::{ApiError, MapServiceErr},
     extractors::{AuthenticatedUser, JsonWithErrors},
@@ -149,6 +150,7 @@ pub async fn create_identity(
     State(state): State<Arc<AppState>>,
     JsonWithErrors(req): JsonWithErrors<CreateIdentityRequest>,
 ) -> Result<Json<CreateIdentityResponse>, ApiError> {
+    ensure_max_len("namespace_name", &req.namespace_name, MAX_NAME_LENGTH)?;
     let identity_signing_public_key = parse_hex_verifying_key(&req.identity_signing_public_key)?;
     let authorization_signature = parse_hex_signature(&req.authorization_signature)?;
     // The client-provided timestamp is part of the signed message.
