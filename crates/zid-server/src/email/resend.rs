@@ -1,15 +1,11 @@
 //! Resend (https://resend.com) email provider over its HTTP API.
 
 use async_trait::async_trait;
-use std::time::Duration;
 
-use super::{EmailError, EmailMessage, EmailSender};
+use super::{EmailError, EmailMessage, EmailSender, EMAIL_SEND_TIMEOUT};
 
 /// Resend's send-email endpoint.
 pub(super) const RESEND_ENDPOINT: &str = "https://api.resend.com/emails";
-
-/// Bound on one send request, connect included.
-const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Longest provider error body kept for logs.
 const MAX_ERROR_BODY: usize = 512;
@@ -31,7 +27,7 @@ impl ResendSender {
     /// Sender for another endpoint (tests use a local mock).
     pub fn with_endpoint(api_key: String, from: String, endpoint: String) -> Self {
         let client = reqwest::Client::builder()
-            .timeout(SEND_TIMEOUT)
+            .timeout(EMAIL_SEND_TIMEOUT)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -65,11 +61,28 @@ impl EmailSender for ResendSender {
         if status.is_success() {
             return Ok(());
         }
-        let mut body = response.text().await.unwrap_or_default();
-        body.truncate(MAX_ERROR_BODY);
+        // Validation errors may quote the recipient; logs must not.
+        let mut body = response
+            .text()
+            .await
+            .unwrap_or_default()
+            .replace(&message.to, "[recipient]");
+        truncate_at_char_boundary(&mut body, MAX_ERROR_BODY);
         Err(EmailError::Rejected {
             status: status.as_u16(),
             body,
         })
     }
+}
+
+/// Cut `text` to at most `max` bytes without splitting a character.
+pub(super) fn truncate_at_char_boundary(text: &mut String, max: usize) {
+    if text.len() <= max {
+        return;
+    }
+    let cut = (0..=max)
+        .rev()
+        .find(|&i| text.is_char_boundary(i))
+        .unwrap_or(0);
+    text.truncate(cut);
 }

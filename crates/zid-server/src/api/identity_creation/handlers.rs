@@ -146,7 +146,7 @@ async fn send_verification_email(state: &AppState, identity_id: uuid::Uuid, emai
         .start_email_verification(identity_id, email)
         .await
     {
-        Ok(Some(issued)) => state.mailer.send_token(issued),
+        Ok(Some(issued)) => state.mailer.send_token(issued).await,
         Ok(None) => {}
         Err(e) => {
             tracing::error!(identity_id = %identity_id, error = %e, "Verification token not issued")

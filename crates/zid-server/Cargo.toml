@@ -64,3 +64,5 @@ zxcvbn.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# Paused clock for the email timeout and reply-padding tests.
+tokio = { workspace = true, features = ["test-util"] }

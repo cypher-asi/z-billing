@@ -123,6 +123,7 @@ pub async fn add_email_credential_finish(
     auth: AuthenticatedUser,
     Json(req): Json<AddEmailCredentialFinishRequest>,
 ) -> Result<Json<AddCredentialResponse>, ApiError> {
+    let started = tokio::time::Instant::now();
     let identity_id = auth.claims.identity_id()?;
 
     tracing::info!(
@@ -156,11 +157,9 @@ pub async fn add_email_credential_finish(
             );
             map_service_error(anyhow::anyhow!(e))
         })?;
-    // The same answer whether or not the address was free: only a free one
-    // gets an email, and it is attached once its link is opened.
-    if let Some(issued) = issued {
-        state.mailer.send_token(issued);
-    }
+    // The same answer, after the same time, whether or not the address was
+    // free: only a free one gets an email, attached once its link is opened.
+    state.mailer.send_enumeration_safe(started, issued).await;
 
     Ok(Json(AddCredentialResponse {
         message: format!("Check {email} for a link to confirm this address"),

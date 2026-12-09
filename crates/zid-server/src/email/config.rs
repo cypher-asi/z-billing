@@ -2,7 +2,9 @@
 
 use anyhow::{bail, Result};
 use std::sync::Arc;
+use std::time::Duration;
 
+use super::ENUMERATION_SAFE_MIN_REPLY;
 use super::{resend::ResendSender, CapturedEmails, EmailSender, LogSender, UnconfiguredSender};
 
 /// Selects the provider: `resend` (default) or `log`.
@@ -61,6 +63,9 @@ pub struct EmailConfig {
     pub from: String,
     /// Base URL of `/verify-email` and `/reset-password` links
     pub app_base_url: String,
+    /// Shortest reply of endpoints that must not reveal whether an address
+    /// has an account ([`ENUMERATION_SAFE_MIN_REPLY`] by default)
+    pub min_reply: Duration,
 }
 
 impl EmailConfig {
@@ -75,6 +80,7 @@ impl EmailConfig {
             provider,
             from: DEFAULT_FROM.to_string(),
             app_base_url: DEFAULT_APP_BASE_URL.to_string(),
+            min_reply: ENUMERATION_SAFE_MIN_REPLY,
         }
     }
 
@@ -104,6 +110,7 @@ impl EmailConfig {
             from: value(EMAIL_FROM_ENV).unwrap_or_else(|| DEFAULT_FROM.to_string()),
             app_base_url: value(APP_BASE_URL_ENV)
                 .unwrap_or_else(|| DEFAULT_APP_BASE_URL.to_string()),
+            min_reply: ENUMERATION_SAFE_MIN_REPLY,
         })
     }
 
