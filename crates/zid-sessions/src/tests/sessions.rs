@@ -319,3 +319,90 @@ async fn test_revoked_machine_blocks_session_creation() {
     assert!(result.is_err());
     assert!(matches!(result.unwrap_err(), SessionError::MachineRevoked));
 }
+
+/// Revoking a machine ends its existing session: its access token stops
+/// introspecting as active and its refresh token can no longer mint tokens.
+#[tokio::test]
+async fn test_revoked_machine_session_ends() {
+    let (storage, _temp_dir) = create_test_storage();
+    let identity_core = create_test_identity_service(storage.clone());
+    let session_service = create_test_session_service(storage.clone(), identity_core.clone()).await;
+
+    let (identity_id, machine_id, namespace_id) =
+        create_test_identity_with_machine(&identity_core).await;
+    let tokens = session_service
+        .create_session(
+            identity_id,
+            machine_id,
+            namespace_id,
+            vec!["AUTHENTICATE".to_string()],
+            vec!["default".to_string()],
+        )
+        .await
+        .unwrap();
+
+    identity_core
+        .revoke_machine_key(
+            machine_id,
+            identity_id,
+            "Lost device".to_string(),
+            "127.0.0.1".to_string(),
+            "test".to_string(),
+        )
+        .await
+        .unwrap();
+
+    let introspection = session_service
+        .introspect_token(tokens.access_token, None)
+        .await
+        .unwrap();
+    assert!(!introspection.active);
+
+    let refreshed = session_service
+        .refresh_session(tokens.refresh_token, tokens.session_id, machine_id)
+        .await;
+    assert!(matches!(refreshed, Err(SessionError::MachineRevoked)));
+}
+
+#[tokio::test]
+async fn refreshed_token_capabilities_match_freshly_issued_ones() {
+    let (storage, _temp_dir) = create_test_storage();
+    let identity_core = create_test_identity_service(storage.clone());
+    let session_service = create_test_session_service(storage.clone(), identity_core.clone()).await;
+
+    let (identity_id, machine_id, namespace_id) =
+        create_test_identity_with_machine(&identity_core).await;
+    let machine = identity_core.get_machine_key(machine_id).await.unwrap();
+
+    // The issue path, as the server calls it.
+    let issued = session_service
+        .create_session(
+            identity_id,
+            machine_id,
+            namespace_id,
+            machine.capabilities.to_string_vec(),
+            vec!["default".to_string()],
+        )
+        .await
+        .unwrap();
+    let refreshed = session_service
+        .refresh_session(issued.refresh_token, issued.session_id, machine_id)
+        .await
+        .unwrap();
+
+    let issued_claims = session_service
+        .introspect_token(issued.access_token, None)
+        .await
+        .unwrap();
+    let refreshed_claims = session_service
+        .introspect_token(refreshed.access_token, None)
+        .await
+        .unwrap();
+
+    assert!(issued_claims.active && refreshed_claims.active);
+    assert_eq!(refreshed_claims.capabilities, issued_claims.capabilities);
+    assert_eq!(
+        refreshed_claims.capabilities,
+        machine.capabilities.to_string_vec()
+    );
+}

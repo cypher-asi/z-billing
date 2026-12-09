@@ -63,6 +63,9 @@ pub struct Config {
 
     /// Hosting-specific switches (integrations, client IP header)
     pub deployment: crate::deployment::DeploymentConfig,
+
+    /// Domain, chains and nonce lifetime of wallet sign-in messages
+    pub wallet_auth: zid_methods::WalletAuthConfig,
 }
 
 /// Where the server keeps its records: Postgres with application-level
@@ -128,6 +131,7 @@ impl Config {
             cors_allowed_origins,
             trusted_proxies,
             deployment: crate::deployment::DeploymentConfig::from_env()?,
+            wallet_auth: crate::wallet_auth_config::wallet_auth_config_from_env()?,
         })
     }
 
@@ -140,15 +144,7 @@ impl Config {
 
     fn load_service_master_key(run_mode: RunMode) -> Result<[u8; 32]> {
         match std::env::var("SERVICE_MASTER_KEY") {
-            Ok(hex_key) => {
-                let bytes = hex::decode(&hex_key)?;
-                if bytes.len() != 32 {
-                    anyhow::bail!("SERVICE_MASTER_KEY must be 32 bytes (64 hex chars)");
-                }
-                let mut key = [0u8; 32];
-                key.copy_from_slice(&bytes);
-                Ok(key)
-            }
+            Ok(hex_key) => parse_service_master_key(&hex_key),
             Err(_) => {
                 if run_mode != RunMode::Dev {
                     anyhow::bail!("SERVICE_MASTER_KEY must be set when RUN_MODE is prod");
@@ -220,9 +216,18 @@ impl Config {
         client_secret_key: &str,
         redirect_uri_key: &str,
     ) -> Option<OAuthProviderConfig> {
-        let client_id = std::env::var(client_id_key).ok()?;
-        let client_secret = std::env::var(client_secret_key).ok()?;
-        let redirect_uri = std::env::var(redirect_uri_key).ok()?;
+        // A variable set to an empty value counts as unset, so a blank
+        // secret in the deployment leaves the provider "not configured"
+        // instead of sending empty credentials to the provider.
+        let read = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let client_id = read(client_id_key)?;
+        let client_secret = read(client_secret_key)?;
+        let redirect_uri = read(redirect_uri_key)?;
         Some(OAuthProviderConfig {
             client_id,
             client_secret,
@@ -255,6 +260,26 @@ impl Config {
             })
             .collect()
     }
+}
+
+/// Decode `SERVICE_MASTER_KEY`. Surrounding whitespace is ignored: values
+/// piped into `vercel env add` or pasted into a dashboard often keep a
+/// trailing newline, which would otherwise stop the server at startup with
+/// a bare "Odd number of digits". The key itself is never echoed.
+fn parse_service_master_key(raw: &str) -> Result<[u8; 32]> {
+    let hex_key = raw.trim();
+    let bytes = hex::decode(hex_key).map_err(|e| {
+        anyhow::anyhow!(
+            "SERVICE_MASTER_KEY is not valid hex ({e}); expected 64 hex chars, got {} chars",
+            hex_key.len()
+        )
+    })?;
+    bytes.try_into().map_err(|bytes: Vec<u8>| {
+        anyhow::anyhow!(
+            "SERVICE_MASTER_KEY must be 32 bytes (64 hex chars), got {} bytes",
+            bytes.len()
+        )
+    })
 }
 
 /// `BIND_ADDRESS` wins; else `PORT` (set by hosting platforms) binds all
@@ -296,6 +321,27 @@ mod tests {
         }
         assert!(bind_address_from(None, some("http")).is_err());
         assert!(bind_address_from(some("nope"), None).is_err());
+    }
+
+    #[test]
+    fn service_master_key_ignores_surrounding_whitespace() {
+        let hex_key = "ab".repeat(32);
+        for raw in [
+            hex_key.clone(),
+            format!("{hex_key}\n"),
+            format!(" {hex_key}\r\n"),
+        ] {
+            assert_eq!(parse_service_master_key(&raw).unwrap(), [0xab; 32]);
+        }
+    }
+
+    #[test]
+    fn service_master_key_errors_name_the_variable_not_the_value() {
+        for raw in ["zz".repeat(32), "abc".into(), "ab".repeat(31)] {
+            let message = parse_service_master_key(&raw).unwrap_err().to_string();
+            assert!(message.contains("SERVICE_MASTER_KEY"), "{message}");
+            assert!(!message.contains(&raw), "{message}");
+        }
     }
 
     #[test]

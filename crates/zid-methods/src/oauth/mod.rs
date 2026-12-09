@@ -21,14 +21,19 @@
 pub mod client;
 pub mod config;
 pub mod oidc;
+pub mod pkce;
 pub mod providers;
 pub mod types;
 
 // Re-export commonly used items
 pub use client::OAuthClient;
-pub use config::OAuthConfig;
+pub use config::{OAuthConfig, TokenEndpointAuth};
+pub use pkce::{generate_pkce, s256_challenge, verify_pkce, PkcePair, PKCE_METHOD_S256};
 pub use providers::{EpicGamesProvider, GoogleProvider, Provider, XProvider};
-pub use types::{OAuthLink, OAuthProvider, OAuthState, OAuthTokenResponse, OAuthUserInfo};
+pub use types::{
+    OAuthLink, OAuthProfile, OAuthProvider, OAuthPurpose, OAuthState, OAuthTokenResponse,
+    OAuthUserInfo,
+};
 
 // Re-export OIDC functionality for backward compatibility
 pub use oidc::{

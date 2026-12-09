@@ -3,6 +3,7 @@
 use crate::{errors::*, types::*};
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 use zid_identity_core::IdentityCore;
 use zid_storage::{column_families::*, Storage};
 
@@ -87,7 +88,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             .await?;
 
         // Also index by token family
-        let family_key = self.make_family_key(token_family_id, generation);
+        let family_key = super::index_keys::family_index_key(token_family_id, generation);
         self.storage
             .put(CF_REFRESH_TOKENS_BY_FAMILY, &family_key, &token_hash)
             .await?;
@@ -188,38 +189,32 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         let mut header = Header::new(Algorithm::EdDSA);
         header.kid = Some(current_kid);
 
-        let private_key_bytes = zid_crypto::decrypt_jwt_signing_key(
+        // The decrypted key and its PKCS#8 encoding are wiped on drop, on
+        // every path out of this function including early error returns.
+        let private_key = Zeroizing::new(zid_crypto::decrypt_jwt_signing_key(
             &self.service_master_key,
             &signing_key.private_key_encrypted,
             &signing_key.private_key_nonce,
             &signing_key.key_id,
             signing_key.epoch,
-        )?;
+        )?);
 
-        if private_key_bytes.len() != 32 {
+        if private_key.len() != 32 {
             return Err(SessionError::Other(
                 "Invalid private key length after decryption".to_string(),
             ));
         }
-
-        let mut private_key = [0u8; 32];
-        private_key.copy_from_slice(&private_key_bytes);
 
         let pkcs8_prefix: &[u8] = &[
             0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
             0x04, 0x20,
         ];
 
-        let mut pkcs8_der = Vec::with_capacity(48);
+        let mut pkcs8_der = Zeroizing::new(Vec::with_capacity(48));
         pkcs8_der.extend_from_slice(pkcs8_prefix);
         pkcs8_der.extend_from_slice(&private_key);
 
         let encoding_key = EncodingKey::from_ed_der(&pkcs8_der);
-        let token = encode(&header, claims, &encoding_key)?;
-
-        use zeroize::Zeroize;
-        private_key.zeroize();
-
-        Ok(token)
+        encode(&header, claims, &encoding_key).map_err(Into::into)
     }
 }

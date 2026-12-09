@@ -42,3 +42,5 @@ base64 = "0.21"
 [dev-dependencies]
 tempfile = "3"
 zid-policy = { path = "../zid-policy" }
+# Postgres test databases (ZID_TEST_DATABASE_URL or local Docker).
+zid-storage = { path = "../zid-storage", default-features = false, features = ["testing"] }

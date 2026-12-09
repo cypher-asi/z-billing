@@ -171,6 +171,10 @@ pub struct OAuthInitiateResponse {
 
     /// State parameter for CSRF protection
     pub state: String,
+
+    /// PKCE verifier; the browser keeps it with `state` and sends it back
+    /// on the callback. Never put it in a URL.
+    pub code_verifier: String,
 }
 
 /// OAuth complete request
@@ -184,6 +188,9 @@ pub struct OAuthCompleteRequest {
 
     /// State parameter (must match stored state)
     pub state: String,
+
+    /// PKCE verifier returned by initiate to the browser that started the flow
+    pub code_verifier: String,
 }
 
 // ============================================================================
@@ -193,19 +200,6 @@ pub struct OAuthCompleteRequest {
 // OIDC types moved to oauth::oidc::types module
 // Re-export them here for backward compatibility
 pub use crate::oauth::oidc::{IdTokenClaims, JwksKey, JwksKeySet, OidcConfiguration};
-
-/// EVM wallet signature
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WalletSignature {
-    /// Challenge ID
-    pub challenge_id: Uuid,
-
-    /// Wallet address (0x...)
-    pub wallet_address: String,
-
-    /// SECP256k1 signature (65 bytes: r, s, v)
-    pub signature: Vec<u8>,
-}
 
 /// Wallet blockchain types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

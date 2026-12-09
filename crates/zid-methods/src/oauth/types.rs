@@ -37,23 +37,55 @@ pub struct OAuthUserInfo {
     pub picture: Option<String>,
 }
 
-/// OAuth state for CSRF protection
+/// What an OAuth flow was started for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OAuthPurpose {
+    /// Sign in or sign up; no identity is attached to the state.
+    SignIn,
+    /// Link the provider account to the identity that started the flow.
+    Link,
+}
+
+/// OAuth state stored between initiate and callback.
+///
+/// Invariants: a `SignIn` state has no `identity_id`; a `Link` state has
+/// the identity that started it. The callback accepts a state once, before
+/// `expires_at`, for the same provider and purpose, and only with the PKCE
+/// verifier whose S256 hash is `code_challenge`.
+///
+/// The first six fields keep the layout of earlier releases so expiry
+/// cleanup can read rows written before and after this change.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OAuthState {
     /// State parameter (random, for CSRF protection)
     pub state: String,
     /// Nonce parameter (random, for OIDC replay protection)
     pub nonce: String,
-    /// Identity ID (if linking to existing identity)
+    /// Identity that started a link flow; `None` for sign-in
     pub identity_id: Option<Uuid>,
     /// OAuth provider
     pub provider: OAuthProvider,
     /// Created timestamp
     pub created_at: u64,
-    /// Expiry timestamp (10 minutes)
+    /// Expiry timestamp
     pub expires_at: u64,
-    /// Whether state has been used
-    pub used: bool,
+    /// What the flow was started for
+    pub purpose: OAuthPurpose,
+    /// PKCE S256 challenge of the verifier held by the browser
+    pub code_challenge: String,
+}
+
+/// Account details read from a provider after the code exchange.
+#[derive(Debug, Clone)]
+pub struct OAuthProfile {
+    /// Provider's stable user ID (`sub` for OIDC)
+    pub provider_user_id: String,
+    /// Email address, if the provider shares it
+    pub email: Option<String>,
+    /// Whether the provider verified the email (OIDC only)
+    pub email_verified: Option<bool>,
+    /// Display name
+    pub display_name: Option<String>,
 }
 
 /// OAuth/OIDC link (stored credential)

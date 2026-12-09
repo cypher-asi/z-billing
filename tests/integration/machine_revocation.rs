@@ -1,11 +1,11 @@
-//! Removing devices: a signed-in machine revokes another machine of its own
-//! identity, never a machine of another identity.
+//! Revoking a lost device over HTTP: any device of an identity can revoke any
+//! machine of that identity, and no machine of another identity.
 //!
-//! Runs the real HTTP server in-process on its own fresh Postgres database
-//! (see `zid_storage::testing`).
+//! Each test runs the real HTTP server in-process on an ephemeral port with
+//! its own fresh Postgres database (see `zid_storage::testing`).
 
 use base64::Engine;
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, Method, StatusCode};
 use serde_json::{json, Value};
 use uuid::Uuid;
 use zid_crypto::{
@@ -31,7 +31,7 @@ impl Server {
         let storage = StorageConfig::Postgres(zid_storage::testing::test_config(&url));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
-        let config = zid_server::embedded_config(address, [9u8; 32], storage);
+        let config = zid_server::embedded_config(address, [7u8; 32], storage);
         tokio::spawn(async move { zid_server::serve(listener, config).await });
         Ok(Self {
             base: format!("http://{address}"),
@@ -41,7 +41,7 @@ impl Server {
 
     async fn send(
         &self,
-        method: reqwest::Method,
+        method: Method,
         path: &str,
         body: Option<&Value>,
         token: Option<&str>,
@@ -58,46 +58,58 @@ impl Server {
         (status, response.json().await.unwrap_or(Value::Null))
     }
 
-    async fn login(&self, machine: &Machine) -> String {
-        let path = format!("/v1/auth/challenge?machine_id={}", machine.machine_id);
-        let (_, body) = self.send(reqwest::Method::GET, &path, None, None).await;
+    /// Answer a login challenge with the machine key; returns the access token.
+    async fn login(&self, device: &Device) -> Result<String, String> {
+        let path = format!("/v1/auth/challenge?machine_id={}", device.machine_id);
+        let (status, body) = self.send(Method::GET, &path, None, None).await;
+        if !status.is_success() {
+            return Err(format!("challenge: {status} {body}"));
+        }
         let challenge_json = base64::engine::general_purpose::STANDARD
             .decode(body["challenge"].as_str().unwrap_or_default())
-            .expect("challenge base64");
-        let challenge: Challenge = serde_json::from_slice(&challenge_json).expect("challenge");
+            .map_err(|e| e.to_string())?;
+        let challenge: Challenge =
+            serde_json::from_slice(&challenge_json).map_err(|e| e.to_string())?;
         let signature = sign_as_machine(
-            &machine.key,
+            &device.key,
             SignaturePurpose::MachineChallenge,
             &canonicalize_challenge(&challenge),
         )
-        .expect("sign challenge");
+        .map_err(|e| e.to_string())?;
         let login = json!({
-            "machine_id": machine.machine_id,
+            "machine_id": device.machine_id,
             "challenge_id": body["challenge_id"],
             "signature": hex::encode(signature),
         });
         let (status, body) = self
-            .send(
-                reqwest::Method::POST,
-                "/v1/auth/login/machine",
-                Some(&login),
-                None,
-            )
+            .send(Method::POST, "/v1/auth/login/machine", Some(&login), None)
             .await;
-        assert!(status.is_success(), "login: {status} {body}");
-        body["access_token"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string()
+        match body["access_token"].as_str() {
+            Some(token) if status.is_success() => Ok(token.to_string()),
+            _ => Err(format!("login: {status} {body}")),
+        }
+    }
+
+    async fn revoke(&self, machine_id: Uuid, token: &str) -> (StatusCode, Value) {
+        let path = format!("/v1/machines/{machine_id}");
+        let body = json!({ "reason": "lost device" });
+        self.send(Method::DELETE, &path, Some(&body), Some(token))
+            .await
+    }
+
+    async fn identity_status(&self, token: &str) -> StatusCode {
+        self.send(Method::GET, "/v1/identity", None, Some(token))
+            .await
+            .0
     }
 }
 
-struct Machine {
+struct Device {
     machine_id: Uuid,
     key: MachineKeyPair,
 }
 
-impl Machine {
+impl Device {
     fn new(identity_id: Uuid) -> Self {
         let machine_id = Uuid::new_v4();
         let root = generate_neural_key().expect("device root");
@@ -107,70 +119,73 @@ impl Machine {
     }
 }
 
-struct Account {
+struct Identity {
     identity_id: Uuid,
     identity_key: IdentitySigningKey,
-    first: Machine,
+    first_device: Device,
 }
 
-impl Account {
-    async fn create(server: &Server) -> Account {
-        let neural_key = generate_neural_key().expect("neural key");
+impl Identity {
+    async fn create(server: &Server) -> Result<Self, Box<dyn std::error::Error>> {
+        let neural_key = generate_neural_key()?;
         let identity_id = Uuid::new_v4();
         let (verifying_key, identity_key) =
-            derive_identity_signing_keypair(&neural_key, &identity_id).expect("identity key");
-        let first = Machine::new(identity_id);
-        let public_key = first.key.public_key().to_bytes();
+            derive_identity_signing_keypair(&neural_key, &identity_id)?;
+        let device = Device::new(identity_id);
         let created_at = chrono::Utc::now().timestamp() as u64;
         let message = canonicalize_identity_creation_message(
             &identity_id,
             &verifying_key,
-            &first.machine_id,
-            &public_key,
+            &device.machine_id,
+            &device.key.public_key().to_bytes(),
             created_at,
         );
         let signature =
-            sign_as_identity(&identity_key, SignaturePurpose::IdentityCreation, &message)
-                .expect("sign creation");
+            sign_as_identity(&identity_key, SignaturePurpose::IdentityCreation, &message)?;
         let body = json!({
             "identity_id": identity_id,
             "identity_signing_public_key": hex::encode(&verifying_key),
             "authorization_signature": hex::encode(signature),
             "machine_key": {
-                "machine_id": first.machine_id,
-                "public_key": hex::encode(&public_key),
+                "machine_id": device.machine_id,
+                "public_key": hex::encode(device.key.public_key().to_bytes()),
                 "capabilities": CAPABILITIES.to_string_vec(),
-                "device_name": "first",
+                "device_name": "phone",
                 "device_platform": "test",
             },
             "namespace_name": "Personal",
             "created_at": created_at,
         });
         let (status, response) = server
-            .send(reqwest::Method::POST, "/v1/identity", Some(&body), None)
+            .send(Method::POST, "/v1/identity", Some(&body), None)
             .await;
         assert!(status.is_success(), "create identity: {status} {response}");
-        Account {
+        Ok(Self {
             identity_id,
             identity_key,
-            first,
-        }
+            first_device: device,
+        })
     }
 
-    async fn enroll(&self, server: &Server, token: &str) -> Machine {
-        let machine = Machine::new(self.identity_id);
+    /// Enrolls a second device, authorized from a session of the first.
+    async fn enroll(
+        &self,
+        server: &Server,
+        token: &str,
+    ) -> Result<Device, Box<dyn std::error::Error>> {
+        let device = Device::new(self.identity_id);
         let request = MachineEnrollmentRequest {
             identity_id: self.identity_id,
-            machine_id: machine.machine_id,
-            machine_public_key: machine.key.public_key().to_bytes(),
+            machine_id: device.machine_id,
+            machine_public_key: device.key.public_key().to_bytes(),
             capabilities: CAPABILITIES.bits(),
-            device_name: "second".into(),
+            device_name: "laptop".into(),
             device_platform: "test".into(),
         };
-        let (signature, created_at) = request.authorize(&self.identity_key).expect("authorize");
+        let (signature, created_at) = request.authorize(&self.identity_key)?;
         let body = json!({
-            "machine_id": request.machine_id,
-            "namespace_id": request.identity_id,
+            "machine_id": device.machine_id,
+            "namespace_id": self.identity_id,
             "public_key": hex::encode(&request.machine_public_key),
             "capabilities": CAPABILITIES.to_string_vec(),
             "device_name": request.device_name,
@@ -180,75 +195,74 @@ impl Account {
         });
         let (status, response) = server
             .send(
-                reqwest::Method::POST,
+                Method::POST,
                 "/v1/machines/enroll",
                 Some(&body),
                 Some(token),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "enroll: {response}");
-        machine
+        Ok(device)
     }
 }
 
-fn revoke_body() -> Value {
-    json!({ "reason": "removed in test" })
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn machine_removes_another_machine_of_its_identity() -> TestResult {
+async fn a_lost_device_is_revoked_from_another_device() -> TestResult {
     let server = Server::start().await?;
-    let account = Account::create(&server).await;
-    let token = server.login(&account.first).await;
-    let second = account.enroll(&server, &token).await;
+    let identity = Identity::create(&server).await?;
+    let phone = &identity.first_device;
+    let phone_token = server.login(phone).await?;
+    let laptop = identity.enroll(&server, &phone_token).await?;
+    let laptop_token = server.login(&laptop).await?;
 
-    let path = format!("/v1/machines/{}", second.machine_id);
-    let (status, response) = server
-        .send(
-            reqwest::Method::DELETE,
-            &path,
-            Some(&revoke_body()),
-            Some(&token),
-        )
-        .await;
+    let (status, response) = server.revoke(phone.machine_id, &laptop_token).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
 
-    // Revoked machines drop out of the device list.
-    let (_, list) = server
-        .send(reqwest::Method::GET, "/v1/machines", None, Some(&token))
-        .await;
-    let listed = list["machines"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|m| m["machine_id"] == json!(second.machine_id));
-    assert!(!listed, "{list}");
+    // The lost phone's session ends and it cannot log in again.
+    assert_eq!(
+        server.identity_status(&phone_token).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(server.login(phone).await.is_err());
+    assert_eq!(server.identity_status(&laptop_token).await, StatusCode::OK);
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn machine_cannot_remove_a_machine_of_another_identity() -> TestResult {
+async fn a_device_revokes_itself() -> TestResult {
     let server = Server::start().await?;
-    let account = Account::create(&server).await;
-    let other = Account::create(&server).await;
-    let token = server.login(&account.first).await;
+    let identity = Identity::create(&server).await?;
+    let phone = &identity.first_device;
+    let token = server.login(phone).await?;
 
-    let path = format!("/v1/machines/{}", other.first.machine_id);
-    let (status, response) = server
-        .send(
-            reqwest::Method::DELETE,
-            &path,
-            Some(&revoke_body()),
-            Some(&token),
-        )
-        .await;
-    assert!(
-        status.is_client_error() || status.is_server_error(),
-        "{status} {response}"
+    let (status, response) = server.revoke(phone.machine_id, &token).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+
+    assert_eq!(
+        server.identity_status(&token).await,
+        StatusCode::UNAUTHORIZED
     );
-    assert_ne!(status, StatusCode::NO_CONTENT);
+    assert!(server.login(phone).await.is_err());
+    Ok(())
+}
 
-    let other_token = server.login(&other.first).await;
-    assert!(!other_token.is_empty());
+#[tokio::test(flavor = "multi_thread")]
+async fn another_identitys_device_cannot_be_revoked() -> TestResult {
+    let server = Server::start().await?;
+    let victim = Identity::create(&server).await?;
+    let attacker = Identity::create(&server).await?;
+    let victim_token = server.login(&victim.first_device).await?;
+    let attacker_token = server.login(&attacker.first_device).await?;
+
+    let (status, response) = server
+        .revoke(victim.first_device.machine_id, &attacker_token)
+        .await;
+    // Indistinguishable from an unknown machine ID.
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    let (unknown, _) = server.revoke(Uuid::new_v4(), &attacker_token).await;
+    assert_eq!(unknown, StatusCode::NOT_FOUND);
+
+    assert_eq!(server.identity_status(&victim_token).await, StatusCode::OK);
+    assert!(server.login(&victim.first_device).await.is_ok());
     Ok(())
 }
