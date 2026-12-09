@@ -9,6 +9,8 @@ use zid_policy::PolicyEngine;
 use zid_storage::Storage;
 
 // Sub-modules
+#[cfg(test)]
+mod attach_revocation_tests;
 mod cleanup;
 mod credential_removal;
 mod credentials;
@@ -20,6 +22,8 @@ mod email_account;
 mod email_account_tests;
 mod email_index;
 mod email_tokens;
+#[cfg(test)]
+mod hidden_credential_tests;
 mod identity_creation;
 mod login_limits;
 mod machine;
@@ -30,6 +34,7 @@ mod oauth;
 mod oauth_epic_tests;
 mod oauth_helpers;
 mod oauth_index;
+mod oauth_link;
 #[cfg(test)]
 mod oauth_mock_provider;
 mod oauth_state;

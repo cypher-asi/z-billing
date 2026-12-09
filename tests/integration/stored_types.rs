@@ -97,6 +97,7 @@ const COVERED: &[&str] = &[
     CF_OPAQUE_LOGIN_STATE,
     CF_EMAIL_TOKENS,
     CF_EMAIL_TOKENS_BY_ADDRESS,
+    CF_PENDING_EMAIL_ATTACHMENTS,
     CF_LOGIN_ATTEMPTS,
     CF_IP_RATE_LIMITS,
     CF_STORAGE_MIGRATIONS,
@@ -313,7 +314,9 @@ async fn login_state_records() {
 /// latest-token index keyed by address (a hashed-key family).
 #[tokio::test]
 async fn email_token_records() {
-    use zid_methods::email_token::{ActiveEmailToken, EmailToken, EmailTokenPurpose};
+    use zid_methods::email_token::{
+        ActiveEmailToken, EmailToken, EmailTokenPurpose, PendingEmailAttachment,
+    };
     let db = Db::new().await;
     let identity_id = Uuid::new_v4();
     let hash = [0x5Cu8; 32];
@@ -335,6 +338,13 @@ async fn email_token_records() {
     };
     let cf = CF_EMAIL_TOKENS_BY_ADDRESS;
     db.round_trip(cf, &key, &active, Write::Put, EMAIL.as_bytes())
+        .await;
+    let pending = PendingEmailAttachment {
+        token_hash: hash,
+        expires_at: 1_700_086_400,
+    };
+    let cf = CF_PENDING_EMAIL_ATTACHMENTS;
+    db.round_trip(cf, &(identity_id, hash), &pending, Write::Put, b"")
         .await;
 }
 

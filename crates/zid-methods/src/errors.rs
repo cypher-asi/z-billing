@@ -151,6 +151,11 @@ pub enum AuthMethodsError {
     #[error("OAuth account already linked to another identity")]
     OAuthAccountLinkedElsewhere,
 
+    /// The identity already has an account linked for this provider; it
+    /// must be removed before another account of that provider is linked
+    #[error("Identity already has an account linked for this OAuth provider")]
+    OAuthProviderAlreadyLinked,
+
     /// The provider has no client credentials configured on this server
     #[error("OAuth provider {0} is not configured")]
     OAuthProviderNotConfigured(String),

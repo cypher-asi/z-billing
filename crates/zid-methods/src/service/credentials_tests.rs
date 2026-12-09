@@ -18,7 +18,7 @@ use crate::oauth::OAuthProfile;
 use crate::types::*;
 use crate::wallet_auth::VerifiedWallet;
 
-struct NoEvents;
+pub(super) struct NoEvents;
 
 #[async_trait]
 impl EventPublisher for NoEvents {
@@ -29,11 +29,11 @@ impl EventPublisher for NoEvents {
 
 type Policy = PolicyEngineImpl<EncryptedStorage>;
 type Identities = IdentityCoreService<Policy, NoEvents, EncryptedStorage>;
-type Service = AuthMethodsService<Identities, Policy, EncryptedStorage>;
+pub(super) type Service = AuthMethodsService<Identities, Policy, EncryptedStorage>;
 
-const EVM: &str = "0x00000000000000000000000000000000000000aa";
+pub(super) const EVM: &str = "0x00000000000000000000000000000000000000aa";
 
-fn memory_service() -> (Service, Arc<EncryptedStorage>) {
+pub(super) fn memory_service() -> (Service, Arc<EncryptedStorage>) {
     let storage = Arc::new(EncryptedStorage::open_test().unwrap());
     let policy = Arc::new(PolicyEngineImpl::new(Arc::clone(&storage)));
     let identities = Arc::new(
@@ -86,7 +86,7 @@ fn finish_request(email: &str, registration_upload: Vec<u8>) -> EmailRegisterFin
 }
 
 /// Email sign-up with the address verified.
-async fn email_identity(service: &Service, email: &str) -> Uuid {
+pub(super) async fn email_identity(service: &Service, email: &str) -> Uuid {
     let upload = registration(service, email, None).await;
     let created = service
         .create_identity_via_email_finish(finish_request(email, upload))
@@ -112,7 +112,7 @@ async fn attach_email(service: &Service, identity_id: Uuid, email: &str) {
     service.verify_email(&token.token).await.unwrap();
 }
 
-fn profile(subject: &str) -> OAuthProfile {
+pub(super) fn profile(subject: &str) -> OAuthProfile {
     OAuthProfile {
         provider_user_id: subject.to_string(),
         email: None,
@@ -129,14 +129,19 @@ async fn oauth_identity(service: &Service, provider: OAuthProvider, subject: &st
     created.identity_id
 }
 
-async fn link_oauth(service: &Service, identity_id: Uuid, provider: OAuthProvider, subject: &str) {
+pub(super) async fn link_oauth(
+    service: &Service,
+    identity_id: Uuid,
+    provider: OAuthProvider,
+    subject: &str,
+) {
     service
         .link_oauth_account(identity_id, provider, profile(subject))
         .await
         .unwrap();
 }
 
-async fn link_wallet(service: &Service, identity_id: Uuid, address: &str) {
+pub(super) async fn link_wallet(service: &Service, identity_id: Uuid, address: &str) {
     let wallet = VerifiedWallet {
         wallet_type: WalletType::Ethereum,
         address: address.to_string(),
@@ -149,7 +154,10 @@ async fn link_wallet(service: &Service, identity_id: Uuid, address: &str) {
 }
 
 /// (type, identifier, primary) of every listed method.
-async fn listed(service: &Service, identity_id: Uuid) -> Vec<(&'static str, String, bool)> {
+pub(super) async fn listed(
+    service: &Service,
+    identity_id: Uuid,
+) -> Vec<(&'static str, String, bool)> {
     let methods = service.list_sign_in_methods(identity_id).await.unwrap();
     methods
         .into_iter()
@@ -157,7 +165,7 @@ async fn listed(service: &Service, identity_id: Uuid) -> Vec<(&'static str, Stri
         .collect()
 }
 
-fn entry(kind: &'static str, id: &str, primary: bool) -> (&'static str, String, bool) {
+pub(super) fn entry(kind: &'static str, id: &str, primary: bool) -> (&'static str, String, bool) {
     (kind, id.to_string(), primary)
 }
 

@@ -6,8 +6,10 @@ use uuid::Uuid;
 use zid_crypto::current_timestamp;
 use zid_identity_core::IdentityCore;
 use zid_policy::PolicyEngine;
-use zid_storage::column_families::{CF_EMAIL_TOKENS, CF_EMAIL_TOKENS_BY_ADDRESS};
-use zid_storage::Storage;
+use zid_storage::column_families::{
+    CF_EMAIL_TOKENS, CF_EMAIL_TOKENS_BY_ADDRESS, CF_PENDING_EMAIL_ATTACHMENTS,
+};
+use zid_storage::{traits::BatchExt, Storage};
 
 use super::AuthMethodsService;
 
@@ -63,7 +65,7 @@ where
             consumed: false,
             pending_opaque_record: request.pending_opaque_record,
         };
-        self.storage.put(CF_EMAIL_TOKENS, &hash, &record).await?;
+        self.store_token(hash, &record).await?;
         let active = ActiveEmailToken {
             token_hash: hash,
             issued_at: now,
@@ -72,8 +74,8 @@ where
             .put(CF_EMAIL_TOKENS_BY_ADDRESS, &active_key, &active)
             .await?;
         if let Some(previous) = previous {
-            self.storage
-                .delete(CF_EMAIL_TOKENS, &previous.token_hash)
+            let (purpose, identity_id) = (request.purpose, request.identity_id);
+            self.forget_token(purpose, identity_id, previous.token_hash)
                 .await?;
         }
         Ok(Some(IssuedEmailToken {
@@ -82,6 +84,63 @@ where
             token,
             expires_at,
         }))
+    }
+
+    /// Store a token record; an attach token is first indexed under its
+    /// identity, so a reset never misses one that exists.
+    async fn store_token(&self, token_hash: [u8; 32], record: &EmailToken) -> Result<()> {
+        if record.purpose == EmailTokenPurpose::AttachEmail {
+            let pending = PendingEmailAttachment {
+                token_hash,
+                expires_at: record.expires_at,
+            };
+            let key = (record.identity_id, token_hash);
+            self.storage
+                .put(CF_PENDING_EMAIL_ATTACHMENTS, &key, &pending)
+                .await?;
+        }
+        self.storage
+            .put(CF_EMAIL_TOKENS, &token_hash, record)
+            .await?;
+        Ok(())
+    }
+
+    /// Delete a token replaced by a newer one for the same request.
+    async fn forget_token(
+        &self,
+        purpose: EmailTokenPurpose,
+        identity_id: Uuid,
+        token_hash: [u8; 32],
+    ) -> Result<()> {
+        self.storage.delete(CF_EMAIL_TOKENS, &token_hash).await?;
+        if purpose == EmailTokenPurpose::AttachEmail {
+            let key = (identity_id, token_hash);
+            self.storage
+                .delete(CF_PENDING_EMAIL_ATTACHMENTS, &key)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Delete every unredeemed attach-email token of the identity, in one
+    /// batch. Run on a password reset or change: an address someone added
+    /// while holding a session then never attaches. Returns how many.
+    pub async fn revoke_pending_email_attachments(&self, identity_id: Uuid) -> Result<usize> {
+        let rows: Vec<(Vec<u8>, PendingEmailAttachment)> = self
+            .storage
+            .get_by_prefix(CF_PENDING_EMAIL_ATTACHMENTS, &identity_id)
+            .await?;
+        if rows.is_empty() {
+            return Ok(0);
+        }
+        let mut batch = self.storage.batch();
+        for (key, pending) in &rows {
+            batch.delete(CF_EMAIL_TOKENS, &pending.token_hash)?;
+            batch.delete_raw(CF_PENDING_EMAIL_ATTACHMENTS, key.clone())?;
+        }
+        batch.commit().await?;
+        debug!(identity_id = %identity_id, count = rows.len(), "Pending email attachments revoked");
+        Ok(rows.len())
     }
 
     /// The record of `token` if it may be redeemed now for one of
@@ -138,6 +197,14 @@ where
         for (key, record) in tokens {
             if record.expires_at <= now {
                 batch.delete_raw(CF_EMAIL_TOKENS, key)?;
+                removed += 1;
+            }
+        }
+        let pending: Vec<(Vec<u8>, PendingEmailAttachment)> =
+            self.storage.scan_all(CF_PENDING_EMAIL_ATTACHMENTS).await?;
+        for (key, row) in pending {
+            if row.expires_at <= now {
+                batch.delete_raw(CF_PENDING_EMAIL_ATTACHMENTS, key)?;
                 removed += 1;
             }
         }
