@@ -2,6 +2,7 @@ pub mod auth;
 pub mod auth_wallet;
 pub mod credentials;
 pub mod cron;
+pub mod email_account;
 pub mod health;
 pub mod helpers;
 pub mod identity;

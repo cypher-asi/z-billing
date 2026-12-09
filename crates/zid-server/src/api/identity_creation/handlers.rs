@@ -22,7 +22,7 @@ use super::types::{
     OAuthIdentityCallbackRequest, OAuthIdentityInitiateResponse, TierStatusResponse,
     UpgradeIdentityRequest, UpgradeIdentityResponse,
 };
-use crate::api::helpers::{parse_hex_signature, parse_hex_verifying_key};
+use crate::api::helpers::{parse_hex_signature, parse_hex_verifying_key, require_verified_email};
 use crate::api::wallet_proof::{
     issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse,
 };
@@ -117,6 +117,7 @@ pub async fn create_email_identity_finish(
         tier = %response.tier.as_str(),
         "Email identity created successfully"
     );
+    send_verification_email(&state, response.identity_id, &email).await;
 
     Ok(Json(IdentityCreationResponse {
         identity_id: response.identity_id,
@@ -130,7 +131,24 @@ pub async fn create_email_identity_finish(
         session_id: session.session_id,
         expires_at: format_expires_at(session.expires_in)?,
         warning: response.warning,
+        email_verified: Some(false),
     }))
+}
+
+/// Email the sign-up verification link. Sign-up already succeeded, so a
+/// failure here is logged, not returned; the user can ask for a resend.
+async fn send_verification_email(state: &AppState, identity_id: uuid::Uuid, email: &str) {
+    match state
+        .auth_service
+        .start_email_verification(identity_id, email)
+        .await
+    {
+        Ok(Some(issued)) => state.mailer.send_token(issued),
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!(identity_id = %identity_id, error = %e, "Verification token not issued")
+        }
+    }
 }
 
 /// POST /v1/identity/oauth/:provider - Initiate OAuth identity creation
@@ -228,6 +246,7 @@ pub async fn complete_oauth_identity(
         session_id: session.session_id,
         expires_at: format_expires_at(session.expires_in)?,
         warning: result.warning,
+        email_verified: None,
     }))
 }
 
@@ -299,6 +318,7 @@ pub async fn complete_wallet_identity(
         session_id: session.session_id,
         expires_at: format_expires_at(session.expires_in)?,
         warning: response.warning,
+        email_verified: None,
     }))
 }
 
@@ -336,6 +356,7 @@ pub async fn upgrade_identity(
     JsonWithErrors(req): JsonWithErrors<UpgradeIdentityRequest>,
 ) -> Result<Json<UpgradeIdentityResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
+    require_verified_email(&state, identity_id).await?;
 
     let new_isk = parse_hex_verifying_key(&req.new_isk_public)?;
     let commitment = parse_hex_32(&req.commitment)?;

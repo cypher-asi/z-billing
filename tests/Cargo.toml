@@ -93,3 +93,8 @@ harness = true
 name = "wallet_auth"
 path = "integration/wallet_auth.rs"
 harness = true
+
+[[test]]
+name = "email_account"
+path = "integration/email_account.rs"
+harness = true

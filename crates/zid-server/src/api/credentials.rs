@@ -12,11 +12,14 @@ use zid_methods::{
 };
 
 use crate::{
-    api::helpers::{format_timestamp_rfc3339, hash_for_log, parse_oauth_provider},
+    api::helpers::{
+        format_timestamp_rfc3339, hash_for_log, parse_oauth_provider, require_verified_email,
+    },
     api::wallet_proof::{issue_nonce, SignedWalletMessage, WalletNonceBody, WalletNonceResponse},
     error::{map_service_error, ApiError},
     extractors::AuthenticatedUser,
     state::AppState,
+    validation::validate_email,
 };
 
 // ============================================================================
@@ -133,12 +136,13 @@ pub async fn add_email_credential_finish(
         .decode(&req.registration_upload)
         .map_err(|_| ApiError::InvalidRequest("Invalid base64 for registration_upload".into()))?;
 
-    state
+    let email = validate_email(&req.email)?;
+    let issued = state
         .auth_service
         .email_credential_register_finish(
             identity_id,
             EmailRegisterFinishRequest {
-                email: req.email.clone(),
+                email: email.clone(),
                 registration_upload,
                 namespace_name: None,
             },
@@ -153,15 +157,14 @@ pub async fn add_email_credential_finish(
             );
             map_service_error(anyhow::anyhow!(e))
         })?;
-
-    tracing::info!(
-        identity_id = %identity_id,
-        email_hash = %hash_for_log(&req.email),
-        "Email credential added successfully"
-    );
+    // The same answer whether or not the address was free: only a free one
+    // gets an email, and it is attached once its link is opened.
+    if let Some(issued) = issued {
+        state.mailer.send_token(issued);
+    }
 
     Ok(Json(AddCredentialResponse {
-        message: format!("Email credential '{}' added successfully", req.email),
+        message: format!("Check {email} for a link to confirm this address"),
     }))
 }
 
@@ -172,6 +175,7 @@ pub async fn initiate_oauth_link(
     Path(provider_str): Path<String>,
 ) -> Result<Json<OAuthInitiateResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
+    require_verified_email(&state, identity_id).await?;
     let provider = parse_oauth_provider(&provider_str)?;
 
     let response = state
@@ -195,6 +199,7 @@ pub async fn complete_oauth_link(
     Json(req): Json<OAuthCompleteRequest>,
 ) -> Result<Json<AddCredentialResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
+    require_verified_email(&state, identity_id).await?;
     let provider = parse_oauth_provider(&provider_str)?;
 
     let oauth_request = zid_methods::OAuthCompleteRequest {
@@ -277,6 +282,7 @@ pub async fn wallet_link_nonce(
     Json(body): Json<WalletNonceBody>,
 ) -> Result<Json<WalletNonceResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
+    require_verified_email(&state, identity_id).await?;
     issue_nonce(&state, body, WalletNoncePurpose::Link, Some(identity_id)).await
 }
 
@@ -287,6 +293,7 @@ pub async fn add_wallet_credential(
     Json(req): Json<SignedWalletMessage>,
 ) -> Result<Json<AddCredentialResponse>, ApiError> {
     let identity_id = auth.claims.identity_id()?;
+    require_verified_email(&state, identity_id).await?;
     let proof = req.into_proof()?;
     let wallet = state
         .auth_service

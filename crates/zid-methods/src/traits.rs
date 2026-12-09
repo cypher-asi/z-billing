@@ -52,7 +52,7 @@ pub trait AuthMethods: Send + Sync {
         &self,
         identity_id: Uuid,
         request: EmailRegisterFinishRequest,
-    ) -> Result<()>;
+    ) -> Result<Option<crate::email_token::IssuedEmailToken>>;
 
     /// Initiate OAuth link flow
     ///
