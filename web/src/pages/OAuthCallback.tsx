@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { errorMessage } from '@/api/client'
-import { Alert } from '@/components/Alert'
+import { errorCode, errorMessage } from '@/api/client'
+import { ActionError } from '@/components/ActionError'
 import { Layout } from '@/components/Layout'
 import { Loading } from '@/components/Loading'
 import { completeOAuthLink, completeOAuthSignIn } from '@/flows/oauth'
@@ -9,7 +9,9 @@ import { providerName } from '@/lib/format'
 import { checkOAuthCallback, takePendingOAuth } from '@/lib/oauthState'
 import { useSession } from '@/session/useSession'
 
-type View = { status: 'working' } | { status: 'error'; error: string; purpose: 'signin' | 'link' }
+type View =
+  | { status: 'working' }
+  | { status: 'error'; error: string; code: string | null; purpose: 'signin' | 'link' }
 
 /**
  * /oauth/:provider/callback: where Google, X and Epic Games send the browser
@@ -27,7 +29,7 @@ export function OAuthCallback() {
         <Loading label="Finishing up…" />
       ) : (
         <>
-          <Alert kind="error">{view.error}</Alert>
+          <ActionError error={view.error} code={view.code} />
           <Link to={view.purpose === 'link' ? '/account' : '/signin'} className="btn btn-secondary">
             {view.purpose === 'link' ? 'Back to your account' : 'Back to sign in'}
           </Link>
@@ -53,7 +55,7 @@ function useOAuthCallback(provider: string | undefined): View {
     window.history.replaceState(null, '', window.location.pathname)
     const check = checkOAuthCallback(provider, params, takePendingOAuth(sessionStorage), Date.now())
     if (!check.ok) {
-      setView({ status: 'error', error: check.error, purpose: session ? 'link' : 'signin' })
+      setView({ status: 'error', error: check.error, code: null, purpose: session ? 'link' : 'signin' })
       return
     }
     const { pending, code } = check
@@ -68,7 +70,7 @@ function useOAuthCallback(provider: string | undefined): View {
       navigate('/account', { replace: true, state: { linked: providerName(pending.provider) } })
     }
     finish().catch((error: unknown) =>
-      setView({ status: 'error', error: errorMessage(error), purpose: pending.purpose }),
+      setView({ status: 'error', error: errorMessage(error), code: errorCode(error), purpose: pending.purpose }),
     )
   }, [provider, session, signIn, call, navigate])
 

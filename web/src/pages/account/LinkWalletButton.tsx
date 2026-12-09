@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert } from '@/components/Alert'
+import { ActionError } from '@/components/ActionError'
 import { Button } from '@/components/Button'
 import { linkWallet } from '@/flows/wallet'
 import { hasWallet } from '@/lib/ethereum'
@@ -9,7 +9,7 @@ import { useSession } from '@/session/useSession'
 
 export function LinkWalletButton({ onLinked }: { onLinked: (address: string) => void }) {
   const { call } = useSession()
-  const { busy, error, run } = useAction()
+  const { busy, error, errorCode, run } = useAction()
   const [available] = useState(hasWallet)
 
   const link = async () => {
@@ -19,7 +19,7 @@ export function LinkWalletButton({ onLinked }: { onLinked: (address: string) => 
 
   return (
     <div className="stack spaced-top">
-      {error && <Alert kind="error">{error}</Alert>}
+      <ActionError error={error} code={errorCode} />
       <Button variant="secondary" block busy={busy} disabled={!available} onClick={link}>
         {busy ? 'Waiting for your wallet…' : 'Link Ethereum wallet'}
       </Button>

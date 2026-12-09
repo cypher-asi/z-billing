@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { errorMessage } from '@/api/client'
+import { errorCode, errorMessage } from '@/api/client'
 
 export type AsyncState<T> =
   | { status: 'loading' }
@@ -44,20 +44,24 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): [AsyncState
 /** Run one user action at a time, tracking busy and error state. */
 export function useAction() {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ message: string; code: string | null } | null>(null)
+
+  const setError = useCallback((message: string | null) => {
+    setFailure(message === null ? null : { message, code: null })
+  }, [])
 
   const run = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true)
-    setError(null)
+    setFailure(null)
     try {
       return await action()
     } catch (e) {
-      setError(errorMessage(e))
+      setFailure({ message: errorMessage(e), code: errorCode(e) })
       return undefined
     } finally {
       setBusy(false)
     }
   }, [])
 
-  return { busy, error, setError, run }
+  return { busy, error: failure?.message ?? null, errorCode: failure?.code ?? null, setError, run }
 }

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Alert } from '@/components/Alert'
+import { ActionError } from '@/components/ActionError'
 import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
 import { PhraseFields } from '@/components/PhraseFields'
@@ -21,7 +21,7 @@ interface ConfirmApprovalFormProps {
 /** Compare security codes, then sign the new device with the account key. */
 export function ConfirmApprovalForm({ vault, summary, code, request, onApproved, onCancel }: ConfirmApprovalFormProps) {
   const { call } = useSession()
-  const { busy, error, run } = useAction()
+  const { busy, error, errorCode, run } = useAction()
   const [passphrase, setPassphrase] = useState('')
   const [phrases, setPhrases] = useState<string[]>(() => (summary.has_shards ? [''] : ['', '', '']))
 
@@ -43,7 +43,7 @@ export function ConfirmApprovalForm({ vault, summary, code, request, onApproved,
       <p>
         <span className="fingerprint">{request.fingerprint}</span>
       </p>
-      {error && <Alert kind="error">{error}</Alert>}
+      <ActionError error={error} code={errorCode} />
       <Field label="This device's passphrase" type="password" autoComplete="current-password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} />
       <p className="muted small">
         {summary.has_shards
