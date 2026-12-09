@@ -1,7 +1,8 @@
 //! Generic OAuth client for provider interactions.
 
 use crate::errors::*;
-use crate::oauth::config::OAuthConfig;
+use crate::oauth::config::{OAuthConfig, TokenEndpointAuth};
+use crate::oauth::pkce::PKCE_METHOD_S256;
 use crate::oauth::types::{OAuthTokenResponse, OAuthUserInfo};
 use reqwest::Client;
 use std::collections::HashMap;
@@ -30,8 +31,13 @@ impl OAuthClient {
         Self { http_client }
     }
 
-    /// Build authorization URL
-    pub fn build_auth_url(&self, config: &OAuthConfig, state: &str) -> Result<String> {
+    /// Build authorization URL with a PKCE S256 challenge
+    pub fn build_auth_url(
+        &self,
+        config: &OAuthConfig,
+        state: &str,
+        code_challenge: &str,
+    ) -> Result<String> {
         let mut url = Url::parse(&config.auth_url).map_err(|e| {
             AuthMethodsError::OAuthConfigInvalid(format!("Invalid auth URL: {}", e))
         })?;
@@ -41,33 +47,40 @@ impl OAuthClient {
             .append_pair("redirect_uri", &config.redirect_uri)
             .append_pair("response_type", "code")
             .append_pair("scope", &config.scopes.join(" "))
-            .append_pair("state", state);
+            .append_pair("state", state)
+            .append_pair("code_challenge", code_challenge)
+            .append_pair("code_challenge_method", PKCE_METHOD_S256);
 
         Ok(url.to_string())
     }
 
-    /// Exchange authorization code for access token
+    /// Exchange authorization code for access token, proving PKCE
     pub async fn exchange_code(
         &self,
         config: &OAuthConfig,
         code: &str,
+        code_verifier: &str,
     ) -> Result<OAuthTokenResponse> {
         let mut params = HashMap::new();
         params.insert("grant_type", "authorization_code");
         params.insert("code", code);
         params.insert("redirect_uri", &config.redirect_uri);
         params.insert("client_id", &config.client_id);
-        params.insert("client_secret", &config.client_secret);
+        params.insert("code_verifier", code_verifier);
 
-        let response = self
-            .http_client
-            .post(&config.token_url)
-            .form(&params)
-            .send()
-            .await
-            .map_err(|e| {
-                AuthMethodsError::OAuthProviderError(format!("Token exchange failed: {}", e))
-            })?;
+        let mut request = self.http_client.post(&config.token_url);
+        match config.token_auth {
+            TokenEndpointAuth::ClientSecretPost => {
+                params.insert("client_secret", &config.client_secret);
+            }
+            TokenEndpointAuth::ClientSecretBasic => {
+                request = request.basic_auth(&config.client_id, Some(&config.client_secret));
+            }
+        }
+
+        let response = request.form(&params).send().await.map_err(|e| {
+            AuthMethodsError::OAuthProviderError(format!("Token exchange failed: {}", e))
+        })?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -110,32 +123,34 @@ impl OAuthClient {
             )));
         }
 
-        // Parse response based on provider format
         let json: serde_json::Value = response.json().await.map_err(|e| {
             AuthMethodsError::OAuthProviderError(format!("Failed to parse user info: {}", e))
         })?;
 
-        // Extract user info (format varies by provider)
-        let user_info = OAuthUserInfo {
-            id: json["id"]
-                .as_str()
-                .or_else(|| json["sub"].as_str())
-                .or_else(|| json["account_id"].as_str())
-                .ok_or_else(|| AuthMethodsError::OAuthProviderError("Missing user ID".to_string()))?
-                .to_string(),
-            email: json["email"].as_str().map(|s| s.to_string()),
-            name: json["name"]
-                .as_str()
-                .or_else(|| json["display_name"].as_str())
-                .map(|s| s.to_string()),
-            picture: json["picture"]
-                .as_str()
-                .or_else(|| json["avatar"].as_str())
-                .map(|s| s.to_string()),
-        };
-
-        Ok(user_info)
+        parse_user_info(&json)
     }
+}
+
+/// Read user info from a provider response.
+///
+/// Formats vary: Google answers with a flat object, X wraps the user in
+/// `data` (`{"data": {"id", "name", "username"}}`).
+fn parse_user_info(json: &serde_json::Value) -> Result<OAuthUserInfo> {
+    let user = json.get("data").filter(|d| d.is_object()).unwrap_or(json);
+    let text = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|key| user[*key].as_str())
+            .map(str::to_string)
+    };
+    let id = text(&["id", "sub", "account_id", "accountId"])
+        .ok_or_else(|| AuthMethodsError::OAuthProviderError("Missing user ID".to_string()))?;
+
+    Ok(OAuthUserInfo {
+        id,
+        email: text(&["email"]),
+        name: text(&["name", "display_name", "displayName", "username"]),
+        picture: text(&["picture", "avatar", "profile_image_url"]),
+    })
 }
 
 impl Default for OAuthClient {
@@ -150,19 +165,40 @@ mod tests {
     use crate::oauth::config::OAuthConfig;
 
     #[test]
-    fn test_build_auth_url() {
-        let config = OAuthConfig::google(
-            "test_client".to_string(),
-            "test_secret".to_string(),
-            "http://localhost/callback".to_string(),
+    fn auth_url_carries_state_and_s256_challenge_for_every_provider() {
+        let redirect = "http://localhost/callback".to_string();
+        let configs = [
+            OAuthConfig::google("c".into(), "s".into(), redirect.clone()),
+            OAuthConfig::x("c".into(), "s".into(), redirect.clone()),
+            OAuthConfig::epic_games("c".into(), "s".into(), redirect),
+        ];
+        for config in configs {
+            let url = OAuthClient::new()
+                .build_auth_url(&config, "test_state", "test_challenge")
+                .unwrap();
+            assert!(url.contains("client_id=c"), "{url}");
+            assert!(url.contains("state=test_state"), "{url}");
+            assert!(url.contains("response_type=code"), "{url}");
+            assert!(url.contains("code_challenge=test_challenge"), "{url}");
+            assert!(url.contains("code_challenge_method=S256"), "{url}");
+        }
+    }
+
+    #[test]
+    fn user_info_reads_flat_and_x_wrapped_responses() {
+        let google = serde_json::json!({"id": "g1", "email": "a@b.c", "name": "A"});
+        let x = serde_json::json!({"data": {"id": "x1", "name": "X User", "username": "xu"}});
+        let parsed = parse_user_info(&google).unwrap();
+        assert_eq!(
+            (parsed.id.as_str(), parsed.email.as_deref()),
+            ("g1", Some("a@b.c"))
         );
-
-        let client = OAuthClient::new();
-        let url = client.build_auth_url(&config, "test_state").unwrap();
-
-        assert!(url.contains("client_id=test_client"));
-        assert!(url.contains("state=test_state"));
-        assert!(url.contains("response_type=code"));
+        let parsed = parse_user_info(&x).unwrap();
+        assert_eq!(
+            (parsed.id.as_str(), parsed.name.as_deref()),
+            ("x1", Some("X User"))
+        );
+        assert!(parse_user_info(&serde_json::json!({"data": {}})).is_err());
     }
 
     /// Serves one HTTP request on loopback with `body` as a JSON 200 reply,

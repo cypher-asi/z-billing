@@ -1,0 +1,28 @@
+[package]
+name = "zid-prove"
+description = "End-to-end proof client: runs zauth's core flows against a zid-server URL"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# Client-side identity and machine keys (ML-DSA-87 / ML-KEM-1024), OPAQUE suite
+zid-crypto = { path = "../zid-crypto" }
+opaque-ke = { workspace = true }
+# Verifies the server's EdDSA access tokens against its JWKS
+ed25519-dalek = { workspace = true }
+# EVM wallet (secp256k1 + keccak) for the wallet sign-up and login flows
+k256 = { version = "0.13", features = ["ecdsa"] }
+sha3 = "0.10"
+rand = { workspace = true }
+
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+hex = { workspace = true }
+base64 = "0.22"
+anyhow = { workspace = true }

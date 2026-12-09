@@ -1,8 +1,10 @@
 //! Session manager service implementation.
 
+mod index_keys;
 mod introspection;
 mod keys;
 mod lifecycle;
+mod revocation;
 mod tokens;
 
 use crate::{errors::*, traits::*, types::*, EventPublisher, NoOpEventPublisher};
@@ -141,24 +143,17 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         Ok(record)
     }
 
-    /// Update refresh token record
-    pub(super) async fn update_refresh_token_record(
+    /// Replace `current` with `updated` only if the stored record is still
+    /// exactly `current`; `false` if another writer changed it first.
+    pub(super) async fn swap_refresh_token_record(
         &self,
-        record: &RefreshTokenRecord,
-    ) -> Result<()> {
-        self.storage
-            .put(CF_REFRESH_TOKENS, &record.token_hash, record)
-            .await?;
-
-        Ok(())
-    }
-
-    /// Make a key for token family indexing
-    pub(super) fn make_family_key(&self, token_family_id: Uuid, generation: u32) -> Vec<u8> {
-        let mut key = Vec::with_capacity(20);
-        key.extend_from_slice(token_family_id.as_bytes());
-        key.extend_from_slice(&generation.to_be_bytes());
-        key
+        current: &RefreshTokenRecord,
+        updated: &RefreshTokenRecord,
+    ) -> Result<bool> {
+        Ok(self
+            .storage
+            .compare_and_swap(CF_REFRESH_TOKENS, &current.token_hash, current, updated)
+            .await?)
     }
 }
 

@@ -8131,6 +8131,7 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "async-trait",
+ "base64 0.21.7",
  "bs58",
  "hex",
  "jsonwebtoken",
@@ -8141,7 +8142,9 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sha3 0.10.8",
+ "subtle",
  "tempfile",
  "thiserror 1.0.69",
  "tokio",
@@ -8169,6 +8172,25 @@ dependencies = [
  "tracing",
  "uuid",
  "zid-storage",
+]
+
+[[package]]
+name = "zid-prove"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "hex",
+ "k256",
+ "opaque-ke",
+ "rand 0.8.5",
+ "reqwest 0.12.28",
+ "serde_json",
+ "sha3 0.10.8",
+ "tokio",
+ "uuid",
+ "zid-crypto",
 ]
 
 [[package]]

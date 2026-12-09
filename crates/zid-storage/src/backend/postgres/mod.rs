@@ -32,6 +32,8 @@ const SQL_PUT: &str = "INSERT INTO zid_kv (cf, key, value) VALUES ($1, $2, $3) \
      ON CONFLICT (cf, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()";
 const SQL_PUT_IF_ABSENT: &str = "INSERT INTO zid_kv (cf, key, value) VALUES ($1, $2, $3) \
      ON CONFLICT (cf, key) DO NOTHING";
+const SQL_COMPARE_AND_SWAP: &str = "UPDATE zid_kv SET value = $4, updated_at = now() \
+     WHERE cf = $1 AND key = $2 AND value = $3";
 const SQL_DELETE: &str = "DELETE FROM zid_kv WHERE cf = $1 AND key = $2";
 const SQL_EXISTS: &str = "SELECT EXISTS (SELECT 1 FROM zid_kv WHERE cf = $1 AND key = $2)";
 const SQL_SCAN: &str = "SELECT key, value FROM zid_kv \
@@ -145,6 +147,25 @@ impl KvBackend for PostgresBackend {
             .bind(value)
             .execute(&self.pool);
         let result = self.timed("put_if_absent", cf, query).await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn compare_and_swap(
+        &self,
+        cf: &str,
+        key: &[u8],
+        expected: &[u8],
+        new: &[u8],
+    ) -> Result<bool> {
+        // One UPDATE: Postgres row locking makes the check and the write
+        // atomic, so of two racing swaps from the same value only one matches.
+        let query = sqlx::query(SQL_COMPARE_AND_SWAP)
+            .bind(cf)
+            .bind(key)
+            .bind(expected)
+            .bind(new)
+            .execute(&self.pool);
+        let result = self.timed("compare_and_swap", cf, query).await?;
         Ok(result.rows_affected() == 1)
     }
 

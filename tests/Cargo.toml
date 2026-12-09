@@ -71,3 +71,8 @@ harness = true
 name = "cron_cleanup"
 path = "integration/cron_cleanup.rs"
 harness = true
+
+[[test]]
+name = "machine_revocation"
+path = "integration/machine_revocation.rs"
+harness = true

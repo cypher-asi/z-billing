@@ -168,6 +168,22 @@ pub fn map_service_error(error: anyhow::Error) -> ApiError {
             zid_methods::AuthMethodsError::MachineRevoked(_) => {
                 return ApiError::MachineRevoked;
             }
+            zid_methods::AuthMethodsError::OAuthStateInvalid
+            | zid_methods::AuthMethodsError::OAuthStateNotFound
+            | zid_methods::AuthMethodsError::OAuthStateAlreadyUsed => {
+                return ApiError::InvalidRequest(
+                    "OAuth state is invalid, expired or already used; start again".to_string(),
+                );
+            }
+            zid_methods::AuthMethodsError::OAuthProviderNotConfigured(_) => {
+                return ApiError::InvalidRequest(auth_err.to_string());
+            }
+            zid_methods::AuthMethodsError::OAuthAccountLinkedElsewhere => {
+                return ApiError::Conflict(auth_err.to_string());
+            }
+            zid_methods::AuthMethodsError::OAuthLinkRevoked => {
+                return ApiError::Forbidden(auth_err.to_string());
+            }
             _ => {} // Fall through to string matching for other errors
         }
     }
@@ -239,6 +255,13 @@ mod tests {
     use super::*;
     use zid_identity_core::{IdentityCoreError, NamespaceRole};
 
+    /// Revoking another identity's machine must look like an unknown machine.
+    #[test]
+    fn machine_not_found_is_not_found() {
+        let error = anyhow::Error::new(IdentityCoreError::MachineNotFound(uuid::Uuid::nil()));
+        assert!(matches!(map_service_error(error), ApiError::NotFound(_)));
+    }
+
     #[test]
     fn insufficient_namespace_permissions_are_forbidden() {
         let error = anyhow::Error::new(IdentityCoreError::InsufficientPermissions {
@@ -246,5 +269,39 @@ mod tests {
             action: "add members".to_string(),
         });
         assert!(matches!(map_service_error(error), ApiError::Forbidden(_)));
+    }
+
+    #[test]
+    fn oauth_errors_are_client_errors() {
+        use zid_methods::AuthMethodsError as E;
+        let status = |error: E| {
+            map_service_error(anyhow::Error::new(error))
+                .into_response()
+                .status()
+        };
+        let cases = [
+            (
+                E::OAuthProviderNotConfigured("epic_games".into()),
+                StatusCode::BAD_REQUEST,
+            ),
+            (E::OAuthStateInvalid, StatusCode::BAD_REQUEST),
+            (E::OAuthAccountLinkedElsewhere, StatusCode::CONFLICT),
+            (E::OAuthLinkRevoked, StatusCode::FORBIDDEN),
+        ];
+        for (error, expected) in cases {
+            let label = error.to_string();
+            assert_eq!(status(error), expected, "{label}");
+        }
+    }
+
+    #[test]
+    fn unconfigured_provider_message_names_the_provider() {
+        let error = zid_methods::AuthMethodsError::OAuthProviderNotConfigured("x".into());
+        match map_service_error(anyhow::Error::new(error)) {
+            ApiError::InvalidRequest(message) => {
+                assert_eq!(message, "OAuth provider x is not configured")
+            }
+            other => panic!("expected InvalidRequest, got {other:?}"),
+        }
     }
 }

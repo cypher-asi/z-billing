@@ -111,18 +111,21 @@ where
     pub(super) async fn revoke_machine_key_internal(
         &self,
         machine_id: Uuid,
-        revoked_by: Uuid,
+        requested_by: Uuid,
         reason: String,
         ip_address: String,
         user_agent: String,
     ) -> Result<()> {
         let mut machine = self.get_machine_key(machine_id).await?;
 
+        // Ownership first, so another identity learns nothing about the
+        // machine, not even whether it is already revoked.
+        Self::validate_revocation_permission(&machine, requested_by)?;
+
         if machine.revoked {
             return Err(IdentityCoreError::AlreadyRevoked(machine_id));
         }
 
-        Self::validate_revocation_permission(&machine, revoked_by)?;
         self.evaluate_revocation_policy(&machine, machine_id, &ip_address, &user_agent)
             .await?;
         self.persist_revocation(machine_id, &mut machine, &reason)
@@ -217,11 +220,12 @@ where
         Ok(())
     }
 
-    fn validate_revocation_permission(machine: &MachineKey, revoked_by: Uuid) -> Result<()> {
-        if revoked_by != machine.identity_id && revoked_by != machine.machine_id {
-            return Err(IdentityCoreError::Other(
-                "Not authorized to revoke this machine".to_string(),
-            ));
+    /// Any device of an identity may revoke any machine of that identity,
+    /// itself included. A machine of another identity is reported as not
+    /// found, so machine IDs cannot be probed through this call.
+    fn validate_revocation_permission(machine: &MachineKey, requested_by: Uuid) -> Result<()> {
+        if requested_by != machine.identity_id {
+            return Err(IdentityCoreError::MachineNotFound(machine.machine_id));
         }
 
         Ok(())

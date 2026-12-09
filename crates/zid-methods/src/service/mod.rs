@@ -18,6 +18,12 @@ mod email;
 mod identity_creation;
 mod machine;
 mod oauth;
+mod oauth_helpers;
+mod oauth_state;
+#[cfg(test)]
+mod oauth_test_support;
+#[cfg(test)]
+mod oauth_tests;
 mod wallet;
 
 // Re-export identity creation types
@@ -72,6 +78,9 @@ where
     pub(self) service_master_key: Zeroizing<[u8; 32]>,
     /// Node-local OPAQUE `ServerSetup` shared across all email auth operations.
     pub(self) opaque_server_setup: Arc<opaque_ke::ServerSetup<zid_crypto::ZeroAuthOpaque>>,
+    /// Base URL of a local mock provider that replaces real endpoints.
+    #[cfg(test)]
+    pub(self) test_oauth_endpoint_base: Option<String>,
 }
 
 impl<I, P, S> Drop for AuthMethodsService<I, P, S>
@@ -126,6 +135,8 @@ where
             oauth_configs,
             service_master_key: Zeroizing::new(service_master_key),
             opaque_server_setup,
+            #[cfg(test)]
+            test_oauth_endpoint_base: None,
         }
     }
 

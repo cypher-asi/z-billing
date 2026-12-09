@@ -42,6 +42,11 @@ rand = { workspace = true }
 # Hex encoding
 hex = { workspace = true }
 
+# PKCE (RFC 7636): S256 challenge, base64url verifier, constant-time compare
+sha2 = { workspace = true }
+base64 = { workspace = true }
+subtle = { workspace = true }
+
 # Tracing
 tracing = { workspace = true }
 
