@@ -3,7 +3,10 @@ import { RequireSession } from '@/components/RequireSession'
 import { Account } from '@/pages/Account'
 import { Devices } from '@/pages/Devices'
 import { Join } from '@/pages/Join'
+import { NamespaceDetail } from '@/pages/NamespaceDetail'
+import { Namespaces } from '@/pages/Namespaces'
 import { NotFound } from '@/pages/NotFound'
+import { OAuthCallback } from '@/pages/OAuthCallback'
 import { Recover } from '@/pages/Recover'
 import { SignIn } from '@/pages/SignIn'
 import { SignUp } from '@/pages/SignUp'
@@ -22,6 +25,7 @@ export function App() {
           <Route path="/recover" element={<Recover />} />
           <Route path="/join" element={<Join />} />
           <Route path="/status" element={<Status />} />
+          <Route path="/oauth/:provider/callback" element={<OAuthCallback />} />
           <Route
             path="/account"
             element={
@@ -35,6 +39,22 @@ export function App() {
             element={
               <RequireSession>
                 <Devices />
+              </RequireSession>
+            }
+          />
+          <Route
+            path="/account/namespaces"
+            element={
+              <RequireSession>
+                <Namespaces />
+              </RequireSession>
+            }
+          />
+          <Route
+            path="/account/namespaces/:namespaceId"
+            element={
+              <RequireSession>
+                <NamespaceDetail />
               </RequireSession>
             }
           />

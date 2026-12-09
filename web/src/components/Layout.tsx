@@ -30,6 +30,7 @@ export function Layout({ narrow, children }: LayoutProps) {
                   Account
                 </NavLink>
                 <NavLink to="/account/devices">Devices</NavLink>
+                <NavLink to="/account/namespaces">Namespaces</NavLink>
                 <button type="button" className="btn btn-link" onClick={onSignOut}>
                   Sign out
                 </button>

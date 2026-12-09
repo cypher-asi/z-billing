@@ -67,6 +67,42 @@ export interface Credential {
   created_at: string
 }
 
+/** Answer of the OAuth initiate endpoints; the browser keeps state and verifier. */
+export interface OAuthStart {
+  authorization_url: string
+  state: string
+  code_verifier: string
+}
+
+/** A single-use nonce and the EIP-4361 (SIWE) message to sign with it. */
+export interface WalletNonce {
+  nonce: string
+  message: string
+  domain: string
+  uri: string
+  address: string
+  chain_id: string
+  issued_at: string
+  expiration_time: string | null
+}
+
+export interface Namespace {
+  namespace_id: string
+  name: string
+  owner_identity_id: string
+  active: boolean
+  created_at: string
+}
+
+export type NamespaceRole = 'owner' | 'admin' | 'member'
+
+export interface NamespaceMember {
+  identity_id: string
+  namespace_id: string
+  role: NamespaceRole
+  joined_at: string
+}
+
 export interface Health {
   status: string
   version: string

@@ -13,7 +13,9 @@ import { ThisDevice } from './account/ThisDevice'
 export function Account() {
   const { session } = useSession()
   const location = useLocation()
-  const welcome = (location.state as { welcome?: boolean } | null)?.welcome === true
+  const navState = location.state as { welcome?: boolean; linked?: string } | null
+  const welcome = navState?.welcome === true
+  const linked = typeof navState?.linked === 'string' ? navState.linked : null
   const [vault] = useState(() => loadVault())
   const summary = vaultSummary(vault)
   const identityId = session ? tokenSubject(session.accessToken) : null
@@ -23,6 +25,7 @@ export function Account() {
     <Layout>
       <h1>Your account</h1>
       {welcome && <Alert kind="success">Welcome to zid. Your account is ready.</Alert>}
+      {linked && <Alert kind="success">Your {linked} account is linked. You can now sign in with it.</Alert>}
       <Overview />
       <SignInMethods />
       {ownsVault && <ThisDevice summary={summary} />}
