@@ -1,0 +1,11 @@
+{
+  "id": "01a2516354ec008b",
+  "title": "why are finished agents not archiving / so many pending tasks?",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "I archived EXP148 and ENG63. EXP148 had an unshipped change, which Aura preserved in a checkpoint. ENG63 was finished and I’d left it idle.",
+  "updated_ms": 1796661806703,
+  "created_ms": 1796661794028
+}

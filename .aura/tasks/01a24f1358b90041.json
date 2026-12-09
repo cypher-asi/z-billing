@@ -1,0 +1,37 @@
+{
+  "id": "01a24f1358b90041",
+  "title": "seems we need to update the runner here to work on master not main   The cloud runner aura-queue-c49a7401: it started n…",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [
+    {
+      "id": "render-test",
+      "content": "Verify Render’s repo and branch, test deploy the intended revision, and check live health (needs you: Authenticate this project session to Render with permission to inspect and deploy the existing z-billing service. Do not paste credentials into chat.)",
+      "state": "closed",
+      "assignee": "ENG56"
+    },
+    {
+      "id": "push-main",
+      "content": "Verify PR #14 lands on origin/master and confirm the remote SHA",
+      "state": "completed",
+      "assignee": "ENG59",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "repair",
+      "content": "Fix the account-test 401s on a fresh branch, verify the suite and ship to master",
+      "state": "completed",
+      "assignee": "RUS641",
+      "proof": {
+        "kind": "landed",
+        "merge": "52fc3c470d7bb951e18c8ef7a08a3f1af1111db7"
+      }
+    }
+  ],
+  "summary": "To verify whether `f9981565` is live and healthy, please connect this project session to Render with permission to inspect and deploy `z-billing`. Don’t paste credentials into chat.",
+  "updated_ms": 1796623500679,
+  "created_ms": 1796622997689
+}

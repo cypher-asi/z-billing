@@ -1,0 +1,11 @@
+{
+  "id": "01a25179c3c50011",
+  "title": "COO9: Identify exact sandbox settings",
+  "state": "closed",
+  "agent_id": "3710f43e1a86afd701843d3b26f190693529507194d1b6e92482ca69963ad60c",
+  "agent_name": "explorer #154",
+  "items": [],
+  "summary": "For **zpay**, the planned Stripe sandbox webhook is `POST https://zpay.zero.tech/webhooks/stripe`. The route is confirmed in `origin/main` (`da66585`); the domain, live endpoint, and Stripe registration have not been verified.",
+  "updated_ms": 1796663305324,
+  "created_ms": 1796663264197
+}

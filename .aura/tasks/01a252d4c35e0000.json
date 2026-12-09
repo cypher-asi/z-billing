@@ -1,0 +1,11 @@
+{
+  "id": "01a252d4c35e0000",
+  "title": "COO9: Check shipping credential scope",
+  "state": "closed",
+  "agent_id": "06a59e77769822da65ff1a9e80ba57296a30cf3e091c549a406e211e0bc53d61",
+  "agent_name": "explorer #176",
+  "items": [],
+  "summary": "`docs/ci/README.md:3–7` records an earlier workflow push block, but it does not identify the credential `git_ship` uses today. The installed **Workflows: read/write** grant is an upper bound: shipping could use a different installation or a token issued with narrower permissions. Neither cause is verified.",
+  "updated_ms": 1796686042179,
+  "created_ms": 1796686005086
+}

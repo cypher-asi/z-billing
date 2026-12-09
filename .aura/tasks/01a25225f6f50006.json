@@ -1,0 +1,11 @@
+{
+  "id": "01a25225f6f50006",
+  "title": "fix",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "ENG97 is fixing the local sync blocker. It will preserve the uncommitted edit, fast-forward `main`, and verify that it matches `origin/main`. This won’t trigger a production deploy.",
+  "updated_ms": 1796674561823,
+  "created_ms": 1796674549493
+}

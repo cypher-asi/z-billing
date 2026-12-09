@@ -1,0 +1,74 @@
+{
+  "id": "01a2513cecdc0079",
+  "title": "what deploy/env keys are necessary to get zero payment service working?",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [
+    {
+      "id": "render-test",
+      "content": "After review, deploy the verified revision to Render with test-mode Stripe and verify health and billing before production rollout. (needs you: Connect this session to Render with inspect/deploy access for z-billing; do not paste credentials.)",
+      "state": "closed",
+      "assignee": "ENG56"
+    },
+    {
+      "id": "push-main",
+      "content": "Verify PR #14 lands on origin/master and confirm the remote SHA",
+      "state": "completed",
+      "assignee": "ENG59",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "repair",
+      "content": "Fix the account-test 401s on a fresh branch, verify the suite and ship to master",
+      "state": "completed",
+      "assignee": "RUS641",
+      "proof": {
+        "kind": "landed",
+        "merge": "52fc3c470d7bb951e18c8ef7a08a3f1af1111db7"
+      }
+    },
+    {
+      "id": "reference",
+      "content": "Verify the archive and document the billing contract",
+      "state": "completed",
+      "assignee": "EXP148",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "port",
+      "content": "Finish the Rust compatibility port and its tests",
+      "state": "closed",
+      "assignee": "RUS649"
+    },
+    {
+      "id": "review",
+      "content": "Review the port against the reference and verify the test results",
+      "state": "closed"
+    },
+    {
+      "id": "config",
+      "content": "Identify operator configuration for Stripe, Render and dependencies from source; distinguish staging and production.",
+      "state": "completed",
+      "assignee": "EXP149",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    },
+    {
+      "id": "handoff",
+      "content": "Restore the missing reference contracts to RUS649 from the existing archive (needs you: Authorize private transfer of the existing ZIP into RUS649’s cloud checkout, or grant RUS649 access to a private mount containing it. No new upload is needed.)",
+      "state": "closed",
+      "assignee": "EXP148"
+    }
+  ],
+  "summary": "PR #22 landed on `main` at `600830c8`. The merge does not unblock compatibility review or the Render test deployment.",
+  "updated_ms": 1796661528090,
+  "created_ms": 1796659277020
+}

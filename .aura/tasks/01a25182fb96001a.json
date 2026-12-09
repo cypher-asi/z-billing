@@ -1,0 +1,11 @@
+{
+  "id": "01a25182fb96001a",
+  "title": "COO9: Advise on GitHub and Vercel setup",
+  "state": "closed",
+  "agent_id": "447193a0acc14aaa4b5e0c1a51a38bde0f267a6ded14b47cb602ad0c80f130a3",
+  "agent_name": "engineer #72",
+  "items": [],
+  "summary": "Use GitHub to enforce two separate gates: passing CI before merge, and reviewer approval before a Vercel sandbox deployment. No settings or files were changed, and no builds or deployments were triggered.",
+  "updated_ms": 1796663890536,
+  "created_ms": 1796663868310
+}

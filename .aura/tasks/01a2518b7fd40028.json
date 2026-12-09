@@ -1,0 +1,43 @@
+{
+  "id": "01a2518b7fd40028",
+  "title": "COO9: Configure GitHub Actions for main-to-sandbox delivery",
+  "state": "closed",
+  "agent_id": "c7c99649b99090b4f22618c783b9b1863b8ab858c6943b4a1a934de44aabbc52",
+  "agent_name": "engineer #75",
+  "plan": ".aura/plans/gate-sandbox-delivery-on-main-ci_7d56e6e4.plan.md",
+  "items": [
+    {
+      "id": "workflow",
+      "content": "Build shared CI and gated Preview workflow",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "docs",
+      "content": "Document enablement, isolation and duplicate avoidance",
+      "state": "completed",
+      "assignee": "implement",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "verify",
+      "content": "Validate workflow and obtain independent review",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "queue",
+      "content": "Queue the reviewed commit once authorized push access is available (needs you: Restore the merge queue's GitHub App write access to cypher-asi/zpay, including workflow files.)",
+      "state": "closed"
+    }
+  ],
+  "summary": "ENG73 confirmed there was no existing main-to-sandbox workflow to reuse. Commit `5d48480` instead shares the repository’s existing Cargo checks between PRs and main pushes. The reviewed change remains local pending queue write access; nothing was deployed.",
+  "updated_ms": 1796665478369,
+  "created_ms": 1796664426452
+}

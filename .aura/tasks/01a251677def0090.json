@@ -1,0 +1,36 @@
+{
+  "id": "01a251677def0090",
+  "title": "COO9: Review Rust billing compatibility",
+  "state": "completed",
+  "agent_id": "b8f76e9f559dd75abe4000fb045b5a917670300f1d5bd19e2fed1de8c1b3ef31",
+  "agent_name": "reviewer #80",
+  "items": [
+    {
+      "id": "1",
+      "content": "Locate pinned source and verified contracts",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "2",
+      "content": "Compare implementation to reference",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "3",
+      "content": "Assess test evidence and deployment readiness",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "**No-go for Vercel test deployment at q20 (`301765567c2a51d698db43a252dd83011a188dfc`).** ENG67’s exact-tree offline build with Vercel CLI 63.1.2 emitted no function: `@vercel/rust` reads `build.target`, but `.cargo/config.toml` has no `[build]` table. The packaged webhook checks were **not run**, not failed.",
+  "updated_ms": 1796667259005,
+  "created_ms": 1796662066671
+}

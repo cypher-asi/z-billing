@@ -1,0 +1,36 @@
+{
+  "id": "01a2513378d00075",
+  "title": "COO9: Switch z-billing default branch to main",
+  "state": "completed",
+  "agent_id": "621246c85e175e1d7759257974ec099b9c37ad39823ebbe874ae8a71df24cdb3",
+  "agent_name": "engineer #63",
+  "items": [
+    {
+      "id": "inspect",
+      "content": "Inspect remote refs, PRs, CI, protections and queue configuration.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "switch",
+      "content": "Switch the default only if history and safeguards permit.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "verify",
+      "content": "Verify remote state and report outstanding actions.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "I don’t have the original auth/order/Wilder source or a verified way to deliver a private archive into `/workspace`. What I could verify at z-billing commit `23e7844` is the Rust port: `crates/z-billing-service/src/compat/{auth.rs,order_policy.rs,autobuy_clock.rs}`. Those files are not independent references for validating the port.",
+  "updated_ms": 1796659983260,
+  "created_ms": 1796658657488
+}

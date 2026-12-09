@@ -1,0 +1,11 @@
+{
+  "id": "01a251a04b2f003e",
+  "title": "COO9: Update Aura repository target",
+  "state": "closed",
+  "agent_id": "224d55540b4d57833c9f3d54891dceec2f38ce91a621ce4ca258eeeb314cec71",
+  "agent_name": "engineer #76",
+  "items": [],
+  "summary": "Blocked: I could not set the Aura project target to `cypher-asi/zpay` on `main` or correct the shared checkout’s `origin`. The project lookup returned 404, and the available settings tool has no repository or base-branch fields. The shared path `/home/n3o/code/z-billing` was absent; `/workspace` is an agent-only clone.",
+  "updated_ms": 1796665801010,
+  "created_ms": 1796665789231
+}

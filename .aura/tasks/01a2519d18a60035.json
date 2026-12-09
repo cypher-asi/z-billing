@@ -1,0 +1,11 @@
+{
+  "id": "01a2519d18a60035",
+  "title": "COO9: Identify checkout authentication path",
+  "state": "closed",
+  "agent_id": "c7c99649b99090b4f22618c783b9b1863b8ab858c6943b4a1a934de44aabbc52",
+  "agent_name": "engineer #75",
+  "items": [],
+  "summary": "The checkout uses Git’s HTTPS `store` helper at `/home/boxd/.config/aura/git-credentials`, not the GitHub CLI. Its `origin` still names `cypher-asi/z-billing`, but GitHub resolves that URL to `cypher-asi/zpay` (repository ID `1147726526`).",
+  "updated_ms": 1796665604946,
+  "created_ms": 1796665579686
+}

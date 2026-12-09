@@ -1,0 +1,11 @@
+{
+  "id": "01a2515fa8330083",
+  "title": "what env variables do I need for this project and how do I get them",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "**You don’t need any billing environment variables just to connect Vercel.** The planned Rust `z-billing` test service runs on Render, so keep its secrets there rather than copying them into Vercel.",
+  "updated_ms": 1796661567526,
+  "created_ms": 1796661553203
+}

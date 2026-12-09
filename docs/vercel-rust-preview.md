@@ -74,6 +74,12 @@ The prebuilt executable also passed `scripts/test-vercel-bridge.py`. Not verifie
 
 **Not pinned.** `vercel build` downloads the `@vercel/rust` builder from npm when it runs; CLI 68.7.0 resolved 33.0.0, the current release. A new builder release could change the build. The output checks above catch a missing function, a changed route or a newer glibc requirement.
 
+## Operator console shell
+
+`scripts/build-vercel-prebuilt.sh` builds the operator console before `vercel build`: `node build.mjs` in `operator-app/` (plain Node, vendored integrity-checked React, no package manager). It stages only `index.html` and five assets into `vercel-static/operator/`, under one content-addressed version directory, and appends each React license to its bundle.
+
+`vercel.json` serves `GET`/`HEAD` on `/`, `/operator` and `/operator/` as that page (`no-store`) and the fingerprinted assets as immutable files. Every other path, including `/operator/api/*`, goes to `api/billing`, which mounts no operator API, so the shell stays locked in production. The local fixture server is never staged. `tests/operator_packaging.py --static .vercel/output/static` checks the packaged output; the CI step for it is in `docs/ci/operator-console-ci.patch`.
+
 ## GitHub Actions
 
 **Release model (the owner's decision):** every commit that lands on `main` is deployed to Vercel production automatically, by GitHub Actions and not by Vercel's Git integration. Vercel's own Git deployments stay off, so each commit gets exactly one production deployment. This replaced the earlier manual-only release.

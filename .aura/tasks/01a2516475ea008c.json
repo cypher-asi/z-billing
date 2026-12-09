@@ -1,0 +1,37 @@
+{
+  "id": "01a2516475ea008c",
+  "title": "COO9: Continue compatibility port from verified contracts",
+  "state": "completed",
+  "agent_id": "3870f64589be2e0ca39776334d2234a2473074313cefe1ecd2f8fe59f4e01f2d",
+  "agent_name": "rust-engineer #649",
+  "plan": ".aura/plans/review-fixture-for-signed-storefront-order-recov_b153ab5b.plan.md",
+  "items": [
+    {
+      "id": "fixture",
+      "content": "Add signed webhook and order replay HTTP fixture.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "checks",
+      "content": "Run offline tests and Clippy.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "ship",
+      "content": "Queue fixture and verify exact review revision.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "At `215e5f1db416b15792ee2262f335683522865df7`, **all 21 normally ignored PostgreSQL tests ran and passed** against disposable PostgreSQL 16. The exact command was:",
+  "updated_ms": 1796662142343,
+  "created_ms": 1796661868010
+}

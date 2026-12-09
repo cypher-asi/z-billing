@@ -1,0 +1,11 @@
+{
+  "id": "01a2519b3bb60030",
+  "title": "COO9: Retry workflow repository access",
+  "state": "closed",
+  "agent_id": "c7c99649b99090b4f22618c783b9b1863b8ab858c6943b4a1a934de44aabbc52",
+  "agent_name": "engineer #75",
+  "items": [],
+  "summary": "Repository mapping confirmed; checkpoint blocked. GitHub resolves both `cypher-asi/z-billing` and `cypher-asi/zpay` to repository ID `1147726526`, canonical name `cypher-asi/zpay`. Both Git URLs report `main` at `02adadc`.",
+  "updated_ms": 1796665478372,
+  "created_ms": 1796665457590
+}

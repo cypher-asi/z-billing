@@ -1,0 +1,11 @@
+{
+  "id": "01a24e833c870061",
+  "title": "give me an overview of how this codebase works in summary and how it relates to aura-gateway",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "The review stopped at the billing client. Confirming which requests actually spend credits requires checking the callers in the `aura-gateway` repository.",
+  "updated_ms": 1796613684982,
+  "created_ms": 1796613553287
+}

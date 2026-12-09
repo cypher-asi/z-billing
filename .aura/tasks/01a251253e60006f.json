@@ -1,0 +1,60 @@
+{
+  "id": "01a251253e60006f",
+  "title": "COO9: Port verified payments API with compatibility tests",
+  "state": "closed",
+  "agent_id": "3870f64589be2e0ca39776334d2234a2473074313cefe1ecd2f8fe59f4e01f2d",
+  "agent_name": "rust-engineer #649",
+  "plan": ".aura/plans/offline-payments-api-compatibility_ffc160a1.plan.md",
+  "items": [
+    {
+      "id": "base",
+      "content": "Integrate shared compatibility router, database access and error boundary.",
+      "state": "closed"
+    },
+    {
+      "id": "auth",
+      "content": "Implement source-backed identity extractors and offline tests.",
+      "state": "closed",
+      "assignee": "implement"
+    },
+    {
+      "id": "orders",
+      "content": "Implement internal order endpoints and ownership-safe storage.",
+      "state": "closed",
+      "assignee": "implement"
+    },
+    {
+      "id": "credits",
+      "content": "Port credit routes and atomic fulfillment.",
+      "state": "closed",
+      "assignee": "implement"
+    },
+    {
+      "id": "cards",
+      "content": "Port subscription and card routes.",
+      "state": "closed",
+      "assignee": "implement"
+    },
+    {
+      "id": "autobuy",
+      "content": "Port autobuy owner and scheduler routes.",
+      "state": "closed",
+      "assignee": "implement"
+    },
+    {
+      "id": "reports",
+      "content": "Port internal reporting routes.",
+      "state": "closed",
+      "assignee": "implement"
+    },
+    {
+      "id": "hooks",
+      "content": "Integrate verified webhook event dispatch and verify routes offline.",
+      "state": "closed",
+      "ready": true
+    }
+  ],
+  "summary": "`f637204` already merged into `main` through queue entry **q6**, via [PR #19](https://github.com/cypher-asi/z-billing/pull/19). I verified the PR base is `main`, its state is `MERGED`, and the merge commit is `3ef6603`. No resubmission is needed; `master` was not recreated.",
+  "updated_ms": 1796660176653,
+  "created_ms": 1796657725024
+}

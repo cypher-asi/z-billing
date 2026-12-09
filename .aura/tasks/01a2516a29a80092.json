@@ -1,0 +1,29 @@
+{
+  "id": "01a2516a29a80092",
+  "title": "COO9: Fix signed-order redelivery",
+  "state": "open",
+  "agent_id": "3870f64589be2e0ca39776334d2234a2473074313cefe1ecd2f8fe59f4e01f2d",
+  "agent_name": "rust-engineer #649",
+  "items": [
+    {
+      "id": "regress",
+      "content": "Reproduce same-rank redelivery and verify rollback/retry through signed HTTP.",
+      "state": "pending"
+    },
+    {
+      "id": "fix",
+      "content": "Reuse the event transaction for the order upsert.",
+      "state": "pending",
+      "ready": true
+    },
+    {
+      "id": "test",
+      "content": "Run isolated PostgreSQL tests, crate suite and Clippy; queue and confirm landing.",
+      "state": "pending",
+      "ready": true
+    }
+  ],
+  "summary": "`git_ship` completed. There were no new changes to commit: the signed-order replay fix was already merged into `main` as `da66585` through [PR #28](https://github.com/cypher-asi/z-billing/pull/28).",
+  "updated_ms": 1796662633832,
+  "created_ms": 1796662241704
+}

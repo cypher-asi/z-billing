@@ -1,0 +1,12 @@
+{
+  "id": "01a256774632004c",
+  "title": "COO9: Rename service key setting to ZPAY_API_KEY",
+  "state": "closed",
+  "agent_id": "14425b565bd3b692203db921dac3769eef9810d59e547039e1eaccb8639151ca",
+  "agent_name": "rust-engineer #710",
+  "plan": ".aura/plans/rename-service-key-setting-to-zpay-api-key_97b242cc.plan.md",
+  "items": [],
+  "summary": "The service now reads its service-to-service key from `ZPAY_API_KEY` and falls back to `SERVICE_API_KEY`; the change is in the merge queue (commit `266c43c`), not yet confirmed merged. `cargo build --workspace --all-targets --locked` and `cargo test --workspace --locked` pass with 0 failures, and `scripts/test-inspect-vercel-production.py` passes.",
+  "updated_ms": 1796747246550,
+  "created_ms": 1796746987058
+}

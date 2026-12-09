@@ -1,0 +1,47 @@
+{
+  "id": "01a251492465007c",
+  "title": "COO9: Continue the unfinished compatibility port",
+  "state": "completed",
+  "agent_id": "3870f64589be2e0ca39776334d2234a2473074313cefe1ecd2f8fe59f4e01f2d",
+  "agent_name": "rust-engineer #649",
+  "plan": ".aura/plans/match-scheduler-adapters-and-recurring-run-seman_4804c696.plan.md",
+  "items": [
+    {
+      "id": "routes",
+      "content": "Verify archive and scheduler HTTP envelopes.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "store",
+      "content": "Correct recurring clock and counter updates.",
+      "state": "completed",
+      "assignee": "implement",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "sync",
+      "content": "Implement verified bounded notification retries.",
+      "state": "completed",
+      "assignee": "implement",
+      "proof": {
+        "kind": "marked"
+      }
+    },
+    {
+      "id": "check",
+      "content": "Run local suites, document differences, and submit to main.",
+      "state": "completed",
+      "proof": {
+        "kind": "marked"
+      }
+    }
+  ],
+  "summary": "The payments port is on `main` through **q13**, merge `231b492`. Offline verification passed: **102 service library tests and 12 HTTP compatibility tests**. The full service suite also passed with RocksDB enabled; live and manual tests remained skipped. No live charges, refunds, deployment, or archive commit occurred.",
+  "updated_ms": 1796661867942,
+  "created_ms": 1796660077669
+}

@@ -1,0 +1,12 @@
+{
+  "id": "01a2526f1d0c0034",
+  "title": "COO9: Concurrent webhook test and CI DB tests",
+  "state": "closed",
+  "agent_id": "eee78aeaeab376a07d3cc6d8adca96d1524307e5170bf96b6e6f426a15d3af2b",
+  "agent_name": "rust-engineer #696",
+  "plan": ".aura/plans/concurrent-webhook-test-and-ci-postgresql-tests_f8a59963.plan.md",
+  "items": [],
+  "summary": "The concurrent webhook test merged as q29 (b04f34f). The CI job is written, but GitHub refused to let the app push it, so it's saved as a patch in the merge queue instead.",
+  "updated_ms": 1796680199452,
+  "created_ms": 1796679343372
+}

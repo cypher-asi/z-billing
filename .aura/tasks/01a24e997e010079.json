@@ -1,0 +1,27 @@
+{
+  "id": "01a24e997e010079",
+  "title": "all good jut focus on z-billing for now and key api there",
+  "state": "closed",
+  "agent_id": "9aa87f9ffe103889e8949818fa57debe9be5d7a29a4459274654e414f72e8143",
+  "agent_name": "coordinator",
+  "items": [
+    {
+      "id": "gateway-trace",
+      "content": "Trace gateway billing calls (out of current scope)",
+      "state": "cancelled"
+    },
+    {
+      "id": "billing-api",
+      "content": "Identify z-billing’s key API operations and their behavior",
+      "state": "completed",
+      "assignee": "EXP137",
+      "proof": {
+        "kind": "reported",
+        "pushed": []
+      }
+    }
+  ],
+  "summary": "For a user’s own balance, `GET /v1/credits/balance` takes a user JWT. The [usage endpoints](crates/z-billing-service/src/routes.rs#L68-L101) take a service `X-API-Key`. To price usage without looking up an account, use `POST /v1/usage/quote`.",
+  "updated_ms": 1796615103477,
+  "created_ms": 1796615011841
+}

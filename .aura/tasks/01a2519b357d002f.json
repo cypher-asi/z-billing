@@ -1,0 +1,11 @@
+{
+  "id": "01a2519b357d002f",
+  "title": "COO9: Check named sandbox settings",
+  "state": "closed",
+  "agent_id": "3710f43e1a86afd701843d3b26f190693529507194d1b6e92482ca69963ad60c",
+  "agent_name": "explorer #154",
+  "items": [],
+  "summary": "GitHub returned `401 Bad credentials` for the read-only lookup of `cypher-asi/zpay` environment `zpay-vercel-production-env`. **Unknown:** whether the environment exists, whether it targets a Vercel sandbox, whether Stripe is in test mode, and whether Neon uses an isolated branch. The name alone establishes none of these.",
+  "updated_ms": 1796665470431,
+  "created_ms": 1796665455997
+}

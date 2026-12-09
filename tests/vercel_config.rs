@@ -62,6 +62,10 @@ fn vercel_json_is_the_only_project_config() {
     }
 }
 
+/// The operator console shell page and its five fingerprinted assets.
+const SHELL_SRC: &str = r"^/(?:operator/?)?$";
+const ASSETS_SRC: &str = r"^/operator/assets/([a-f0-9]{64}/(?:api\.js|app\.js|react(?:-dom)?\.production\.min\.js|style\.css))$";
+
 #[test]
 fn billing_function_packaging_is_unchanged() {
     let config = vercel_json();
@@ -71,9 +75,138 @@ fn billing_function_packaging_is_unchanged() {
     );
     assert_eq!(
         config.pointer("/routes"),
-        Some(&serde_json::json!([{ "src": "/.*", "dest": "/api/billing" }])),
-        "every request must route to the api/billing function"
+        Some(&serde_json::json!([
+            {
+                "src": SHELL_SRC,
+                "methods": ["GET", "HEAD"],
+                "dest": "/operator/index.html",
+                "headers": { "Cache-Control": "no-store" }
+            },
+            {
+                "src": ASSETS_SRC,
+                "methods": ["GET", "HEAD"],
+                "dest": "/operator/assets/$1",
+                "headers": { "Cache-Control": "public, max-age=31536000, immutable" }
+            },
+            { "src": "/.*", "dest": "/api/billing" }
+        ])),
+        "only the operator shell and its fingerprinted assets may be served \
+         statically; every other request must route to the api/billing function"
     );
+}
+
+/// Only GET/HEAD of the locked shell page and of the five fingerprinted
+/// assets bypass the billing function; the catch-all to /api/billing is the
+/// last route, so nothing after it can shadow or widen it.
+#[test]
+fn only_locked_shell_and_fingerprinted_assets_bypass_billing() {
+    let config = vercel_json();
+    let routes = config
+        .pointer("/routes")
+        .and_then(Value::as_array)
+        .expect("vercel.json must define a routes array");
+    let (last, static_routes) = routes.split_last().expect("routes must not be empty");
+    assert_eq!(
+        last,
+        &serde_json::json!({ "src": "/.*", "dest": "/api/billing" }),
+        "the last route must be the plain catch-all to /api/billing"
+    );
+    for route in routes {
+        let src = route.get("src").and_then(Value::as_str).unwrap_or_default();
+        assert!(
+            route.get("handle").is_none() && route.get("continue").is_none(),
+            "route {src} must not use handle/continue phases"
+        );
+    }
+    let allowed = [
+        (SHELL_SRC, "/operator/index.html", "no-store"),
+        (
+            ASSETS_SRC,
+            "/operator/assets/$1",
+            "public, max-age=31536000, immutable",
+        ),
+    ];
+    assert_eq!(
+        static_routes.len(),
+        allowed.len(),
+        "only the shell page and the fingerprinted assets may bypass /api/billing"
+    );
+    for (route, (src, dest, cache)) in static_routes.iter().zip(allowed) {
+        assert_eq!(route.get("src"), Some(&Value::from(src)));
+        assert_eq!(route.get("dest"), Some(&Value::from(dest)));
+        assert_eq!(
+            route.get("methods"),
+            Some(&serde_json::json!(["GET", "HEAD"])),
+            "{src} must be limited to GET and HEAD"
+        );
+        assert_eq!(
+            route.get("headers"),
+            Some(&serde_json::json!({ "Cache-Control": cache })),
+            "{src} must set Cache-Control: {cache}"
+        );
+        let object = route.as_object().expect("routes are objects");
+        assert!(
+            object
+                .keys()
+                .all(|key| ["src", "dest", "methods", "headers"].contains(&key.as_str())),
+            "{src} has unexpected keys: {:?}",
+            object.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            src.starts_with("^/") && src.ends_with('$'),
+            "{src} must be anchored at both ends"
+        );
+        assert!(
+            src == SHELL_SRC || src.contains("[a-f0-9]{64}/"),
+            "asset route {src} must require a 64-hex version directory"
+        );
+    }
+    // The fingerprinted-asset pattern names exactly the five allowlisted
+    // files: no wildcard file name, no LICENSE, no source maps.
+    for forbidden in [".*", ".+", "[^", "LICENSE", ".map", "index"] {
+        assert!(
+            !ASSETS_SRC.contains(forbidden),
+            "asset route must not contain {forbidden}"
+        );
+    }
+}
+
+/// The prebuilt release builds the operator shell with plain Node
+/// (`node build.mjs`, vendored React) before `vercel build`, and never runs a
+/// package manager install.
+#[test]
+fn prebuild_builds_operator_shell_with_node_before_vercel_packaging() {
+    let path = Path::new(ROOT).join("scripts/build-vercel-prebuilt.sh");
+    let script = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{} is unreadable: {error}", path.display()));
+    let code: String = script
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let build_shell = code
+        .find("(cd operator-app && rm -rf dist && node build.mjs)")
+        .expect("build-vercel-prebuilt.sh must run `(cd operator-app && rm -rf dist && node build.mjs)`");
+    let stage = code
+        .find("vercel-static/operator")
+        .expect("build-vercel-prebuilt.sh must stage the shell into vercel-static/operator");
+    let package = code
+        .find("\"$vercel_cli\" build --prod")
+        .expect("build-vercel-prebuilt.sh must run `vercel build --prod`");
+    assert!(
+        build_shell < stage && stage < package,
+        "the operator shell must be built and staged before Vercel packaging"
+    );
+    assert!(
+        code.contains(" python3 node; do"),
+        "build-vercel-prebuilt.sh must require node on PATH"
+    );
+    for forbidden in ["npm ci", "npm install", "npm i ", "npm run", "npx ", "yarn", "pnpm"] {
+        assert!(
+            !script.contains(forbidden),
+            "build-vercel-prebuilt.sh must not run `{forbidden}`; the shell builds with `node build.mjs` only"
+        );
+    }
 }
 
 /// The release job must wait for every test job of its own run, hold the one
