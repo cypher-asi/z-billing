@@ -93,9 +93,16 @@ impl KvBackend for MemoryBackend {
 
     async fn write_batch(&self, ops: Vec<BatchOp>) -> Result<()> {
         let mut table = self.lock()?;
+        let conflict = ops.iter().any(|op| match op {
+            BatchOp::Insert { cf, key, .. } => table.contains_key(&entry_key(cf, key)),
+            _ => false,
+        });
+        if conflict {
+            return Err(StorageError::AlreadyExists);
+        }
         for op in ops {
             match op {
-                BatchOp::Put { cf, key, value } => {
+                BatchOp::Put { cf, key, value } | BatchOp::Insert { cf, key, value } => {
                     table.insert((cf, key), value);
                 }
                 BatchOp::Delete { cf, key } => {

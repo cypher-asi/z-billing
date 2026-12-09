@@ -37,6 +37,9 @@ pub async fn health_check() -> Json<HealthResponse> {
 pub struct ReadinessResponse {
     status: &'static str,
     database: &'static str,
+    /// Email provider: `resend`, `log`, `capture` or `not_configured` (no
+    /// verification or reset emails are sent until `RESEND_API_KEY` is set).
+    email: &'static str,
     timestamp: u64,
 }
 
@@ -64,6 +67,7 @@ pub async fn readiness_check(State(state): State<Arc<AppState>>) -> Response {
                 Json(ReadinessResponse {
                     status: "not_ready",
                     database: "disconnected",
+                    email: state.mailer.status(),
                     timestamp,
                 }),
             )
@@ -76,6 +80,7 @@ pub async fn readiness_check(State(state): State<Arc<AppState>>) -> Response {
         Json(ReadinessResponse {
             status: "ready",
             database: db_status,
+            email: state.mailer.status(),
             timestamp,
         }),
     )

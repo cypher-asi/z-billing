@@ -49,6 +49,13 @@ async fn postgres_compare_and_swap() {
 }
 
 #[tokio::test]
+async fn postgres_batch_insert() {
+    let storage = postgres_test_storage().await.unwrap();
+    conformance::check_batch_insert(&storage).await;
+    conformance::check_batch_insert_race(Arc::new(storage)).await;
+}
+
+#[tokio::test]
 async fn postgres_unknown_cf_rejected() {
     conformance::check_unknown_cf_rejected(&postgres_test_storage().await.unwrap()).await;
 }

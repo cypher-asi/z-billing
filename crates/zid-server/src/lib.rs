@@ -1,5 +1,6 @@
 pub mod config;
 pub mod deployment;
+pub mod email;
 pub mod state;
 pub mod web_app;
 
@@ -191,6 +192,39 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/v1/auth/oauth/:provider/callback",
             post(api::auth::oauth_complete),
         )
+        // Email verification, password reset and change
+        .route(
+            "/v1/auth/email/verify",
+            post(api::email_account::verify_email),
+        )
+        .route(
+            "/v1/auth/email/verify/resend",
+            post(api::email_account::resend_verification),
+        )
+        .route(
+            "/v1/auth/email/status",
+            get(api::email_account::email_status),
+        )
+        .route(
+            "/v1/auth/password/reset/request",
+            post(api::email_account::request_password_reset),
+        )
+        .route(
+            "/v1/auth/password/reset/init",
+            post(api::email_account::password_reset_init),
+        )
+        .route(
+            "/v1/auth/password/reset/finish",
+            post(api::email_account::password_reset_finish),
+        )
+        .route(
+            "/v1/auth/password/change/init",
+            post(api::email_account::change_password_init),
+        )
+        .route(
+            "/v1/auth/password/change/finish",
+            post(api::email_account::change_password_finish),
+        )
         // Credentials
         .route("/v1/credentials", get(api::credentials::list_credentials))
         .route(
@@ -297,6 +331,7 @@ pub fn embedded_config(
         trusted_proxies: vec![],
         deployment: deployment::DeploymentConfig::self_hosted(),
         wallet_auth: zid_methods::WalletAuthConfig::default(),
+        email: email::EmailConfig::log(),
     }
 }
 

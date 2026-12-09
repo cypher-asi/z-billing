@@ -21,8 +21,6 @@ pub struct CreateManagedIdentityParams {
     pub service_master_key: [u8; 32],
     /// Authentication method type (e.g., "oauth:google", "email", "wallet:evm")
     pub method_type: String,
-    /// Method-specific identifier (e.g., provider sub, email hash, wallet address)
-    pub method_id: String,
     /// Optional namespace name for the personal namespace
     pub namespace_name: Option<String>,
 }
@@ -44,13 +42,17 @@ pub trait IdentityCore: Send + Sync {
     /// Create a new identity with Neural Key authorization (self-sovereign)
     async fn create_identity(&self, request: CreateIdentityRequest) -> Result<Identity>;
 
-    /// Create a managed identity with server-derived keys
+    /// Stage a managed identity with server-derived keys into `batch`.
     ///
-    /// This creates an identity where the ISK is derived from the service master key
-    /// rather than a client-generated Neural Key.
-    async fn create_managed_identity(
+    /// The ISK is derived from the service master key rather than a
+    /// client-generated Neural Key. The identity id is random and its record
+    /// is staged as an insert, so committing never overwrites or reuses an
+    /// identity. Nothing is written until the caller commits `batch`, which
+    /// lets sign-up claim its method in the same transaction.
+    fn stage_managed_identity(
         &self,
         params: CreateManagedIdentityParams,
+        batch: &mut dyn zid_storage::Batch,
     ) -> Result<CreateManagedIdentityResult>;
 
     /// Get identity by ID
