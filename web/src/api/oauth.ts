@@ -18,6 +18,22 @@ export function isOAuthProvider(value: string | undefined): value is OAuthProvid
   return value !== undefined && (OAUTH_PROVIDERS as readonly string[]).includes(value)
 }
 
+/**
+ * The providers named in a `GET /v1/auth/oauth/providers` answer, in the
+ * app's order. Names this app does not know, and malformed answers, yield
+ * nothing rather than a button that cannot work.
+ */
+export function configuredProviders(answer: unknown): OAuthProvider[] {
+  if (typeof answer !== 'object' || answer === null || !('providers' in answer)) return []
+  const { providers } = answer
+  if (!Array.isArray(providers)) return []
+  return OAUTH_PROVIDERS.filter((provider) => providers.includes(provider))
+}
+
+/** Providers the server has a client for (names only, no session needed). */
+export const listOAuthProviders = async (): Promise<OAuthProvider[]> =>
+  configuredProviders(await request<unknown>('/v1/auth/oauth/providers'))
+
 interface OAuthCallbackBody {
   code: string
   state: string

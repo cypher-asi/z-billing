@@ -161,6 +161,11 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/v1/auth/login/wallet",
             post(api::auth_wallet::login_wallet),
         )
+        // Static, so it takes precedence over `oauth/:provider`.
+        .route(
+            "/v1/auth/oauth/providers",
+            get(api::oauth_providers::list_oauth_providers),
+        )
         .route("/v1/auth/oauth/:provider", get(api::auth::oauth_initiate))
         .route(
             "/v1/auth/oauth/:provider/callback",
