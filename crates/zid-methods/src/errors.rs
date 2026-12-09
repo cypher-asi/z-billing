@@ -66,10 +66,6 @@ pub enum AuthMethodsError {
     #[error("Invalid credentials")]
     InvalidCredentials,
 
-    /// Email credential not found
-    #[error("Email credential not found: {0}")]
-    EmailCredentialNotFound(String),
-
     /// Machine ID required
     #[error("Machine ID required: {hint}")]
     MachineIdRequired {
@@ -244,15 +240,6 @@ pub enum AuthMethodsError {
     /// Invalid RSA key
     #[error("Invalid RSA key: {0}")]
     InvalidRsaKey(String),
-
-    /// Email mismatch (provider email changed)
-    #[error("Email mismatch: stored={stored}, token={token}")]
-    EmailMismatch {
-        /// Email stored in database
-        stored: String,
-        /// Email from OAuth token
-        token: String,
-    },
 
     /// Wallet signature invalid
     #[error("Wallet signature invalid: {0}")]

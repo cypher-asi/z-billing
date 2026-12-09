@@ -10,6 +10,7 @@ mod database_config;
 mod embedded;
 mod error;
 mod extractors;
+mod log_privacy;
 mod middleware;
 mod opaque_setup;
 mod request_context;
