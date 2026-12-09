@@ -1,14 +1,13 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ThemeProvider } from '@cypher-asi/zui'
-// ZUI names Inter and JetBrains Mono in its type tokens but does not load
-// them; they are bundled here because the CSP allows fonts only from 'self'.
+// Inter is the site's one typeface (styles.css points ZUI's monospace token
+// at it too). ZUI names it but does not load it; it is bundled here because
+// the CSP allows fonts only from 'self'.
 import '@fontsource/inter/400.css'
 import '@fontsource/inter/500.css'
 import '@fontsource/inter/600.css'
 import '@fontsource/inter/700.css'
-import '@fontsource/jetbrains-mono/400.css'
-import '@fontsource/jetbrains-mono/500.css'
 import '@cypher-asi/zui/styles'
 import { App } from './App'
 import { warmUpCrypto } from './crypto/zid'

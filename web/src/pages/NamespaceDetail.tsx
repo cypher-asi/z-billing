@@ -6,6 +6,7 @@ import { AsyncView } from '@/components/AsyncView'
 import { CopyButton } from '@/components/CopyButton'
 import { Fact, Facts } from '@/components/Facts'
 import { Layout } from '@/components/Layout'
+import { PageColumn, PageGrid } from '@/components/PageGrid'
 import { PageTitle } from '@/components/PageTitle'
 import { Section } from '@/components/Section'
 import { formatDate } from '@/lib/format'
@@ -46,24 +47,39 @@ export function NamespaceDetail() {
           return (
             <>
               <PageTitle>{namespace.name}</PageTitle>
-              <NamespaceFacts namespace={namespace} role={role} />
-              {members ? (
-                <>
-                  <MemberList namespace={namespace} members={members} role={role} me={me} onChanged={reload} onLeft={backToList} />
-                  <AddMemberForm namespace={namespace} role={role} onAdded={reload} />
-                </>
-              ) : (
-                <Text variant="muted">This namespace is deactivated. Its members can't be listed or changed until it is reactivated.</Text>
-              )}
-              {role === 'owner' && (
-                <NamespaceSettings
-                  namespace={namespace}
-                  memberCount={members?.length ?? null}
-                  isDefault={isDefault}
-                  onChanged={reload}
-                  onDeleted={backToList}
-                />
-              )}
+              <PageGrid variant="wide-first">
+                <PageColumn>
+                  {members ? (
+                    <>
+                      <MemberList
+                        namespace={namespace}
+                        members={members}
+                        role={role}
+                        me={me}
+                        onChanged={reload}
+                        onLeft={backToList}
+                      />
+                      <AddMemberForm namespace={namespace} role={role} onAdded={reload} />
+                    </>
+                  ) : (
+                    <Text variant="muted">
+                      This namespace is deactivated. Its members can't be listed or changed until it is reactivated.
+                    </Text>
+                  )}
+                </PageColumn>
+                <PageColumn>
+                  <NamespaceFacts namespace={namespace} role={role} />
+                  {role === 'owner' && (
+                    <NamespaceSettings
+                      namespace={namespace}
+                      memberCount={members?.length ?? null}
+                      isDefault={isDefault}
+                      onChanged={reload}
+                      onDeleted={backToList}
+                    />
+                  )}
+                </PageColumn>
+              </PageGrid>
             </>
           )
         }}

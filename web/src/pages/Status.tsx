@@ -2,6 +2,7 @@ import { Code, Heading, Text } from '@cypher-asi/zui'
 import { AsyncView } from '@/components/AsyncView'
 import { Fact, Facts } from '@/components/Facts'
 import { Layout } from '@/components/Layout'
+import { PageColumn, PageGrid } from '@/components/PageGrid'
 import { PageTitle } from '@/components/PageTitle'
 import { Section } from '@/components/Section'
 import { getHealth, getJwks, getReadiness, introspect } from '@/api/zid'
@@ -18,30 +19,38 @@ export function Status() {
   return (
     <Layout>
       <PageTitle>Service status</PageTitle>
-      <Section title="Health">
-        <AsyncView state={health} onRetry={reloadHealth}>
-          {([live, ready]) => (
-            <Facts>
-              <Fact label="Server">
-                {live.status} (version {live.version})
-              </Fact>
-              <Fact label="Readiness">
-                {ready.status}, database {ready.database}
-              </Fact>
-              <Fact label="Checked">{formatDate(live.timestamp)}</Fact>
-            </Facts>
-          )}
-        </AsyncView>
-      </Section>
-      <Section title="Token signing keys">
-        <Text variant="muted" size="sm">
-          Published at <Code>/.well-known/jwks.json</Code> for services that verify zid access tokens.
-        </Text>
-        <AsyncView state={jwks} onRetry={reloadJwks}>
-          {(data) => <pre className="json">{JSON.stringify(data, null, 2)}</pre>}
-        </AsyncView>
-      </Section>
-      <TokenCard />
+      <PageGrid>
+        <PageColumn>
+          <Section title="Health">
+            <AsyncView state={health} onRetry={reloadHealth}>
+              {([live, ready]) => (
+                <Facts>
+                  <Fact label="Server">
+                    {live.status} (version {live.version})
+                  </Fact>
+                  <Fact label="Readiness">
+                    {ready.status}, database {ready.database}
+                  </Fact>
+                  <Fact label="Checked">{formatDate(live.timestamp)}</Fact>
+                </Facts>
+              )}
+            </AsyncView>
+          </Section>
+        </PageColumn>
+        <PageColumn>
+          <Section title="Token signing keys">
+            <Text variant="muted" size="sm">
+              Published at <Code>/.well-known/jwks.json</Code> for services that verify zid access tokens.
+            </Text>
+            <AsyncView state={jwks} onRetry={reloadJwks}>
+              {(data) => <pre className="json">{JSON.stringify(data, null, 2)}</pre>}
+            </AsyncView>
+          </Section>
+        </PageColumn>
+        <PageColumn>
+          <TokenCard />
+        </PageColumn>
+      </PageGrid>
     </Layout>
   )
 }

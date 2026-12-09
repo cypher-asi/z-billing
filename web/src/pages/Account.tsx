@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Alert } from '@/components/Alert'
 import { Layout } from '@/components/Layout'
+import { PageColumn, PageGrid } from '@/components/PageGrid'
 import { PageTitle } from '@/components/PageTitle'
 import { tokenSubject } from '@/lib/jwt'
 import { loadVault, vaultSummary } from '@/session/storage'
@@ -47,12 +48,20 @@ export function Account() {
           recovery phrases safe.
         </Alert>
       )}
-      <Overview />
-      <UpgradeOffer />
-      <SignInMethods />
-      <PasswordCard />
-      {ownsVault && <ThisDevice summary={summary} />}
-      <SessionCard />
+      <PageGrid>
+        <PageColumn>
+          <Overview />
+          <SessionCard />
+        </PageColumn>
+        <PageColumn>
+          <SignInMethods />
+        </PageColumn>
+        <PageColumn>
+          <PasswordCard />
+          {ownsVault && <ThisDevice summary={summary} />}
+          <UpgradeOffer />
+        </PageColumn>
+      </PageGrid>
     </Layout>
   )
 }

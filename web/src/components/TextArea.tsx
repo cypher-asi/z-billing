@@ -7,7 +7,7 @@ interface TextAreaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   error?: string | null
 }
 
-/** A labelled monospace ZUI Textarea, for phrases and keys. */
+/** A labelled ZUI Textarea, for phrases and keys. */
 export function TextArea({ label, hint, error, id, ...area }: TextAreaProps) {
   const autoId = useId()
   const areaId = id ?? autoId
@@ -16,7 +16,6 @@ export function TextArea({ label, hint, error, id, ...area }: TextAreaProps) {
       <label htmlFor={areaId}>{label}</label>
       <Textarea
         id={areaId}
-        mono
         aria-invalid={error ? true : undefined}
         aria-describedby={hint ? `${areaId}-hint` : undefined}
         spellCheck={false}
