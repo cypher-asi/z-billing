@@ -1,12 +1,19 @@
-//! Wallet sign-up and sign-in with an EVM wallet (EIP-191 signatures).
+//! Wallet sign-up and sign-in with an EVM wallet (Sign-In with Ethereum).
+//!
+//! Each flow asks the server for a nonce and the EIP-4361 message to sign,
+//! then posts that exact message with the wallet's EIP-191 signature.
 
 use anyhow::{bail, Result};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::api::{field, short};
 use crate::ctx::{Ctx, Session};
-use crate::keys::now;
 use crate::wallet::Wallet;
+
+const SIGN_UP_NONCE: &str = "/v1/identity/wallet/challenge";
+const SIGN_UP_VERIFY: &str = "/v1/identity/wallet/verify";
+const SIGN_IN_NONCE: &str = "/v1/auth/wallet/nonce";
+const SIGN_IN: &str = "/v1/auth/login/wallet";
 
 pub async fn run(ctx: &mut Ctx) {
     ctx.report.section("Wallet identity (EVM)");
@@ -23,34 +30,38 @@ pub async fn run(ctx: &mut Ctx) {
         "Wallet login refuses a signature from another wallet",
         impostor,
     );
-    let login = login(ctx, &wallet, &identity_id).await;
-    ctx.report.check(
-        "POST /v1/auth/login/wallet signs in to the same identity",
-        login,
+    let signed = ctx.report.keep(
+        "POST /v1/auth/wallet/nonce+login/wallet signs in to the same identity",
+        login(ctx, &wallet, &identity_id).await,
     );
+    let Some(signed) = signed else {
+        return;
+    };
+    let replay = replayed_login(ctx, &signed).await;
+    ctx.report
+        .check("Wallet login refuses a replayed signed message", replay);
+}
+
+/// Ask `path` for a nonce for `wallet`; returns the message to sign.
+async fn nonce_message(ctx: &Ctx, path: &str, wallet: &Wallet) -> Result<String> {
+    let body = json!({ "wallet_type": "ethereum", "address": wallet.address });
+    let reply = ctx.api.post(path, None, &body).await?.expect(200)?;
+    field(&reply, "nonce")?;
+    field(&reply, "message")
+}
+
+/// `message` signed by `signer`, as the server expects it.
+fn signed_message(signer: &Wallet, message: &str) -> Result<Value> {
+    Ok(json!({ "message": message, "signature": signer.sign(message)? }))
 }
 
 async fn sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<(String, String)> {
-    let challenge = ctx
-        .api
-        .post(
-            "/v1/identity/wallet/challenge",
-            None,
-            &json!({ "wallet_type": "ethereum", "address": wallet.address }),
-        )
-        .await?
-        .expect(200)?;
-    let message = field(&challenge, "message_to_sign")?;
-    let body = json!({
-        "challenge_id": field(&challenge, "challenge_id")?,
-        "wallet_type": "ethereum",
-        "address": wallet.address,
-        "signature": wallet.sign(&message)?,
-        "namespace_name": ctx.label(),
-    });
+    let message = nonce_message(ctx, SIGN_UP_NONCE, wallet).await?;
+    let mut body = signed_message(wallet, &message)?;
+    body["namespace_name"] = json!(ctx.label());
     let reply = ctx
         .api
-        .post("/v1/identity/wallet/verify", None, &body)
+        .post(SIGN_UP_VERIFY, None, &body)
         .await?
         .expect(200)?;
     Session::from_response(&reply)?;
@@ -62,43 +73,25 @@ async fn sign_up(ctx: &Ctx, wallet: &Wallet) -> Result<(String, String)> {
     Ok((identity_id, detail))
 }
 
-fn login_message(wallet: &Wallet) -> String {
-    format!(
-        "Sign in to zid\nTimestamp: {}\nWallet: {}",
-        now(),
-        wallet.address
-    )
-}
-
 async fn impostor_login(ctx: &Ctx, wallet: &Wallet) -> Result<String> {
-    let message = login_message(wallet);
-    let body = json!({
-        "wallet_address": wallet.address,
-        "message": message,
-        "signature": Wallet::generate().sign(&message)?,
-    });
-    ctx.api
-        .post("/v1/auth/login/wallet", None, &body)
-        .await?
-        .expect_error(400)
+    let message = nonce_message(ctx, SIGN_IN_NONCE, wallet).await?;
+    let body = signed_message(&Wallet::generate(), &message)?;
+    ctx.api.post(SIGN_IN, None, &body).await?.expect_error(400)
 }
 
-async fn login(ctx: &Ctx, wallet: &Wallet, identity_id: &str) -> Result<String> {
-    let message = login_message(wallet);
-    let body = json!({
-        "wallet_address": wallet.address,
-        "message": message,
-        "signature": wallet.sign(&message)?,
-    });
-    let reply = ctx
-        .api
-        .post("/v1/auth/login/wallet", None, &body)
-        .await?
-        .expect(200)?;
+/// Sign in; returns the signed message that was accepted, for the replay check.
+async fn login(ctx: &Ctx, wallet: &Wallet, identity_id: &str) -> Result<(Value, String)> {
+    let message = nonce_message(ctx, SIGN_IN_NONCE, wallet).await?;
+    let body = signed_message(wallet, &message)?;
+    let reply = ctx.api.post(SIGN_IN, None, &body).await?.expect(200)?;
     let session = Session::from_response(&reply)?;
     let me = crate::ctx::identity_of(&ctx.api, &session.access_token).await?;
     if field(&me, "identity_id")? != identity_id {
         bail!("wallet login reached another identity: {}", short(&me));
     }
-    Ok(format!("session {}", session.session_id))
+    Ok((body, format!("session {}", session.session_id)))
+}
+
+async fn replayed_login(ctx: &Ctx, signed: &Value) -> Result<String> {
+    ctx.api.post(SIGN_IN, None, signed).await?.expect_error(400)
 }
