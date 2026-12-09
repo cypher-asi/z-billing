@@ -10,8 +10,10 @@
 //! others wait for the lock and then find nothing left to do.
 
 mod config;
+mod tls;
 
 pub use config::{PostgresConfig, DEFAULT_MAX_CONNECTIONS};
+pub use tls::PlaintextHost;
 
 use super::{prefix_upper_bound, BatchOp, KvBackend};
 use crate::errors::{Result, StorageError};

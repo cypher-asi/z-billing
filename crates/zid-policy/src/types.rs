@@ -183,20 +183,46 @@ pub struct RateLimit {
     pub reset_at: u64,
 }
 
-/// Machine key capability bitflags (mirrors zid-crypto::MachineKeyCapabilities)
+/// Machine key capability bits, identical to `zid::MachineKeyCapabilities`
+/// (re-exported by zid-crypto), because they are compared against the bits
+/// stored on enrolled machines.
+///
+/// These are key-level abilities. zid defines no administrative bits
+/// (enroll, revoke, approve): this module once declared `ENROLL`, `REVOKE`
+/// and `APPROVE` at 0x08, 0x10 and 0x20, which zid assigns to `SVK_UNWRAP`,
+/// `MLS_MESSAGING` and `VAULT_OPERATIONS`. Removing a device then required
+/// MLS on the device, so CLI and web devices could not be removed. Who may
+/// run an administrative operation is decided by identity ownership, session
+/// authentication and approvals, not by capability bits.
 pub mod capabilities {
     /// Can authenticate (sign challenges)
     pub const AUTHENTICATE: u32 = 0x01;
     /// Can sign messages
     pub const SIGN: u32 = 0x02;
-    /// Can decrypt messages
-    pub const DECRYPT: u32 = 0x04;
-    /// Can enroll new machines
-    pub const ENROLL: u32 = 0x08;
-    /// Can revoke other machines
-    pub const REVOKE: u32 = 0x10;
-    /// Can approve sensitive operations
-    pub const APPROVE: u32 = 0x20;
+    /// Can encrypt and decapsulate
+    pub const ENCRYPT: u32 = 0x04;
+    /// Can unwrap vault keys
+    pub const SVK_UNWRAP: u32 = 0x08;
+    /// Can take part in MLS groups
+    pub const MLS_MESSAGING: u32 = 0x10;
+    /// Can run vault operations
+    pub const VAULT_OPERATIONS: u32 = 0x20;
+    /// Can write to storage
+    pub const STORE: u32 = 0x40;
+    /// Can read from storage
+    pub const FETCH: u32 = 0x80;
+
+    /// Every bit with its zid name, for messages and audit tags.
+    pub const NAMED: [(u32, &str); 8] = [
+        (AUTHENTICATE, "AUTHENTICATE"),
+        (SIGN, "SIGN"),
+        (ENCRYPT, "ENCRYPT"),
+        (SVK_UNWRAP, "SVK_UNWRAP"),
+        (MLS_MESSAGING, "MLS_MESSAGING"),
+        (VAULT_OPERATIONS, "VAULT_OPERATIONS"),
+        (STORE, "STORE"),
+        (FETCH, "FETCH"),
+    ];
 }
 
 impl Operation {
@@ -222,8 +248,10 @@ impl Operation {
 
     /// Get required machine capabilities for this operation
     ///
-    /// Returns a bitflag of required capabilities. If the machine doesn't
-    /// have all required capabilities, the operation should be denied.
+    /// Returns the capability bits the *acting* machine (the one the caller
+    /// authenticated with) must hold; the machine an operation targets is a
+    /// resource, and its capabilities are never checked. If the acting
+    /// machine lacks a required bit, the operation is denied.
     pub fn required_capabilities(&self) -> u32 {
         use capabilities::*;
         match self {
@@ -234,15 +262,20 @@ impl Operation {
             Operation::CreateIdentity => AUTHENTICATE | SIGN,
             Operation::DisableIdentity => AUTHENTICATE | SIGN,
             Operation::FreezeIdentity => AUTHENTICATE | SIGN,
-            Operation::UnfreezeIdentity => AUTHENTICATE | SIGN | APPROVE,
+            Operation::UnfreezeIdentity => AUTHENTICATE | SIGN,
 
             // Machine key operations
-            Operation::EnrollMachine => AUTHENTICATE | SIGN | ENROLL,
-            Operation::RevokeMachine => AUTHENTICATE | SIGN | REVOKE,
+            Operation::EnrollMachine => AUTHENTICATE | SIGN,
+            // Removing a device is authorized by an authenticated session of
+            // the owning identity; the request carries no machine signature,
+            // so SIGN would only lock out password and OAuth sessions, whose
+            // virtual machines hold AUTHENTICATE alone.
+            Operation::RevokeMachine => AUTHENTICATE,
 
             // Neural key operations (highly sensitive)
-            Operation::RotateNeuralKey => AUTHENTICATE | SIGN | APPROVE,
-            Operation::RecoverNeuralKey => AUTHENTICATE | SIGN | APPROVE,
+            // Approvals are counted by `required_approvals`, not a bit.
+            Operation::RotateNeuralKey => AUTHENTICATE | SIGN,
+            Operation::RecoverNeuralKey => AUTHENTICATE | SIGN,
             Operation::InitiateRecovery => AUTHENTICATE,
 
             // Credential operations
@@ -253,7 +286,7 @@ impl Operation {
 
             // Session operations
             Operation::RevokeSession => AUTHENTICATE | SIGN,
-            Operation::RevokeAllSessions => AUTHENTICATE | SIGN | REVOKE,
+            Operation::RevokeAllSessions => AUTHENTICATE | SIGN,
         }
     }
 }
@@ -281,24 +314,47 @@ mod tests {
     fn test_operation_required_capabilities() {
         use capabilities::*;
 
-        // Login only requires AUTHENTICATE
         assert_eq!(Operation::Login.required_capabilities(), AUTHENTICATE);
+        assert_eq!(
+            Operation::EnrollMachine.required_capabilities(),
+            AUTHENTICATE | SIGN
+        );
+        assert_eq!(
+            Operation::RotateNeuralKey.required_capabilities(),
+            AUTHENTICATE | SIGN
+        );
+    }
 
-        // EnrollMachine requires AUTHENTICATE | SIGN | ENROLL
-        let enroll_caps = Operation::EnrollMachine.required_capabilities();
-        assert!(enroll_caps & AUTHENTICATE != 0);
-        assert!(enroll_caps & SIGN != 0);
-        assert!(enroll_caps & ENROLL != 0);
+    /// A CLI or web device (AUTHENTICATE | SIGN | ENCRYPT) and a password
+    /// session's virtual machine (AUTHENTICATE) can both remove a device;
+    /// MLS_MESSAGING, once mistaken for a REVOKE bit, plays no part.
+    #[test]
+    fn revoke_machine_needs_no_device_specific_bit() {
+        use capabilities::*;
+        let required = Operation::RevokeMachine.required_capabilities();
 
-        // RevokeMachine requires AUTHENTICATE | SIGN | REVOKE
-        let revoke_caps = Operation::RevokeMachine.required_capabilities();
-        assert!(revoke_caps & AUTHENTICATE != 0);
-        assert!(revoke_caps & SIGN != 0);
-        assert!(revoke_caps & REVOKE != 0);
+        for acting in [AUTHENTICATE | SIGN | ENCRYPT, AUTHENTICATE] {
+            assert_eq!(acting & required, required, "caps {acting:#x}");
+        }
+        assert_eq!(required & MLS_MESSAGING, 0);
+    }
 
-        // RotateNeuralKey requires APPROVE
-        let rotate_caps = Operation::RotateNeuralKey.required_capabilities();
-        assert!(rotate_caps & APPROVE != 0);
+    /// No operation may require a bit zid does not define.
+    #[test]
+    fn required_capabilities_are_zid_bits() {
+        let known = capabilities::NAMED
+            .iter()
+            .fold(0, |all, (bit, _)| all | bit);
+        for operation in [
+            Operation::EnrollMachine,
+            Operation::RevokeMachine,
+            Operation::RevokeAllSessions,
+            Operation::UnfreezeIdentity,
+            Operation::RotateNeuralKey,
+            Operation::RecoverNeuralKey,
+        ] {
+            assert_eq!(operation.required_capabilities() & !known, 0);
+        }
     }
 
     #[test]

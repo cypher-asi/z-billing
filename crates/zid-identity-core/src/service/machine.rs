@@ -59,8 +59,8 @@ where
             }),
             machine_revoked: None, // New machine being enrolled
             // Enrollment is authorized by the identity signature checked
-            // below, not by the new machine's capabilities (zid capability
-            // bits do not match the policy's ENROLL flag anyway).
+            // below; the new machine is the target of the operation, and a
+            // target's capabilities are never checked.
             machine_capabilities: None,
             namespace_active: namespace.as_ref().map(|n| n.active),
         };
@@ -70,12 +70,7 @@ where
                 IdentityCoreError::Other(format!("Policy evaluation failed: {}", e))
             })?;
 
-        if decision.verdict != zid_policy::Verdict::Allow {
-            return Err(IdentityCoreError::Other(format!(
-                "Policy denied operation: {}",
-                decision.reason
-            )));
-        }
+        super::ensure_policy_allows(&decision, identity_id)?;
 
         let identity = self.get_identity_internal(identity_id).await?;
 

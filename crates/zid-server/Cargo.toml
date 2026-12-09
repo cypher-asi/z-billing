@@ -26,6 +26,7 @@ zid-integrations = { path = "../zid-integrations" }
 # Web framework
 axum.workspace = true
 tower-http.workspace = true
+tower = { workspace = true, features = ["util"] }
 
 # Async runtime
 tokio.workspace = true
@@ -54,7 +55,7 @@ rand.workspace = true
 
 # HTTP client for the email provider (Resend). Same version and rustls
 # features as zid-methods, so the hosted image builds no second TLS stack.
-reqwest = { version = "0.11", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 # Validation
 validator.workspace = true

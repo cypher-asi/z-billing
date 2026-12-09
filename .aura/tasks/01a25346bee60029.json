@@ -1,0 +1,11 @@
+{
+  "id": "01a25346bee60029",
+  "title": "branch should be main, and repo should be cypher-asi/zauth",
+  "state": "closed",
+  "agent_id": "8653210bcf9758900dd05098ed6031177131a2871135594b0f1ab988683a60ed",
+  "agent_name": "coordinator",
+  "items": [],
+  "summary": "The intended target is `cypher-asi/zauth` on `main`. The channel is still trying to fetch `master`, so local sync is blocked. ENG113 is checking the remote and branch settings.",
+  "updated_ms": 1796693485096,
+  "created_ms": 1796693475046
+}

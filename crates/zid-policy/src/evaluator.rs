@@ -120,28 +120,12 @@ impl PolicyEvaluator {
 
     /// Describe missing capabilities as a human-readable string
     fn describe_missing_capabilities(have: u32, need: u32) -> String {
-        use capabilities::*;
         let missing = need & !have;
-        let mut names = Vec::new();
-
-        if missing & AUTHENTICATE != 0 {
-            names.push("AUTHENTICATE");
-        }
-        if missing & SIGN != 0 {
-            names.push("SIGN");
-        }
-        if missing & DECRYPT != 0 {
-            names.push("DECRYPT");
-        }
-        if missing & ENROLL != 0 {
-            names.push("ENROLL");
-        }
-        if missing & REVOKE != 0 {
-            names.push("REVOKE");
-        }
-        if missing & APPROVE != 0 {
-            names.push("APPROVE");
-        }
+        let names: Vec<&str> = capabilities::NAMED
+            .iter()
+            .filter(|(bit, _)| missing & bit != 0)
+            .map(|(_, name)| *name)
+            .collect();
 
         if names.is_empty() {
             "none".to_string()
@@ -248,22 +232,21 @@ mod tests {
     #[test]
     fn test_insufficient_capabilities_denied() {
         let mut context = create_test_context();
-        context.operation = Operation::EnrollMachine; // Requires AUTHENTICATE | SIGN | ENROLL
-        context.machine_capabilities = Some(capabilities::AUTHENTICATE); // Missing SIGN and ENROLL
+        context.operation = Operation::EnrollMachine; // Requires AUTHENTICATE | SIGN
+        context.machine_capabilities = Some(capabilities::AUTHENTICATE); // Missing SIGN
 
         let decision = PolicyEvaluator::evaluate(&context);
 
         assert_eq!(decision.verdict, Verdict::Deny);
         assert!(decision.reason.contains("capabilities"));
-        assert!(decision.reason.contains("SIGN") || decision.reason.contains("ENROLL"));
+        assert!(decision.reason.contains("SIGN"));
     }
 
     #[test]
     fn test_sufficient_capabilities_allowed() {
         let mut context = create_test_context();
         context.operation = Operation::EnrollMachine;
-        context.machine_capabilities =
-            Some(capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::ENROLL);
+        context.machine_capabilities = Some(capabilities::AUTHENTICATE | capabilities::SIGN);
 
         let decision = PolicyEvaluator::evaluate(&context);
 
@@ -274,9 +257,7 @@ mod tests {
     fn test_approvals_required() {
         let mut context = create_test_context();
         context.operation = Operation::RotateNeuralKey;
-        // Give sufficient capabilities including APPROVE
-        context.machine_capabilities =
-            Some(capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::APPROVE);
+        context.machine_capabilities = Some(capabilities::AUTHENTICATE | capabilities::SIGN);
 
         let decision = PolicyEvaluator::evaluate(&context);
 
@@ -354,14 +335,14 @@ mod tests {
 
     #[test]
     fn test_describe_missing_capabilities() {
-        // Missing SIGN and ENROLL
+        // Missing SIGN and MLS_MESSAGING
         let have = capabilities::AUTHENTICATE;
-        let need = capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::ENROLL;
+        let need = capabilities::AUTHENTICATE | capabilities::SIGN | capabilities::MLS_MESSAGING;
 
         let description = PolicyEvaluator::describe_missing_capabilities(have, need);
 
         assert!(description.contains("SIGN"));
-        assert!(description.contains("ENROLL"));
+        assert!(description.contains("MLS_MESSAGING"));
         assert!(!description.contains("AUTHENTICATE"));
     }
 }

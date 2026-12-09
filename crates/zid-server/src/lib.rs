@@ -2,6 +2,7 @@ pub mod config;
 pub mod deployment;
 pub mod email;
 pub mod state;
+pub mod web_app;
 
 mod api;
 mod database_config;

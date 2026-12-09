@@ -93,12 +93,16 @@ pub trait IdentityCore: Send + Sync {
         -> Result<Vec<MachineKey>>;
 
     /// Revoke a Machine Key on behalf of `requested_by`, the identity ID of
-    /// the authenticated caller. Any machine of that identity may be revoked;
-    /// a machine of another identity fails with `MachineNotFound`.
+    /// the authenticated caller, acting from `acting_machine_id`, the machine
+    /// its session was issued to. Any machine of that identity may be
+    /// revoked; a machine of another identity fails with `MachineNotFound`.
+    /// Policy is checked against the acting machine, not the target; a
+    /// refusal fails with `PolicyDenied`.
     async fn revoke_machine_key(
         &self,
         machine_id: Uuid,
         requested_by: Uuid,
+        acting_machine_id: Uuid,
         reason: String,
         ip_address: String,
         user_agent: String,

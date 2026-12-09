@@ -1,6 +1,7 @@
 //! OAuth sign-in, sign-up and link tests, one per attack path.
 
-use super::oauth_test_support::{test_service, MockProvider, TestService};
+use super::oauth_mock_provider::MockProvider;
+use super::oauth_test_support::{test_service, TestService};
 use crate::errors::AuthMethodsError;
 use crate::oauth::{s256_challenge, OAuthProvider, OAuthState};
 use crate::types::{OAuthCompleteRequest, OAuthInitiateResponse};

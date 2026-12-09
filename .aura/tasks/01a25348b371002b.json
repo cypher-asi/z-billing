@@ -1,0 +1,22 @@
+{
+  "id": "01a25348b371002b",
+  "title": "stash those changes and do it",
+  "state": "open",
+  "agent_id": "8653210bcf9758900dd05098ed6031177131a2871135594b0f1ab988683a60ed",
+  "agent_name": "coordinator",
+  "items": [
+    {
+      "id": "stash",
+      "content": "Stash the two Cargo edits in the primary checkout (needs you: Run the path-limited git stash command in the primary checkout.)",
+      "state": "pending"
+    },
+    {
+      "id": "switch",
+      "content": "Switch the primary checkout to main",
+      "state": "pending"
+    }
+  ],
+  "summary": "Please run this in your terminal to stash only the two Cargo files and leave the stash intact:",
+  "updated_ms": 1796693801703,
+  "created_ms": 1796693603185
+}

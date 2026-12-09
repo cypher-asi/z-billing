@@ -175,7 +175,9 @@ pub async fn revoke_machine(
     JsonWithErrors(req): JsonWithErrors<RevokeMachineRequest>,
 ) -> Result<StatusCode, ApiError> {
     // Authorized by identity, not by the calling machine, so a user can
-    // revoke a lost device from any of their other devices.
+    // revoke a lost device from any of their other devices. The calling
+    // machine is passed only so policy checks the acting device, not the
+    // (possibly lost) target.
     let identity_id = auth.claims.identity_id()?;
 
     state
@@ -183,6 +185,7 @@ pub async fn revoke_machine(
         .revoke_machine_key(
             machine_id,
             identity_id,
+            auth.claims.machine_id,
             req.reason,
             ctx.ip_address,
             ctx.user_agent,

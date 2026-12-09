@@ -11,8 +11,16 @@ use crate::types::{current_timestamp, CreateIdentityRequest, MachineKey};
 
 /// A machine record with a freshly derived machine public key.
 pub(crate) fn machine_key(identity_id: Uuid, machine_id: Uuid) -> MachineKey {
+    machine_key_with(identity_id, machine_id, MachineKeyCapabilities::FULL_DEVICE)
+}
+
+/// Like [`machine_key`], with the given capabilities.
+pub(crate) fn machine_key_with(
+    identity_id: Uuid,
+    machine_id: Uuid,
+    capabilities: MachineKeyCapabilities,
+) -> MachineKey {
     let device_root = generate_neural_key().unwrap();
-    let capabilities = MachineKeyCapabilities::FULL_DEVICE;
     let keypair =
         derive_machine_keypair(&device_root, &identity_id, &machine_id, 0, capabilities).unwrap();
     MachineKey {

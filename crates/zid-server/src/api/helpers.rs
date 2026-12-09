@@ -89,7 +89,9 @@ pub fn parse_oauth_provider(provider_str: &str) -> Result<OAuthProvider, ApiErro
     match provider_str.to_lowercase().as_str() {
         "google" => Ok(OAuthProvider::Google),
         "x" | "twitter" => Ok(OAuthProvider::X),
-        "epic" => Ok(OAuthProvider::EpicGames),
+        // `epic_games` is the provider's own name (`OAuthProvider::as_str`),
+        // which clients read back from credential listings and errors.
+        "epic" | "epic_games" => Ok(OAuthProvider::EpicGames),
         _ => Err(ApiError::InvalidRequest(format!(
             "Unknown OAuth provider: {}",
             provider_str
@@ -202,4 +204,25 @@ pub async fn require_verified_email(state: &AppState, identity_id: Uuid) -> Resu
         .ensure_email_verified(identity_id)
         .await
         .map_svc_err()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oauth_provider_names_parse_including_their_own_names() {
+        for provider in [
+            OAuthProvider::Google,
+            OAuthProvider::X,
+            OAuthProvider::EpicGames,
+        ] {
+            assert_eq!(parse_oauth_provider(provider.as_str()).unwrap(), provider);
+        }
+        assert_eq!(
+            parse_oauth_provider("epic").unwrap(),
+            OAuthProvider::EpicGames
+        );
+        assert!(parse_oauth_provider("myspace").is_err());
+    }
 }

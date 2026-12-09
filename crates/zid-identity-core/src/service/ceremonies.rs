@@ -1,5 +1,5 @@
-//! Identity ceremonies: freeze, unfreeze, rotate and machine revocation.
-//! Recovery lives in `recovery.rs`.
+//! Identity ceremonies: freeze, unfreeze and rotate.
+//! Recovery lives in `recovery.rs`, machine revocation in `revocation.rs`.
 
 use crate::{errors::*, traits::IdentityCore, types::*};
 use std::collections::HashSet;
@@ -9,7 +9,6 @@ use zid_crypto::SignaturePurpose;
 use zid_policy::PolicyEngine;
 use zid_storage::{
     traits::BatchExt, Storage, CF_IDENTITIES, CF_MACHINE_KEYS, CF_MACHINE_KEYS_BY_IDENTITY,
-    CF_NAMESPACES,
 };
 
 use super::{EventPublisher, IdentityCoreService};
@@ -107,31 +106,6 @@ where
         Ok(())
     }
 
-    /// Revoke a machine key (internal implementation)
-    pub(super) async fn revoke_machine_key_internal(
-        &self,
-        machine_id: Uuid,
-        requested_by: Uuid,
-        reason: String,
-        ip_address: String,
-        user_agent: String,
-    ) -> Result<()> {
-        let mut machine = self.get_machine_key(machine_id).await?;
-
-        // Ownership first, so another identity learns nothing about the
-        // machine, not even whether it is already revoked.
-        Self::validate_revocation_permission(&machine, requested_by)?;
-
-        if machine.revoked {
-            return Err(IdentityCoreError::AlreadyRevoked(machine_id));
-        }
-
-        self.evaluate_revocation_policy(&machine, machine_id, &ip_address, &user_agent)
-            .await?;
-        self.persist_revocation(machine_id, &mut machine, &reason)
-            .await
-    }
-
     /// Rotate neural key (internal implementation)
     pub(super) async fn rotate_neural_key_internal(&self, request: RotationRequest) -> Result<()> {
         let identity = self.get_identity(request.identity_id).await?;
@@ -217,110 +191,6 @@ where
             .await?;
 
         info!("Identity frozen: {}", identity_id);
-        Ok(())
-    }
-
-    /// Any device of an identity may revoke any machine of that identity,
-    /// itself included. A machine of another identity is reported as not
-    /// found, so machine IDs cannot be probed through this call.
-    fn validate_revocation_permission(machine: &MachineKey, requested_by: Uuid) -> Result<()> {
-        if requested_by != machine.identity_id {
-            return Err(IdentityCoreError::MachineNotFound(machine.machine_id));
-        }
-
-        Ok(())
-    }
-
-    async fn evaluate_revocation_policy(
-        &self,
-        machine: &MachineKey,
-        machine_id: Uuid,
-        ip_address: &str,
-        user_agent: &str,
-    ) -> Result<()> {
-        let reputation_score = self
-            .policy
-            .get_reputation(machine.identity_id)
-            .await
-            .unwrap_or(50);
-
-        // Fetch entity states for policy evaluation
-        let identity: Option<Identity> = self
-            .storage
-            .get(CF_IDENTITIES, &machine.identity_id)
-            .await?;
-        let namespace: Option<Namespace> = self
-            .storage
-            .get(CF_NAMESPACES, &machine.namespace_id)
-            .await?;
-
-        let policy_context = zid_policy::PolicyContext {
-            identity_id: machine.identity_id,
-            machine_id: Some(machine_id),
-            namespace_id: machine.namespace_id,
-            auth_method: zid_policy::AuthMethod::MachineKey,
-            operation: zid_policy::Operation::RevokeMachine,
-            resource: Some(zid_policy::Resource::Machine(machine_id)),
-            ip_address: ip_address.to_string(),
-            user_agent: user_agent.to_string(),
-            timestamp: current_timestamp(),
-            reputation_score,
-            recent_failed_attempts: 0,
-            identity_status: identity.as_ref().map(|i| match i.status {
-                IdentityStatus::Active => zid_policy::IdentityStatus::Active,
-                IdentityStatus::Disabled => zid_policy::IdentityStatus::Disabled,
-                IdentityStatus::Frozen => zid_policy::IdentityStatus::Frozen,
-                IdentityStatus::Deleted => zid_policy::IdentityStatus::Deleted,
-            }),
-            machine_revoked: Some(machine.revoked),
-            machine_capabilities: Some(machine.capabilities.bits()),
-            namespace_active: namespace.as_ref().map(|n| n.active),
-        };
-
-        let decision =
-            self.policy.evaluate(policy_context).await.map_err(|e| {
-                IdentityCoreError::Other(format!("Policy evaluation failed: {}", e))
-            })?;
-
-        if decision.verdict != zid_policy::Verdict::Allow {
-            return Err(IdentityCoreError::Other(format!(
-                "Policy denied operation: {}",
-                decision.reason
-            )));
-        }
-
-        Ok(())
-    }
-
-    async fn persist_revocation(
-        &self,
-        machine_id: Uuid,
-        machine: &mut MachineKey,
-        reason: &str,
-    ) -> Result<()> {
-        machine.revoked = true;
-        machine.revoked_at = Some(current_timestamp());
-
-        self.storage
-            .put(CF_MACHINE_KEYS, &machine_id, machine)
-            .await?;
-
-        let sequence = self.next_event_sequence(machine.namespace_id).await?;
-        self.event_publisher
-            .publish(RevocationEvent {
-                event_id: Uuid::new_v4(),
-                event_type: EventType::MachineRevoked,
-                namespace_id: machine.namespace_id,
-                identity_id: machine.identity_id,
-                machine_id: Some(machine_id),
-                session_id: None,
-                sequence,
-                timestamp: current_timestamp(),
-                reason: reason.to_string(),
-            })
-            .await?;
-
-        info!("Machine key revoked: {}, reason: {}", machine_id, reason);
         Ok(())
     }
 
