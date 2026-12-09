@@ -1,16 +1,20 @@
-# zid-server image for the Vercel Container runtime (see vercel.json).
-# Vercel's Container preset builds this file because of its name: a root
-# Dockerfile.vercel wins over the Rust preset, which would otherwise run
-# `cargo build` in Vercel's own build image.
+# zid-server image for the Vercel Container runtime.
+# vercel.json declares one service, zid-server, rooted at the repo root with
+# this file as its entrypoint, plus a catch-all rewrite to it. A configured
+# `services` block wins over any Framework Preset (Rust, Axum, Container), so
+# Vercel never runs `cargo build` in its own build image. It also answers the
+# import dialog's "Multiple applications detected": Vercel's Rust detector
+# lists crates/zid-bin, zid-client and zid-server (Cargo.toml + src/main.rs),
+# but only this container is deployed.
 # Build context is the workspace root: zid-server depends on sibling crates.
 #   docker build -f Dockerfile.vercel .
 # The Vercel project's Root Directory must therefore be the repo root (empty):
-# `vercel build` looks for Dockerfile.vercel only in <clone>/<Root Directory>
-# (@vercel/container findDockerfile), so with a subfolder such as
-# crates/zid-server it finds neither this file nor vercel.json and fails with
-# "Container service must specify an entrypoint". A build log line
-# "Found .vercelignore (repository root)" does not rule that out: the
-# platform reads .vercelignore from the repository root too.
+# `vercel build` reads vercel.json and this file only from
+# <clone>/<Root Directory>, so with a subfolder such as crates/zid-server it
+# fails ("Container service must specify an entrypoint", or MISSING_SERVICES
+# with the Services preset). A build log line "Found .vercelignore
+# (repository root)" does not rule that out: the platform reads
+# .vercelignore from the repository root too.
 # `vercel project inspect` shows the setting; ./scripts/vercel-check.sh runs
 # `vercel build` on a git clone (ROOT_DIRECTORY=... reproduces the error).
 #
