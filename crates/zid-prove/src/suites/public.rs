@@ -35,7 +35,12 @@ async fn health(ctx: &Ctx) -> Result<String> {
     if body["status"] != "ok" {
         bail!("status is {}", body["status"]);
     }
-    Ok(format!("version {}", field(&body, "version")?))
+    // Older deployments have no commit field; it is reported, not required.
+    let commit = body["commit_short"].as_str().unwrap_or("not reported");
+    Ok(format!(
+        "version {}, commit {commit}",
+        field(&body, "version")?
+    ))
 }
 
 async fn ready(ctx: &Ctx) -> Result<String> {
