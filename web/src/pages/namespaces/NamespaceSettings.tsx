@@ -7,7 +7,7 @@ import { Button } from '@/components/Button'
 import { Field } from '@/components/Field'
 import { Section } from '@/components/Section'
 import { useAction } from '@/lib/hooks'
-import { NAME_MAX, namespaceNameProblem } from '@/lib/namespaces'
+import { isPersonalNamespace, NAME_MAX, namespaceNameProblem } from '@/lib/namespaces'
 import { useSession } from '@/session/useSession'
 
 interface NamespaceSettingsProps {
@@ -39,13 +39,14 @@ export function NamespaceSettings({ namespace, memberCount, isDefault, onChanged
   }
 
   const canDelete = namespace.active && memberCount !== null && memberCount <= 1 && !isDefault
+  const locked = lockedReason(namespace, isDefault)
 
   return (
     <Section title="Settings" tone="danger">
       <RenameForm namespace={namespace} onRenamed={onChanged} />
       {error && <Alert kind="error">{error}</Alert>}
-      {isDefault ? (
-        <Text variant="muted" size="sm">This is your default namespace, so it can't be deactivated or deleted here.</Text>
+      {locked ? (
+        <Text variant="muted" size="sm">{locked}</Text>
       ) : (
         <div className="row">
           <Button variant={namespace.active ? 'danger' : 'secondary'} busy={busy} onClick={toggleActive}>
@@ -58,14 +59,21 @@ export function NamespaceSettings({ namespace, memberCount, isDefault, onChanged
           )}
         </div>
       )}
-      {!isDefault && namespace.active && !canDelete && (
+      {!locked && namespace.active && !canDelete && (
         <Text variant="muted" size="sm">Remove the other members before deleting this namespace.</Text>
       )}
-      {!isDefault && !namespace.active && (
+      {!locked && !namespace.active && (
         <Text variant="muted" size="sm">Reactivate the namespace to delete it.</Text>
       )}
     </Section>
   )
+}
+
+/** Why deactivate and delete are not offered, or null when they are. */
+function lockedReason(namespace: Namespace, isDefault: boolean): string | null {
+  if (isPersonalNamespace(namespace)) return "This is your personal namespace, so it can't be deactivated or deleted."
+  if (isDefault) return "This is your default namespace, so it can't be deactivated or deleted here."
+  return null
 }
 
 function RenameForm({ namespace, onRenamed }: { namespace: Namespace; onRenamed: () => void }) {

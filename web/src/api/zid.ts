@@ -2,8 +2,8 @@
  * zid-server endpoints used by the app.
  *
  * Deferred (not offered in the app yet): Google/X/Epic OAuth and wallet
- * sign-in, whose server shapes are changing (PKCE, Sign-In with Ethereum),
- * and namespaces.
+ * sign-in, whose server shapes are changing (PKCE, Sign-In with Ethereum).
+ * Namespace calls live in `./namespaces`.
  *
  * Public calls use `request` directly; account calls take an `Authed`
  * requester from the session, which adds and refreshes the access token.

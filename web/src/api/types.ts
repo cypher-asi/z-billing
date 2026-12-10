@@ -140,6 +140,18 @@ export interface NamespaceMember {
   joined_at: string
 }
 
+/** A pending invite to join a namespace; the invitee becomes a member on accept. */
+export interface NamespaceInvite {
+  namespace_id: string
+  /** Only in the invitee's own invite list. */
+  namespace_name?: string
+  identity_id: string
+  role: NamespaceRole
+  invited_by: string
+  created_at: string
+  expires_at: string
+}
+
 export interface Health {
   status: string
   version: string
