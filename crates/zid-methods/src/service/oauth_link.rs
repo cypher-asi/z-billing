@@ -23,8 +23,9 @@ use zid_storage::{traits::BatchExt, Storage, StorageError};
 use super::oauth::oauth_link_key;
 use super::oauth_helpers::new_oauth_link;
 use super::oauth_index::{oauth_index_entry, oauth_index_key};
+use super::verification::stage_verification;
 use super::{AuthMethodsService, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY};
-use crate::credentials::OAuthIdentityIndex;
+use crate::credentials::{CredentialRef, OAuthIdentityIndex, VerificationMethod};
 use crate::{errors::*, oauth::*, types::*};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
@@ -202,7 +203,8 @@ where
         Ok(())
     }
 
-    /// Insert `link` and its index row together, or neither.
+    /// Insert `link` and its index row together, or neither, with the
+    /// record that the provider's callback just verified the account.
     async fn insert_oauth_link(&self, link_key: &String, link: &OAuthLink) -> Result<()> {
         let index_key = oauth_index_key(link.identity_id, link.provider);
         let mut batch = self.storage.batch();
@@ -211,6 +213,12 @@ where
             CF_OAUTH_LINKS_BY_IDENTITY,
             &index_key,
             &oauth_index_entry(link),
+        )?;
+        stage_verification(
+            batch.as_mut(),
+            link.identity_id,
+            &CredentialRef::oauth(link.provider),
+            VerificationMethod::OAuth(link.provider),
         )?;
         match batch.commit().await {
             Ok(()) => Ok(()),

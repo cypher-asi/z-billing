@@ -1581,7 +1581,7 @@ Endpoints for managing authentication credentials (email, wallet, OAuth links).
 
 ### GET /v1/credentials
 
-List all credentials attached to the authenticated identity.
+List every sign-in method (email, OAuth, wallet) of the authenticated identity, oldest first.
 
 **Authentication:** Bearer token required
 
@@ -1591,24 +1591,37 @@ List all credentials attached to the authenticated identity.
 {
   "credentials": [
     {
-      "type": "email",
-      "identifier": "user@example.com",
+      "method_type": "email",
+      "method_id": "user@example.com",
+      "primary": true,
+      "verified": true,
+      "verified_at": "2025-01-21T12:00:00Z",
+      "verification_method": "email_link",
+      "verification_provider": null,
       "created_at": "2025-01-21T12:00:00Z",
-      "primary": true
+      "last_used_at": null
     },
     {
-      "type": "wallet",
-      "identifier": "0x1234567890abcdef1234567890abcdef12345678",
-      "wallet_type": "evm",
+      "method_type": "wallet",
+      "method_id": "0x1234567890abcdef1234567890abcdef12345678",
+      "primary": false,
+      "verified": true,
+      "verified_at": null,
+      "verification_method": "wallet_signature",
+      "verification_provider": null,
       "created_at": "2025-01-22T10:00:00Z",
-      "primary": false
+      "last_used_at": "2025-01-24T09:00:00Z"
     },
     {
-      "type": "oauth",
-      "identifier": "google:123456789",
-      "provider": "google",
+      "method_type": "oauth",
+      "method_id": "google",
+      "primary": false,
+      "verified": true,
+      "verified_at": "2025-01-23T08:00:00Z",
+      "verification_method": "oauth",
+      "verification_provider": "google",
       "created_at": "2025-01-23T08:00:00Z",
-      "primary": false
+      "last_used_at": "2025-01-23T08:00:00Z"
     }
   ]
 }
@@ -1616,13 +1629,18 @@ List all credentials attached to the authenticated identity.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `credentials` | array | List of credential objects |
-| `credentials[].type` | string | Credential type: `email`, `wallet`, `oauth` |
-| `credentials[].identifier` | string | Unique identifier for the credential |
-| `credentials[].created_at` | string | RFC 3339 timestamp |
-| `credentials[].primary` | boolean | Whether this is the primary auth method |
-| `credentials[].wallet_type` | string | Wallet type (only for wallet credentials): `evm`, `solana` |
-| `credentials[].provider` | string | OAuth provider (only for OAuth credentials) |
+| `credentials` | array | Sign-in methods, oldest first |
+| `credentials[].method_type` | string | `email`, `oauth` or `wallet` |
+| `credentials[].method_id` | string | Email address, wallet address, or OAuth provider (`google`, `x`, `epic`); `DELETE /v1/credentials/:method_type/:method_id` and the primary route take it back as is |
+| `credentials[].primary` | boolean | Whether this is the identity's primary method |
+| `credentials[].verified` | boolean | Whether ownership is proven. An email is verified once its emailed link is opened; OAuth accounts and wallets are proven when linked |
+| `credentials[].verified_at` | string \| null | RFC 3339 time ownership was proven. `null` when unverified, or when the method was verified before verification times were recorded (the time is unknown) |
+| `credentials[].verification_method` | string \| null | How ownership was proven: `email_link` (emailed link opened, or password reset completed), `wallet_signature` (wallet signed a server nonce) or `oauth` (provider callback). `null` only when unverified; set for methods verified before times were recorded too |
+| `credentials[].verification_provider` | string \| null | Provider that vouched for the account (`google`, `x`, `epic`) when `verification_method` is `oauth`, else `null` |
+| `credentials[].created_at` | string | RFC 3339 time the method was added |
+| `credentials[].last_used_at` | string \| null | RFC 3339 time of the last sign-in with it, when recorded (OAuth and wallet) |
+
+All fields are always present. Removing a method forgets its verification; linking it again records a new `verified_at`.
 
 **Errors:**
 

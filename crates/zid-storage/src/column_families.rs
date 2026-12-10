@@ -84,6 +84,12 @@ pub const CF_EMAIL_CREDENTIALS_BY_IDENTITY: &str = "email_credentials_by_identit
 /// primary method and the lease held while a method is being removed)
 pub const CF_SIGN_IN_SETTINGS: &str = "sign_in_settings";
 
+/// How and when each sign-in method was verified:
+/// "{identity_id}:{credential_type}:{identifier}" → MethodVerification
+/// (key hashed, see [`HASHED_KEY_COLUMN_FAMILIES`]). A verified method with
+/// no row was verified before times were recorded.
+pub const CF_SIGN_IN_VERIFICATIONS: &str = "sign_in_verifications";
+
 /// Auth method links: (identity_id, method_type) → AuthLinkRecord
 pub const CF_AUTH_LINKS: &str = "auth_links";
 
@@ -210,6 +216,7 @@ pub const HASHED_KEY_COLUMN_FAMILIES: &[&str] = &[
     CF_OAUTH_LINKS,
     CF_WALLET_CREDENTIALS,
     CF_WALLET_CREDENTIALS_BY_IDENTITY,
+    CF_SIGN_IN_VERIFICATIONS,
     CF_RATE_LIMITS,
     CF_LOGIN_ATTEMPTS,
     CF_IP_RATE_LIMITS,
@@ -256,6 +263,7 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_WALLET_CREDENTIALS_BY_IDENTITY,
         CF_EMAIL_CREDENTIALS_BY_IDENTITY,
         CF_SIGN_IN_SETTINGS,
+        CF_SIGN_IN_VERIFICATIONS,
         CF_AUTH_LINKS,
         CF_AUTH_LINKS_BY_METHOD,
         CF_PRIMARY_AUTH_METHOD,

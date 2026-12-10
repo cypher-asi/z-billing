@@ -1,8 +1,12 @@
-//! Sign-in method records: attached email index and sign-in settings.
+//! Sign-in method records: attached email index, sign-in settings and
+//! verification records.
 
 use uuid::Uuid;
-use zid_methods::{CredentialRef, SignInSettings};
-use zid_storage::{CF_EMAIL_CREDENTIALS_BY_IDENTITY, CF_SIGN_IN_SETTINGS};
+use zid_methods::oauth::OAuthProvider;
+use zid_methods::{CredentialRef, MethodVerification, SignInSettings, VerificationMethod};
+use zid_storage::{
+    CF_EMAIL_CREDENTIALS_BY_IDENTITY, CF_SIGN_IN_SETTINGS, CF_SIGN_IN_VERIFICATIONS,
+};
 
 use super::harness::{Db, Write};
 use super::samples::{EMAIL, WALLET};
@@ -44,4 +48,27 @@ async fn sign_in_settings_records() {
         WALLET.as_bytes(),
     )
     .await;
+}
+
+/// Verifying a method stages `"{identity}:{type}:{identifier}" →
+/// MethodVerification` with the method; the key holds the address, so it
+/// must be stored hashed and the address only appear sealed.
+#[tokio::test]
+async fn sign_in_verification_records() {
+    let db = Db::new().await;
+    let cf = CF_SIGN_IN_VERIFICATIONS;
+    let key = format!("{}:email:{EMAIL}", Uuid::new_v4());
+    let record = MethodVerification {
+        method: VerificationMethod::EmailLink,
+        verified_at: 1_700_000_040,
+    };
+    db.round_trip(cf, &key, &record, Write::Batch, EMAIL.as_bytes())
+        .await;
+    let oauth_key = format!("{}:oauth:epic", Uuid::new_v4());
+    let oauth = MethodVerification {
+        method: VerificationMethod::OAuth(OAuthProvider::EpicGames),
+        verified_at: 1_700_000_050,
+    };
+    db.round_trip(cf, &oauth_key, &oauth, Write::Put, EMAIL.as_bytes())
+        .await;
 }

@@ -51,6 +51,9 @@ mod oauth_test_support;
 mod oauth_tests;
 mod password;
 mod sign_in_settings;
+mod verification;
+#[cfg(test)]
+mod verification_tests;
 mod virtual_machine;
 #[cfg(test)]
 mod virtual_machine_tests;

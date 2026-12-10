@@ -18,6 +18,7 @@ use zid_storage::Storage;
 use super::email_tokens::{RedeemableToken, TokenRequest};
 use super::identity_creation::normalize_email;
 use super::{AuthMethodsService, CF_AUTH_CREDENTIALS};
+use crate::credentials::{CredentialRef, VerificationMethod};
 
 /// A password reset or change whose proof passed, with the new password
 /// file ready; nothing is written until
@@ -164,19 +165,21 @@ where
         if let Some(token) = &reset_token {
             self.consume_email_token(token).await?;
         }
-        self.update_credential(&email, identity_id, |credential| {
-            credential.opaque_record = opaque_record.clone();
-            credential.email_verified |= is_reset;
-        })
-        .await
-        .map_err(|e| match e {
-            AuthMethodsError::InvalidEmailToken if !is_reset => {
-                AuthMethodsError::InvalidCredentials
-            }
-            e => e,
-        })?;
+        let before = self
+            .update_credential(&email, identity_id, |credential| {
+                credential.opaque_record = opaque_record.clone();
+                credential.email_verified |= is_reset;
+            })
+            .await
+            .map_err(|e| match e {
+                AuthMethodsError::InvalidEmailToken if !is_reset => {
+                    AuthMethodsError::InvalidCredentials
+                }
+                e => e,
+            })?;
         if is_reset {
-            self.mark_email_link_verified(identity_id, &email).await?;
+            self.mark_reset_address_verified(identity_id, &email, before.email_verified)
+                .await?;
         }
         self.revoke_pending_email_attachments(identity_id).await?;
         if is_reset {
@@ -187,5 +190,23 @@ where
         }
         info!(identity_id = %identity_id, reset = is_reset, "Password replaced");
         Ok(())
+    }
+
+    /// A completed reset proves the address: verify its link and, when it
+    /// was unverified, record the proof (an address verified before keeps
+    /// its earlier proof).
+    async fn mark_reset_address_verified(
+        &self,
+        identity_id: Uuid,
+        email: &str,
+        was_verified: bool,
+    ) -> Result<()> {
+        self.mark_email_link_verified(identity_id, email).await?;
+        if was_verified {
+            return Ok(());
+        }
+        let method = CredentialRef::email(email);
+        self.record_verification(identity_id, &method, VerificationMethod::EmailLink)
+            .await
     }
 }
