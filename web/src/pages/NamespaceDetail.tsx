@@ -14,7 +14,7 @@ import { useLoad } from '@/lib/hooks'
 import { tokenNamespace, tokenSubject } from '@/lib/jwt'
 import { ROLE_LABELS } from '@/lib/namespaces'
 import { useSession } from '@/session/useSession'
-import { AddMemberForm } from './namespaces/AddMemberForm'
+import { InviteMemberForm } from './namespaces/InviteMemberForm'
 import { MemberList } from './namespaces/MemberList'
 import { NamespaceSettings } from './namespaces/NamespaceSettings'
 
@@ -59,7 +59,7 @@ export function NamespaceDetail() {
                         onChanged={reload}
                         onLeft={backToList}
                       />
-                      <AddMemberForm namespace={namespace} role={role} onAdded={reload} />
+                      <InviteMemberForm namespace={namespace} role={role} />
                     </>
                   ) : (
                     <Text variant="muted">
