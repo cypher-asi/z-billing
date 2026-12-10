@@ -19,6 +19,9 @@ import {
 import { installWallet, TestWallet } from './wallet'
 
 const LAST_METHOD = 'This is your only way to sign in, so it cannot be removed.'
+/** Verification lines of methods verified just now (credentials.ts verificationSummary). */
+const VERIFIED_BY_WALLET = /Verified by wallet signature on \S/
+const VERIFIED_BY_EMAIL = /Verified by email link on \S/
 
 test.beforeEach(async ({ page }) => {
   await isolate(page)
@@ -52,6 +55,7 @@ test('wallets are listed, one is made primary and the other removed; the last on
 
   const firstRow = methodRow(page, walletLabel(first))
   await expect(firstRow).toContainText('Ethereum wallet')
+  await expect(firstRow).toContainText(VERIFIED_BY_WALLET)
   await expect(firstRow.getByText('Primary', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: `Make ${walletLabel(first)} primary` })).toHaveCount(0)
 
@@ -64,6 +68,7 @@ test('wallets are listed, one is made primary and the other removed; the last on
   const secondRow = methodRow(page, walletLabel(second))
   await expect(secondRow).toBeVisible()
   await expect(secondRow.getByText('Primary', { exact: true })).toHaveCount(0)
+  await expect(secondRow).toContainText(VERIFIED_BY_WALLET)
 
   await page.getByRole('button', { name: `Make ${walletLabel(second)} primary` }).click()
   await expect(secondRow.getByText('Primary', { exact: true })).toBeVisible()
@@ -102,6 +107,7 @@ test('email addresses are listed and removed, the primary one with a warning', a
 
   const firstRow = methodRow(page, first)
   await expect(firstRow).toContainText('Email and password')
+  await expect(firstRow).toContainText(VERIFIED_BY_EMAIL)
   await expect(firstRow.getByText('Primary', { exact: true })).toBeVisible()
 
   await addEmail(page, second)
@@ -111,6 +117,7 @@ test('email addresses are listed and removed, the primary one with a warning', a
   await page.goto('/account')
   const secondRow = methodRow(page, second)
   await expect(secondRow).toBeVisible()
+  await expect(secondRow).toContainText(VERIFIED_BY_EMAIL)
   await expect(secondRow.getByText('Primary', { exact: true })).toHaveCount(0)
 
   await page.getByRole('button', { name: `Remove ${first}` }).click()

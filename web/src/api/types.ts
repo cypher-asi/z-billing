@@ -100,9 +100,18 @@ export interface Credential {
   method_id: string
   primary: boolean
   verified: boolean
+  /** When ownership was proven; null when unverified or verified before times were recorded. */
+  verified_at: string | null
+  /** How ownership was proven; null only when unverified. */
+  verification_method: VerificationMethod | null
+  /** Provider that vouched for the account (`google`, `x`, `epic`) when the method is `oauth`. */
+  verification_provider: string | null
   created_at: string
-  last_used_at?: string | null
+  last_used_at: string | null
 }
+
+/** How a sign-in method's ownership was proven (GET /v1/credentials). */
+export type VerificationMethod = 'email_link' | 'wallet_signature' | 'oauth'
 
 /** Answer of the OAuth initiate endpoints; the browser keeps state and verifier. */
 export interface OAuthStart {

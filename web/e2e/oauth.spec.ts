@@ -132,7 +132,17 @@ test('connected accounts are removed and made primary by provider slug', async (
     route.fulfill({
       json: {
         credentials: [
-          { method_type: 'oauth', method_id: 'EpicGames', primary: false, verified: true, created_at: '2026-01-01T00:00:00Z' },
+          {
+            method_type: 'oauth',
+            method_id: 'EpicGames',
+            primary: false,
+            verified: true,
+            verified_at: null,
+            verification_method: 'oauth',
+            verification_provider: 'epic',
+            created_at: '2026-01-01T00:00:00Z',
+            last_used_at: null,
+          },
         ],
       },
     }),
@@ -147,6 +157,7 @@ test('connected accounts are removed and made primary by provider slug', async (
   page.on('dialog', (dialog) => dialog.accept())
   await signInAs(page, login)
   await expect(page.getByText('Epic Games', { exact: true })).toBeVisible()
+  await expect(page.getByText('Verified by signing in with Epic Games, date unknown')).toBeVisible()
   await page.getByRole('button', { name: 'Make Epic Games primary' }).click()
   await expect.poll(() => calls).toEqual(['PUT /v1/credentials/oauth/epic/primary'])
   await page.getByRole('button', { name: 'Remove Epic Games' }).click()
