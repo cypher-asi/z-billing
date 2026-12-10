@@ -14,6 +14,7 @@ import { useLoad } from '@/lib/hooks'
 import { tokenNamespace, tokenSubject } from '@/lib/jwt'
 import { useSession } from '@/session/useSession'
 import { CreateNamespaceForm } from './namespaces/CreateNamespaceForm'
+import { PendingInvites } from './namespaces/PendingInvites'
 
 export function Namespaces() {
   const { call, session } = useSession()
@@ -25,7 +26,7 @@ export function Namespaces() {
     <Layout>
       <PageTitle>Namespaces</PageTitle>
       <Text variant="muted">
-        Namespaces group accounts, for example a team or an app. You can create your own and add other zid accounts
+        Namespaces group accounts, for example a team or an app. You can create your own and invite other zid accounts
         to them.
       </Text>
       <PageGrid variant="wide-last">
@@ -33,6 +34,7 @@ export function Namespaces() {
           <CreateNamespaceForm onCreated={reload} />
         </PageColumn>
         <PageColumn>
+          <PendingInvites onAccepted={reload} />
           <Section title="Your namespaces">
             <AsyncView state={state} onRetry={reload}>
               {(namespaces) =>

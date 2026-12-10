@@ -26,10 +26,14 @@ export async function isolate(page: Page): Promise<string> {
   return ip
 }
 
-async function post<T>(path: string, body: unknown, ip: string): Promise<T> {
+async function post<T>(path: string, body: unknown, ip: string, token?: string): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', [CLIENT_IP_HEADER]: ip },
+    headers: {
+      'Content-Type': 'application/json',
+      [CLIENT_IP_HEADER]: ip,
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify(body),
   })
   const text = await res.text()
@@ -47,6 +51,11 @@ export async function createWalletAccount(wallet = new TestWallet()): Promise<{ 
     ip,
   )
   return { wallet, login }
+}
+
+/** Accept, as `login`, its pending invite to the namespace `namespaceId`. */
+export async function acceptInvite(login: Login, namespaceId: string): Promise<void> {
+  await post(`/v1/namespaces/${encodeURIComponent(namespaceId)}/invites/accept`, {}, freshIp(), login.access_token)
 }
 
 /**
@@ -130,4 +139,41 @@ function linksInLog(to: string, kind: 'verify-email' | 'reset-password'): string
 export async function emailedLink(to: string, kind: 'verify-email' | 'reset-password', count = 1): Promise<string> {
   await expect.poll(() => linksInLog(to, kind).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(count)
   return linksInLog(to, kind).at(-1) ?? ''
+}
+
+/**
+ * Start an email sign-up on /signup. No account exists yet: it is created
+ * once the emailed link is opened in this browser, which keeps the
+ * sign-up's secret (web/src/lib/pendingSignUp.ts).
+ */
+export async function startEmailSignUp(page: Page, email: string, password: string): Promise<void> {
+  await page.goto('/signup')
+  await page.getByRole('button', { name: /Email and password/ }).click()
+  await page.getByLabel('Email', { exact: true }).fill(email)
+  await page.getByLabel('Password', { exact: true }).fill(password)
+  await page.getByLabel('Confirm password').fill(password)
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+  await expect(page.getByText(`We sent an email to ${email}`)).toBeVisible()
+}
+
+/** Submit the email tab of /signin; the caller checks the outcome. */
+export async function signInWithEmail(page: Page, email: string, password: string): Promise<void> {
+  await page.goto('/signin')
+  await page.getByRole('tab', { name: 'Email' }).click()
+  await page.getByLabel('Email', { exact: true }).fill(email)
+  await page.getByLabel('Password', { exact: true }).fill(password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+}
+
+/**
+ * Create a verified email account through the UI (sign up, open the emailed
+ * link in the same browser, sign in) and end on /account, signed in just now.
+ */
+export async function createEmailAccount(page: Page, email: string, password: string): Promise<void> {
+  await startEmailSignUp(page, email, password)
+  await page.goto(await emailedLink(email, 'verify-email'))
+  await expect(page.getByText(`${email} is verified`)).toBeVisible()
+  await signInWithEmail(page, email, password)
+  await expect(page).toHaveURL(`${BASE_URL}/account`)
 }
