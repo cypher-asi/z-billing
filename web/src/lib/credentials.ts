@@ -1,7 +1,7 @@
 /** How sign-in methods (GET /v1/credentials) are named and acted on. */
 import { ApiError, errorMessage } from '@/api/client'
 import type { Credential } from '@/api/types'
-import { credentialProvider, providerName, shortId } from './format'
+import { credentialProvider, formatDate, providerName, shortId } from './format'
 
 /** What the user calls the method: the address, wallet or provider name. */
 export function credentialLabel(credential: Credential): string {
@@ -40,6 +40,44 @@ export function credentialPathId(credential: Credential): string | null {
 /** Stable key of a listed method. */
 export function credentialKey(credential: Credential): string {
   return `${credential.method_type}:${credential.method_id}`
+}
+
+/**
+ * How the method was verified, in words that follow "Verified by": "email
+ * link", "wallet signature", "signing in with Google". Null when the server
+ * names no method (unverified). An OAuth proof without a provider falls back
+ * to the method's own provider.
+ */
+export function verificationMethodLabel(credential: Credential): string | null {
+  switch (credential.verification_method) {
+    case 'email_link':
+      return 'email link'
+    case 'wallet_signature':
+      return 'wallet signature'
+    case 'oauth':
+      return `signing in with ${providerName(credential.verification_provider ?? credential.method_id)}`
+    default:
+      return null
+  }
+}
+
+/**
+ * Whether, when and how the method was verified, e.g. "Verified by email link
+ * on Jan 21, 2025, 12:00 PM". `verified_at` is null for methods verified
+ * before times were recorded, so those say the date is unknown. An
+ * unverified method says how to verify it; its badge already says it is not.
+ */
+export function verificationSummary(credential: Credential): string {
+  if (!credential.verified) {
+    return credential.method_type === 'email'
+      ? 'Not verified yet: open the link emailed to this address.'
+      : 'Not verified: link it again to use it.'
+  }
+  const how = verificationMethodLabel(credential)
+  const verified = how ? `Verified by ${how}` : 'Verified'
+  const at = credential.verified_at
+  if (at === null || Number.isNaN(Date.parse(at))) return `${verified}, date unknown`
+  return `${verified} on ${formatDate(at)}`
 }
 
 /** The question asked before removing `credential`. */

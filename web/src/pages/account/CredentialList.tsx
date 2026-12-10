@@ -14,6 +14,7 @@ import {
   credentialLabel,
   credentialPathId,
   removalQuestion,
+  verificationSummary,
 } from '@/lib/credentials'
 import { formatDate } from '@/lib/format'
 import { useSession } from '@/session/useSession'
@@ -113,6 +114,9 @@ function CredentialRow({ credential, busy, disabled, onRemove, onMakePrimary }: 
       <Text as="span" variant="muted" size="sm">
         {credentialKind(credential)} · Added {formatDate(credential.created_at)}
         {credential.last_used_at && ` · Last used ${formatDate(credential.last_used_at)}`}
+      </Text>
+      <Text as="div" variant="muted" size="sm">
+        {verificationSummary(credential)}
       </Text>
     </ItemRow>
   )
