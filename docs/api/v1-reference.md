@@ -33,7 +33,9 @@ Liveness probe. Returns 200 if the server process is running.
 {
   "status": "ok",
   "version": "0.1.1",
-  "timestamp": 1705838400
+  "timestamp": 1705838400,
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "commit_short": "0123456"
 }
 ```
 
@@ -42,6 +44,8 @@ Liveness probe. Returns 200 if the server process is running.
 | `status` | string | Always `"ok"` if responding |
 | `version` | string | Server version from Cargo.toml |
 | `timestamp` | integer | Current Unix timestamp (seconds) |
+| `commit` | string | Full git commit sha the server was built from, or `"unknown"` |
+| `commit_short` | string | First 7 characters of `commit`, or `"unknown"` |
 
 ---
 

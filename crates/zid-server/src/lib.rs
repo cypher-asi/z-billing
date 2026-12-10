@@ -5,6 +5,7 @@ pub mod state;
 pub mod web_app;
 
 mod api;
+mod build_commit;
 mod database_config;
 #[cfg(feature = "rocksdb")]
 mod embedded;

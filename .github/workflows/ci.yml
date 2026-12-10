@@ -27,7 +27,7 @@
 # integration deployment does: a prebuilt deploy would need Vercel's
 # registry token, which only its own builders get. .git is not uploaded
 # and Vercel does not hand --build-env to the Docker build, so the commit
-# for the web app footer goes in as the file web/.build-commit.
+# for the web app footer and /health goes in as the file web/.build-commit.
 name: CI
 
 on:
@@ -297,15 +297,26 @@ jobs:
             --build-env "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" \
             --token "$VERCEL_TOKEN")"
           echo "Production deployment of $GITHUB_SHA: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Waits for /health to answer 200 and report this run's commit
+      # (`commit`, see crates/zid-server/src/build_commit.rs), so a deploy
+      # that left another build live fails here.
       - name: Check ${{ env.PRODUCTION_URL }}/health
         if: steps.head.outputs.current == 'true'
         run: |
+          live=""
           for _ in $(seq 30); do
-            if curl -fsS --max-time 10 "$PRODUCTION_URL/health"; then
-              echo
-              exit 0
+            if body="$(curl -fsS --max-time 10 "$PRODUCTION_URL/health")"; then
+              live="$(printf '%s' "$body" | jq -r '.commit // "not reported"')"
+              if [ "$live" = "$GITHUB_SHA" ]; then
+                echo "$body"
+                exit 0
+              fi
             fi
             sleep 10
           done
-          echo "$PRODUCTION_URL/health did not answer 200 after the deploy" >&2
+          if [ -n "$live" ]; then
+            echo "$PRODUCTION_URL/health reports commit $live, not $GITHUB_SHA" >&2
+          else
+            echo "$PRODUCTION_URL/health did not answer 200 after the deploy" >&2
+          fi
           exit 1
