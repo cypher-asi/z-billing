@@ -5,7 +5,17 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { BASE_URL } from '../playwright.config'
-import { createWalletAccount, emailedLink, freshEmail, freshPassword, isolate, signInAs, stubBreachCheck, watchConsole } from './support'
+import {
+  createEmailAccount,
+  createWalletAccount,
+  emailedLink,
+  freshEmail,
+  freshPassword,
+  isolate,
+  signInAs,
+  stubBreachCheck,
+  watchConsole,
+} from './support'
 import { installWallet, TestWallet } from './wallet'
 
 const LAST_METHOD = 'This is your only way to sign in, so it cannot be removed.'
@@ -71,16 +81,6 @@ test('wallets are listed, one is made primary and the other removed; the last on
   clean()
 })
 
-async function signUpWithEmail(page: Page, email: string, password: string) {
-  await page.goto('/signup')
-  await page.getByRole('button', { name: /Email and password/ }).click()
-  await page.getByLabel('Email', { exact: true }).fill(email)
-  await page.getByLabel('Password', { exact: true }).fill(password)
-  await page.getByLabel('Confirm password').fill(password)
-  await page.getByRole('button', { name: 'Create account' }).click()
-  await expect(page).toHaveURL(`${BASE_URL}/account`)
-}
-
 async function addEmail(page: Page, email: string) {
   await page.getByRole('button', { name: 'Add email' }).click()
   const form = page.locator('form', { has: page.getByRole('heading', { name: 'Add email sign-in' }) })
@@ -97,10 +97,8 @@ test('email addresses are listed and removed, the primary one with a warning', a
   const first = freshEmail('first')
   const second = freshEmail('second')
   const questions = acceptPrompts(page)
-  await signUpWithEmail(page, first, freshPassword())
-  await page.goto(await emailedLink(first, 'verify-email'))
-  await expect(page.getByText(`${first} is verified`)).toBeVisible()
-  await page.goto('/account')
+  // A sign-in made just now: removing a method needs a recent one.
+  await createEmailAccount(page, first, freshPassword())
 
   const firstRow = methodRow(page, first)
   await expect(firstRow).toContainText('Email and password')
@@ -108,6 +106,8 @@ test('email addresses are listed and removed, the primary one with a warning', a
 
   await addEmail(page, second)
   await page.goto(await emailedLink(second, 'verify-email'))
+  // Wait for the link's answer: leaving the page earlier can cancel it.
+  await expect(page.getByText(`${second} is verified`)).toBeVisible()
   await page.goto('/account')
   const secondRow = methodRow(page, second)
   await expect(secondRow).toBeVisible()

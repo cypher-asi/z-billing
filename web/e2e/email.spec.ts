@@ -1,45 +1,32 @@
 /**
- * Email verification, password reset and change-password against the real
- * local server. Links come from the server log (EMAIL_PROVIDER=log).
+ * Email sign-up, verification, password reset and change-password against
+ * the real local server. Links come from the server log (EMAIL_PROVIDER=log).
  */
 import { expect, test, type Page } from '@playwright/test'
-import { BASE_URL } from '../playwright.config'
+import { BASE_URL, CLIENT_IP_HEADER } from '../playwright.config'
 import {
+  createEmailAccount,
   createWalletAccount,
   emailedLink,
   freshEmail,
+  freshIp,
   freshPassword,
   isolate,
   signInAs,
+  signInWithEmail,
+  startEmailSignUp,
   stubBreachCheck,
   watchConsole,
 } from './support'
 
 const BANNER = 'Verify your email.'
 const USED_LINK = 'This link is invalid, has expired or was already used.'
+const RESTART = 'This sign-up link only works in the browser where you started signing up.'
 
 test.beforeEach(async ({ page }) => {
   await isolate(page)
   await stubBreachCheck(page)
 })
-
-async function signUpWithEmail(page: Page, email: string, password: string) {
-  await page.goto('/signup')
-  await page.getByRole('button', { name: /Email and password/ }).click()
-  await page.getByLabel('Email', { exact: true }).fill(email)
-  await page.getByLabel('Password', { exact: true }).fill(password)
-  await page.getByLabel('Confirm password').fill(password)
-  await page.getByRole('button', { name: 'Create account' }).click()
-  await expect(page).toHaveURL(`${BASE_URL}/account`)
-}
-
-async function signInWithEmail(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByRole('tab', { name: 'Email' }).click()
-  await page.getByLabel('Email', { exact: true }).fill(email)
-  await page.getByLabel('Password', { exact: true }).fill(password)
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-}
 
 async function signOut(page: Page) {
   await page.getByRole('navigation').getByRole('button', { name: 'Sign out' }).click()
@@ -51,31 +38,33 @@ async function fillNewPassword(page: Page, password: string) {
   await page.getByLabel('Confirm new password').fill(password)
 }
 
-test('email sign-up asks for verification until the emailed link is opened', async ({ page }) => {
+test('email sign-up finishes through the emailed link, in the browser that started it', async ({ page, browser }) => {
   const clean = watchConsole(page)
   const email = freshEmail('signup')
-  await signUpWithEmail(page, email, freshPassword())
-  await expect(page.getByText(`We emailed a link to ${email}`)).toBeVisible()
-  await expect(page.getByText(BANNER)).toBeVisible()
-  await expect(page.getByText(`You sign in as ${email} (not verified yet).`)).toBeVisible()
+  const password = freshPassword()
+  await startEmailSignUp(page, email, password)
 
-  // Unverified accounts cannot add sign-in methods (403 EMAIL_NOT_VERIFIED).
-  await page.getByRole('button', { name: 'Add email' }).click()
-  const form = page.locator('form', { has: page.getByRole('heading', { name: 'Add email sign-in' }) })
-  await form.getByLabel('Email', { exact: true }).fill(freshEmail('second'))
-  const second = freshPassword()
-  await form.getByLabel('Password', { exact: true }).fill(second)
-  await form.getByLabel('Confirm password').fill(second)
-  await form.getByRole('button', { name: 'Add email' }).click()
-  await expect(form.getByText('Verify your email address first')).toBeVisible()
-  await form.getByRole('button', { name: 'Resend verification email' }).click()
-  await expect(form.getByText(`We sent a new link to ${email}`)).toBeVisible()
+  // No account until the link is opened.
+  await signInWithEmail(page, email, password)
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page).toHaveURL(`${BASE_URL}/signin`)
 
+  // Another browser does not hold the sign-up's secret: the link stays unused.
   const link = await emailedLink(email, 'verify-email')
+  const elsewhere = await browser.newContext({ extraHTTPHeaders: { [CLIENT_IP_HEADER]: freshIp() } })
+  const other = await elsewhere.newPage()
+  await other.goto(link)
+  await expect(other.getByText(RESTART)).toBeVisible()
+  await expect(other.getByRole('link', { name: 'Sign up again' })).toBeVisible()
+  await elsewhere.close()
+
   await page.goto(link)
   await expect(page).toHaveURL(`${BASE_URL}/verify-email`)
   await expect(page.getByText(`${email} is verified`)).toBeVisible()
-  await page.getByRole('link', { name: 'Go to your account' }).click()
+  await page.getByRole('link', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(`${BASE_URL}/signin`)
+  await signInWithEmail(page, email, password)
+  await expect(page).toHaveURL(`${BASE_URL}/account`)
   await expect(page.getByText(`You sign in as ${email}.`)).toBeVisible()
   await expect(page.getByText(BANNER)).toHaveCount(0)
 
@@ -103,7 +92,7 @@ test('forgot password: reset by email, then sign in with the new password', asyn
   const email = freshEmail('reset')
   const oldPassword = freshPassword()
   const newPassword = freshPassword()
-  await signUpWithEmail(page, email, oldPassword)
+  await createEmailAccount(page, email, oldPassword)
   await signOut(page)
 
   await page.getByRole('tab', { name: 'Email' }).click()
@@ -125,7 +114,6 @@ test('forgot password: reset by email, then sign in with the new password', asyn
   await expect(page).toHaveURL(`${BASE_URL}/signin`)
   await signInWithEmail(page, email, newPassword)
   await expect(page).toHaveURL(`${BASE_URL}/account`)
-  // Opening the reset link proved the mailbox, so the address is verified.
   await expect(page.getByText(`You sign in as ${email}.`)).toBeVisible()
   await expect(page.getByText(BANNER)).toHaveCount(0)
 
@@ -143,7 +131,7 @@ test('a signed-in user changes their password and stays signed in', async ({ pag
   const email = freshEmail('change')
   const oldPassword = freshPassword()
   const newPassword = freshPassword()
-  await signUpWithEmail(page, email, oldPassword)
+  await createEmailAccount(page, email, oldPassword)
 
   await page.getByRole('button', { name: 'Change password' }).click()
   await page.getByLabel('Current password').fill('not my password at all')
@@ -182,7 +170,7 @@ test('an email added from the account attaches once its link is opened', async (
   await expect(page.getByText('Email sign-in added.')).toHaveCount(0)
 
   // Not usable before the link is opened.
-  await page.getByRole('navigation').getByRole('button', { name: 'Sign out' }).click()
+  await signOut(page)
   await signInWithEmail(page, email, password)
   await expect(page.getByRole('alert')).toBeVisible()
 

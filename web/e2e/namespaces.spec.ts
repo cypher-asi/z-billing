@@ -1,6 +1,12 @@
-/** Namespaces: every user-facing namespace endpoint, through the UI. */
+/**
+ * Namespaces: every user-facing namespace endpoint, through the UI.
+ *
+ * Adding a member sends an invite (202); the invitee becomes a member only
+ * once they accept it. The app has no invite page yet, so the invitee
+ * accepts through the API (acceptInvite).
+ */
 import { expect, test, type Page } from '@playwright/test'
-import { createWalletAccount, isolate, signInAs, watchConsole, type Login } from './support'
+import { acceptInvite, createWalletAccount, isolate, signInAs, watchConsole, type Login } from './support'
 
 test.beforeEach(async ({ page }) => {
   await isolate(page)
@@ -16,11 +22,30 @@ async function openNamespace(page: Page, name: string) {
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
 }
 
-async function addMember(page: Page, identityId: string, role: 'Admin' | 'Member') {
+/** The id of the namespace whose page is open (/account/namespaces/:namespaceId). */
+function openNamespaceId(page: Page): string {
+  return decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1) ?? '')
+}
+
+/** Invite `identityId` from the add-member form; the server answers 202. */
+async function inviteMember(page: Page, identityId: string, role: 'Admin' | 'Member') {
   await page.getByRole('textbox', { name: 'Account ID' }).fill(identityId)
   await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption({ label: role })
+  const invited = page.waitForResponse(
+    (res) => res.request().method() === 'POST' && /\/v1\/namespaces\/[^/]+\/members$/.test(new URL(res.url()).pathname),
+  )
   await page.getByRole('button', { name: 'Add member' }).click()
-  await expect(page.getByText('Member added.')).toBeVisible()
+  expect((await invited).status()).toBe(202)
+}
+
+/** Invite `invitee`, check they are not listed yet, accept as them and reload. */
+async function inviteAndAccept(page: Page, invitee: Login, role: 'Admin' | 'Member') {
+  const inviteeId = invitee.identity_id ?? ''
+  await inviteMember(page, inviteeId, role)
+  await expect(row(page, inviteeId)).toHaveCount(0)
+  await acceptInvite(invitee, openNamespaceId(page))
+  await page.reload()
+  await expect(row(page, inviteeId)).toBeVisible()
 }
 
 test('owner manages a namespace and its members; a member leaves', async ({ page }) => {
@@ -41,7 +66,7 @@ test('owner manages a namespace and its members; a member leaves', async ({ page
   await page.getByRole('button', { name: 'Rename' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'E2E crew' })).toBeVisible()
 
-  await addMember(page, otherId, 'Admin')
+  await inviteAndAccept(page, other, 'Admin')
   await expect(row(page, otherId).getByLabel(`Role of ${otherId}`)).toHaveValue('admin')
   await row(page, otherId).getByLabel(`Role of ${otherId}`).selectOption('member')
   await expect(page.getByText('Role changed to Member.')).toBeVisible()
@@ -54,7 +79,8 @@ test('owner manages a namespace and its members; a member leaves', async ({ page
   await page.getByRole('button', { name: 'Reactivate' }).click()
   await expect(page.getByRole('heading', { name: 'Members' })).toBeVisible()
 
-  await addMember(page, otherId, 'Member')
+  await inviteAndAccept(page, other, 'Member')
+  await expect(row(page, otherId).getByLabel(`Role of ${otherId}`)).toHaveValue('member')
   await expect(page.getByRole('button', { name: 'Delete namespace' })).toHaveCount(0)
 
   // The member sees the namespace and leaves it.
