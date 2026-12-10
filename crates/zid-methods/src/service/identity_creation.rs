@@ -22,15 +22,18 @@ use zid_identity_core::{
 use zid_policy::PolicyEngine;
 use zid_storage::Storage;
 
+use super::credential_removal::oauth_method_type;
 use super::email_tokens::TokenRequest;
 use super::oauth::oauth_link_key;
 use super::oauth_helpers::new_oauth_link;
 use super::oauth_index::{oauth_index_entry, oauth_index_key};
+use super::verification::stage_verification;
 use super::wallet::new_wallet_credential;
 use super::{
     AuthMethodsService, CF_AUTH_CREDENTIALS, CF_OAUTH_LINKS, CF_OAUTH_LINKS_BY_IDENTITY,
     CF_WALLET_CREDENTIALS, CF_WALLET_CREDENTIALS_BY_IDENTITY,
 };
+use crate::credentials::{CredentialRef, VerificationMethod};
 
 use zid_storage::column_families::{
     CF_AUTH_LINKS, CF_AUTH_LINKS_BY_METHOD, CF_PRIMARY_AUTH_METHOD,
@@ -200,6 +203,15 @@ where
         batch.insert(CF_AUTH_CREDENTIALS, &email, &credential)?;
         let link = SignUpLink::primary(AuthMethodType::Email, email, verified);
         stage_auth_link(batch.as_mut(), identity_id, link)?;
+        if verified {
+            let method = CredentialRef::email(email);
+            stage_verification(
+                batch.as_mut(),
+                identity_id,
+                &method,
+                VerificationMethod::EmailLink,
+            )?;
+        }
         commit_sign_up(batch, AuthMethodsError::EmailUnavailable).await?;
 
         info!(identity_id = %identity_id, "Email identity created");
@@ -222,11 +234,7 @@ where
         info!(provider = ?provider, "Creating identity via OAuth");
 
         let method_id = profile.provider_user_id.clone();
-        let auth_method_type = match provider {
-            OAuthProvider::Google => AuthMethodType::OAuthGoogle,
-            OAuthProvider::X => AuthMethodType::OAuthX,
-            OAuthProvider::EpicGames => AuthMethodType::OAuthEpic,
-        };
+        let auth_method_type = oauth_method_type(provider);
         let method_key = format!("{}:{}", auth_method_type.as_str(), method_id);
         if self
             .storage
@@ -249,6 +257,13 @@ where
         )?;
         let auth_link = SignUpLink::primary(auth_method_type, &method_id, true);
         stage_auth_link(batch.as_mut(), identity_id, auth_link)?;
+        let method = CredentialRef::oauth(provider);
+        stage_verification(
+            batch.as_mut(),
+            identity_id,
+            &method,
+            VerificationMethod::OAuth(provider),
+        )?;
         // A concurrent sign-up for the same account fails here, writing nothing.
         commit_sign_up(batch, AuthMethodsError::OAuthAccountLinkedElsewhere).await?;
 
@@ -287,6 +302,13 @@ where
         let auth_method_type = wallet.wallet_type.to_auth_method_type();
         let link = SignUpLink::primary(auth_method_type, &wallet.address, true);
         stage_auth_link(batch.as_mut(), identity_id, link)?;
+        let method = CredentialRef::wallet(&wallet.address);
+        stage_verification(
+            batch.as_mut(),
+            identity_id,
+            &method,
+            VerificationMethod::WalletSignature,
+        )?;
         let linked = AuthMethodsError::Other("Wallet already linked to an identity".to_string());
         commit_sign_up(batch, linked).await?;
         info!("Wallet identity created: {}", identity_id);

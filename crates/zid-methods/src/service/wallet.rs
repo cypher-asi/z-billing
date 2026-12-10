@@ -15,7 +15,9 @@ use zid_storage::column_families::CF_AUTH_LINKS_BY_METHOD;
 use zid_storage::{traits::BatchExt, Storage, StorageError};
 
 use super::identity_status::{ensure_can_sign_in, policy_status};
+use super::verification::stage_verification;
 use super::{AuthMethodsService, CF_WALLET_CREDENTIALS, CF_WALLET_CREDENTIALS_BY_IDENTITY};
+use crate::credentials::{CredentialRef, VerificationMethod};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
 where
@@ -81,9 +83,10 @@ where
         Ok(())
     }
 
-    /// Store the credential and its identity index in one batch, so neither
-    /// exists without the other. Two concurrent links of one wallet cannot
-    /// both succeed: the credential insert is atomic.
+    /// Store the credential, its identity index and the record of the
+    /// signature check in one batch, so neither exists without the other.
+    /// Two concurrent links of one wallet cannot both succeed: the
+    /// credential insert is atomic.
     pub(super) async fn store_wallet_credential(
         &self,
         identity_id: Uuid,
@@ -94,6 +97,9 @@ where
         batch.insert(CF_WALLET_CREDENTIALS, &wallet.address, &credential)?;
         let identity_index_key = wallet_index_key(identity_id, &wallet.address);
         batch.put(CF_WALLET_CREDENTIALS_BY_IDENTITY, &identity_index_key, &())?;
+        let method = CredentialRef::wallet(&wallet.address);
+        let how = VerificationMethod::WalletSignature;
+        stage_verification(batch.as_mut(), identity_id, &method, how)?;
         match batch.commit().await {
             Ok(()) => Ok(()),
             Err(StorageError::AlreadyExists) => Err(AuthMethodsError::Other(

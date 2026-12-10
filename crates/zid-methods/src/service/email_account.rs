@@ -28,7 +28,9 @@ use super::email_tokens::{RedeemableToken, TokenRequest};
 use super::identity_creation::{
     auth_link_key, commit_sign_up, normalize_email, stage_auth_link, SignUpLink,
 };
+use super::verification::stage_verification;
 use super::{AuthMethodsService, CF_AUTH_CREDENTIALS};
+use crate::credentials::{CredentialRef, VerificationMethod};
 
 /// Attempts at a contended compare-and-swap update of a credential.
 const CREDENTIAL_UPDATE_ATTEMPTS: usize = 5;
@@ -134,12 +136,18 @@ where
 
     /// Mark the sign-up address of a legacy unverified account verified.
     async fn verify_sign_up_address(&self, record: &EmailToken) -> Result<Uuid> {
-        self.update_credential(&record.email, record.identity_id, |credential| {
-            credential.email_verified = true;
-        })
-        .await?;
+        let before = self
+            .update_credential(&record.email, record.identity_id, |credential| {
+                credential.email_verified = true;
+            })
+            .await?;
         self.mark_email_link_verified(record.identity_id, &record.email)
             .await?;
+        if !before.email_verified {
+            let method = CredentialRef::email(&record.email);
+            self.record_verification(record.identity_id, &method, VerificationMethod::EmailLink)
+                .await?;
+        }
         Ok(record.identity_id)
     }
 
@@ -227,6 +235,13 @@ where
             };
             stage_auth_link(batch.as_mut(), identity_id, link)?;
         }
+        let method = CredentialRef::email(&record.email);
+        stage_verification(
+            batch.as_mut(),
+            identity_id,
+            &method,
+            VerificationMethod::EmailLink,
+        )?;
         commit_sign_up(batch, AuthMethodsError::EmailUnavailable).await?;
         info!(identity_id = %identity_id, "Email credential attached");
         Ok(())
@@ -250,14 +265,15 @@ where
     }
 
     /// Apply `change` to the credential of `email`, which must belong to
-    /// `identity_id`. Compare-and-swap, so a concurrent password change or
-    /// verification is never overwritten with stale fields.
+    /// `identity_id`, and return the credential as it was before. Compare-
+    /// and-swap, so a concurrent password change or verification is never
+    /// overwritten with stale fields.
     pub(crate) async fn update_credential(
         &self,
         email: &str,
         identity_id: Uuid,
         change: impl Fn(&mut EmailCredential),
-    ) -> Result<()> {
+    ) -> Result<EmailCredential> {
         let key = email.to_string();
         for _ in 0..CREDENTIAL_UPDATE_ATTEMPTS {
             let current: EmailCredential = self
@@ -276,7 +292,7 @@ where
                 .compare_and_swap(CF_AUTH_CREDENTIALS, &key, &current, &updated)
                 .await?;
             if swapped {
-                return Ok(());
+                return Ok(current);
             }
         }
         Err(AuthMethodsError::Other(

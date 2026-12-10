@@ -8,8 +8,8 @@
 //! remove their last listed method.
 //!
 //! Removal deletes the method's records in one batch (credential, identity
-//! index, method claim, and the auth link when it is that method), so the
-//! address or account can be linked again later.
+//! index, method claim, verification record, and the auth link when it is
+//! that method), so the address or account can be linked again later.
 
 use uuid::Uuid;
 use zid_identity_core::{IdentityCore, IdentityTier};
@@ -20,6 +20,7 @@ use zid_storage::{traits::BatchExt, Batch, Storage};
 use super::credentials::{ensure_listed, has_other_verified_method, normalize_reference};
 use super::identity_creation::auth_link_key;
 use super::oauth_index::oauth_index_key;
+use super::verification::stage_verification_removal;
 use super::{
     AuthMethodsService, CF_AUTH_CREDENTIALS, CF_EMAIL_CREDENTIALS_BY_IDENTITY, CF_OAUTH_LINKS,
     CF_OAUTH_LINKS_BY_IDENTITY, CF_WALLET_CREDENTIALS, CF_WALLET_CREDENTIALS_BY_IDENTITY,
@@ -81,6 +82,7 @@ where
                     .await?
             }
         }
+        stage_verification_removal(batch.as_mut(), identity_id, target)?;
         batch.commit().await?;
         Ok(())
     }

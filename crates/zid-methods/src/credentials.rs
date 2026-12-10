@@ -87,8 +87,70 @@ pub struct CredentialInfo {
     /// Whether ownership is proven (email confirmed; wallets and OAuth
     /// accounts are proven when linked)
     pub verified: bool,
+    /// When ownership was proven (unix seconds); `None` when unverified or
+    /// verified before verification times were recorded
+    #[serde(default)]
+    pub verified_at: Option<u64>,
+    /// How ownership was proven; `None` only when unverified
+    #[serde(default)]
+    pub verified_by: Option<VerificationMethod>,
     /// Whether this is the identity's primary method
     pub primary: bool,
+}
+
+/// How ownership of a sign-in method was proven.
+///
+/// Stored with bincode, which records the variant index: add new variants
+/// (such as a passkey) at the end only, never reorder or remove one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerificationMethod {
+    /// A link emailed to the address was opened (or a password reset
+    /// sent to it was completed)
+    EmailLink,
+    /// The wallet signed a server-issued nonce
+    WalletSignature,
+    /// The provider's OAuth callback named the account
+    OAuth(OAuthProvider),
+}
+
+impl VerificationMethod {
+    /// Name in the credentials API: `email_link`, `wallet_signature` or
+    /// `oauth` (the provider is given apart, see [`Self::provider`]).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::EmailLink => "email_link",
+            Self::WalletSignature => "wallet_signature",
+            Self::OAuth(_) => "oauth",
+        }
+    }
+
+    /// The OAuth provider that vouched for the account, if any.
+    pub fn provider(&self) -> Option<OAuthProvider> {
+        match self {
+            Self::OAuth(provider) => Some(*provider),
+            _ => None,
+        }
+    }
+
+    /// The only proof `method` has ever been verified with: for methods
+    /// verified before the proof was recorded.
+    pub fn implied_by(method: &CredentialRef) -> Option<Self> {
+        match method.credential_type {
+            CredentialType::Email => Some(Self::EmailLink),
+            CredentialType::Wallet => Some(Self::WalletSignature),
+            CredentialType::OAuth => OAuthProvider::parse(&method.identifier).map(Self::OAuth),
+        }
+    }
+}
+
+/// Value of `sign_in_verifications`: how and when a method was verified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MethodVerification {
+    /// How ownership was proven
+    pub method: VerificationMethod,
+    /// When (unix seconds)
+    pub verified_at: u64,
 }
 
 impl CredentialInfo {
@@ -147,4 +209,79 @@ impl OAuthProvider {
 
     /// Every provider.
     pub const ALL: [OAuthProvider; 3] = [Self::Google, Self::X, Self::EpicGames];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EVERY_METHOD: [VerificationMethod; 5] = [
+        VerificationMethod::EmailLink,
+        VerificationMethod::WalletSignature,
+        VerificationMethod::OAuth(OAuthProvider::Google),
+        VerificationMethod::OAuth(OAuthProvider::X),
+        VerificationMethod::OAuth(OAuthProvider::EpicGames),
+    ];
+
+    #[test]
+    fn method_verification_round_trips_through_bincode() {
+        for method in EVERY_METHOD {
+            let record = MethodVerification {
+                method,
+                verified_at: 1_750_000_000,
+            };
+            let bytes = bincode::serialize(&record).unwrap();
+            let back: MethodVerification = bincode::deserialize(&bytes).unwrap();
+            assert_eq!(back, record);
+        }
+    }
+
+    /// Stored rows depend on the variant order; reordering must fail here.
+    #[test]
+    fn method_verification_layout_is_pinned() {
+        let record = MethodVerification {
+            method: VerificationMethod::OAuth(OAuthProvider::X),
+            verified_at: 7,
+        };
+        let expected = [2, 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(bincode::serialize(&record).unwrap(), expected);
+        let email: VerificationMethod = bincode::deserialize(&[0, 0, 0, 0]).unwrap();
+        assert_eq!(email, VerificationMethod::EmailLink);
+        let wallet: VerificationMethod = bincode::deserialize(&[1, 0, 0, 0]).unwrap();
+        assert_eq!(wallet, VerificationMethod::WalletSignature);
+    }
+
+    #[test]
+    fn each_kind_implies_its_only_proof() {
+        let cases = [
+            (CredentialRef::email("a@example.com"), "email_link", None),
+            (CredentialRef::wallet("0xabc"), "wallet_signature", None),
+            (
+                CredentialRef::oauth(OAuthProvider::EpicGames),
+                "oauth",
+                Some(OAuthProvider::EpicGames),
+            ),
+        ];
+        for (method, name, provider) in cases {
+            let implied = VerificationMethod::implied_by(&method).unwrap();
+            assert_eq!(implied.as_str(), name, "{method:?}");
+            assert_eq!(implied.provider(), provider, "{method:?}");
+        }
+        let unknown = CredentialRef {
+            credential_type: CredentialType::OAuth,
+            identifier: "myspace".to_string(),
+        };
+        assert_eq!(VerificationMethod::implied_by(&unknown), None);
+    }
+
+    /// JSON written before the verification fields existed still reads.
+    #[test]
+    fn credential_info_without_verification_fields_deserializes() {
+        let old = r#"{"credential_type":"wallet","identifier":"0xabc",
+            "created_at":1,"last_used_at":null,"verified":true,"primary":false}"#;
+        let info: CredentialInfo = serde_json::from_str(old).unwrap();
+        assert!(info.verified);
+        assert_eq!(info.verified_at, None);
+        assert_eq!(info.verified_by, None);
+    }
 }

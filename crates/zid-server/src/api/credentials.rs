@@ -7,7 +7,7 @@ use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use zid_methods::{
-    AuthMethods, CredentialRef, CredentialType, EmailRegisterFinishRequest,
+    AuthMethods, CredentialInfo, CredentialRef, CredentialType, EmailRegisterFinishRequest,
     EmailRegisterInitRequest, WalletNoncePurpose,
 };
 
@@ -234,8 +234,37 @@ pub struct CredentialRecord {
     pub method_id: String,
     pub primary: bool,
     pub verified: bool,
+    /// When ownership was proven (RFC 3339); `null` when unverified or
+    /// verified before verification times were recorded
+    pub verified_at: Option<String>,
+    /// How ownership was proven: `email_link`, `wallet_signature` or
+    /// `oauth`; `null` only when unverified
+    pub verification_method: Option<&'static str>,
+    /// Provider (`google`, `x`, `epic`) when `verification_method` is
+    /// `oauth`, else `null`
+    pub verification_provider: Option<&'static str>,
     pub created_at: String,
     pub last_used_at: Option<String>,
+}
+
+impl From<CredentialInfo> for CredentialRecord {
+    fn from(c: CredentialInfo) -> Self {
+        let rfc3339 = |at: u64| format_timestamp_rfc3339(at).ok();
+        Self {
+            method_type: c.credential_type.as_str().to_string(),
+            method_id: c.identifier,
+            primary: c.primary,
+            verified: c.verified,
+            verified_at: c.verified_at.and_then(rfc3339),
+            verification_method: c.verified_by.map(|how| how.as_str()),
+            verification_provider: c
+                .verified_by
+                .and_then(|how| how.provider())
+                .map(|provider| provider.api_name()),
+            created_at: rfc3339(c.created_at).unwrap_or_default(),
+            last_used_at: c.last_used_at.and_then(rfc3339),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -256,22 +285,8 @@ pub async fn list_credentials(
         .await
         .map_err(|e| map_service_error(anyhow::anyhow!(e)))?;
 
-    let records = creds
-        .into_iter()
-        .map(|c| CredentialRecord {
-            method_type: c.credential_type.as_str().to_string(),
-            method_id: c.identifier,
-            primary: c.primary,
-            verified: c.verified,
-            created_at: format_timestamp_rfc3339(c.created_at).unwrap_or_default(),
-            last_used_at: c
-                .last_used_at
-                .and_then(|at| format_timestamp_rfc3339(at).ok()),
-        })
-        .collect();
-
     Ok(Json(CredentialListResponse {
-        credentials: records,
+        credentials: creds.into_iter().map(CredentialRecord::from).collect(),
     }))
 }
 

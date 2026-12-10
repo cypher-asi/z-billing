@@ -27,7 +27,8 @@ pub mod wallet_auth;
 
 // Re-exports
 pub use credentials::{
-    CredentialInfo, CredentialRef, CredentialType, OAuthIdentityIndex, SignInSettings,
+    CredentialInfo, CredentialRef, CredentialType, MethodVerification, OAuthIdentityIndex,
+    SignInSettings, VerificationMethod,
 };
 pub use email_token::{EmailTokenPurpose, IssuedEmailToken};
 pub use errors::{AuthMethodsError, Result};

@@ -22,7 +22,7 @@ use super::{
     AuthMethodsService, CF_AUTH_CREDENTIALS, CF_WALLET_CREDENTIALS,
     CF_WALLET_CREDENTIALS_BY_IDENTITY,
 };
-use crate::credentials::{CredentialInfo, CredentialRef, CredentialType};
+use crate::credentials::{CredentialInfo, CredentialRef, CredentialType, VerificationMethod};
 use crate::{errors::*, types::*};
 
 impl<I, P, S> AuthMethodsService<I, P, S>
@@ -31,7 +31,8 @@ where
     P: PolicyEngine,
     S: Storage,
 {
-    /// Every sign-in method of `identity_id`, oldest first, primary marked.
+    /// Every sign-in method of `identity_id`, oldest first, primary marked,
+    /// verified ones with how and when (see `verification`).
     pub async fn list_sign_in_methods(&self, identity_id: Uuid) -> Result<Vec<CredentialInfo>> {
         let mut methods = self.sign_in_methods(identity_id).await?;
         if let Some(primary) = self.primary_method(identity_id, &methods).await? {
@@ -39,7 +40,27 @@ where
                 method.primary = method.reference() == primary;
             }
         }
+        self.fill_verifications(identity_id, &mut methods).await?;
         Ok(methods)
+    }
+
+    /// Set how and when each verified method was verified: the recorded
+    /// row, else (verified by an earlier release) an unknown time and the
+    /// proof the method's kind implies.
+    async fn fill_verifications(
+        &self,
+        identity_id: Uuid,
+        methods: &mut [CredentialInfo],
+    ) -> Result<()> {
+        for method in methods.iter_mut().filter(|m| m.verified) {
+            let reference = method.reference();
+            let recorded = self.verification_of(identity_id, &reference).await?;
+            method.verified_at = recorded.map(|r| r.verified_at);
+            method.verified_by = recorded
+                .map(|r| r.method)
+                .or_else(|| VerificationMethod::implied_by(&reference));
+        }
+        Ok(())
     }
 
     /// Make `target` the primary method of `identity_id`. Only a verified
@@ -253,6 +274,8 @@ fn method_info(
         created_at,
         last_used_at,
         verified,
+        verified_at: None,
+        verified_by: None,
         primary: false,
     }
 }

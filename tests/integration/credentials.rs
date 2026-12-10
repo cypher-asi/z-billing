@@ -108,6 +108,34 @@ fn entry(kind: &str, id: &str, primary: bool) -> (String, String, bool) {
     (kind.to_string(), id.to_string(), primary)
 }
 
+/// (method_id, verification_method, verification_provider) of every listed
+/// method, after checking each `verified_at` is an RFC 3339 time.
+async fn verifications(api: &Api, session: &str) -> TestResult<Vec<(String, Value, Value)>> {
+    let (status, body) = api.get("/v1/credentials", Some(session)).await;
+    if status != StatusCode::OK {
+        return Err(format!("GET /v1/credentials returned {status}: {body}").into());
+    }
+    let mut found = Vec::new();
+    for c in body["credentials"]
+        .as_array()
+        .ok_or("no credentials array")?
+    {
+        let at = c["verified_at"].as_str().ok_or("verified_at missing")?;
+        chrono::DateTime::parse_from_rfc3339(at)?;
+        let id = c["method_id"].as_str().unwrap_or_default().to_string();
+        found.push((
+            id,
+            c["verification_method"].clone(),
+            c["verification_provider"].clone(),
+        ));
+    }
+    Ok(found)
+}
+
+fn verified_by(id: &str, how: &str) -> (String, Value, Value) {
+    (id.to_string(), json!(how), Value::Null)
+}
+
 async fn delete(api: &Api, session: &str, kind: &str, id: &str) -> (StatusCode, Value) {
     let url = format!("{}/v1/credentials/{kind}/{id}", api.base);
     let response = api
@@ -251,5 +279,36 @@ async fn self_custody_identity_may_remove_its_only_email() -> TestResult {
     let (status, _) = delete(&api, &session, "email", "keys@example.com").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(listed(&api, &session).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_method_lists_how_and_when_it_was_verified() -> TestResult {
+    let (api, captured) = Api::start_capturing().await?;
+    let session = verified_account(&api, "proof@example.com").await?;
+    attach_email(&api, &captured, &session, "added@example.com").await?;
+    let wallet = TestWallet::new(43);
+    let link = ("/v1/credentials/wallet/nonce", "/v1/credentials/wallet");
+    wallet.prove(&api, link.0, link.1, Some(&session)).await?;
+    assert_eq!(
+        verifications(&api, &session).await?,
+        vec![
+            verified_by("proof@example.com", "email_link"),
+            verified_by("added@example.com", "email_link"),
+            verified_by(&wallet.address, "wallet_signature"),
+        ]
+    );
+
+    let signer = TestWallet::new(44);
+    let sign_up = (
+        "/v1/identity/wallet/challenge",
+        "/v1/identity/wallet/verify",
+    );
+    let created = signer.prove(&api, sign_up.0, sign_up.1, None).await?;
+    let session = field(&created, "access_token")?;
+    assert_eq!(
+        verifications(&api, session).await?,
+        vec![verified_by(&signer.address, "wallet_signature")]
+    );
     Ok(())
 }
