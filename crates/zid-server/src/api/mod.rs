@@ -14,5 +14,6 @@ pub mod machines;
 pub mod namespace_invites;
 pub mod namespaces;
 pub mod oauth_providers;
+pub mod profile;
 pub mod sessions;
 pub mod wallet_proof;

@@ -196,6 +196,43 @@ The request conflicts with the current state of a resource.
 
 ---
 
+### PAYLOAD_TOO_LARGE
+
+**HTTP Status:** `413 Payload Too Large`
+
+The request body is over the route's size limit.
+
+**Common Causes:**
+
+| Cause | Example Message |
+|-------|-----------------|
+| Avatar over 2 MiB | `"The avatar image is too large (max 2097152 bytes)"` |
+
+**Troubleshooting:**
+
+1. Resize or recompress the image before uploading
+
+---
+
+### UNSUPPORTED_MEDIA_TYPE
+
+**HTTP Status:** `415 Unsupported Media Type`
+
+The request body is not of a type the route accepts. The type is read from the bytes, not from the `Content-Type` header.
+
+**Common Causes:**
+
+| Cause | Example Message |
+|-------|-----------------|
+| Avatar not PNG, JPEG, WebP or GIF | `"The avatar must be a PNG, JPEG, WebP or GIF image"` |
+
+**Troubleshooting:**
+
+1. Send the image file itself as the body, not JSON or multipart form data
+2. Convert SVG, HEIC and other formats to PNG, JPEG, WebP or GIF
+
+---
+
 ### RATE_LIMITED
 
 **HTTP Status:** `429 Too Many Requests`
@@ -391,6 +428,8 @@ An unexpected server error occurred.
 | `403` | `FORBIDDEN`, `IDENTITY_FROZEN`, `MACHINE_REVOKED` | Permission denied |
 | `404` | `NOT_FOUND` | Resource not found |
 | `409` | `CONFLICT` | Resource conflict |
+| `413` | `PAYLOAD_TOO_LARGE` | Request body too large |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | Request body of an unaccepted type |
 | `429` | `RATE_LIMITED` | Too many requests |
 | `500` | `INTERNAL_ERROR` | Server error |
 | `503` | - | Service unavailable (readiness check) |

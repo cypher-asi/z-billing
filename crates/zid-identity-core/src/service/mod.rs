@@ -8,6 +8,7 @@ mod managed_key_store;
 mod namespace;
 mod namespace_invites;
 mod namespace_members;
+mod profile;
 mod recovery;
 mod revocation;
 mod upgrade;
@@ -20,6 +21,8 @@ mod namespace_invite_tests;
 mod namespace_member_tests;
 #[cfg(test)]
 mod namespace_tests;
+#[cfg(test)]
+mod profile_tests;
 #[cfg(test)]
 mod revocation_tests;
 #[cfg(test)]

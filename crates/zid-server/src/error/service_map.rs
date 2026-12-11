@@ -6,7 +6,7 @@
 //! A variant not listed answers 500 with a generic message.
 
 use zid_crypto::CryptoError;
-use zid_identity_core::IdentityCoreError;
+use zid_identity_core::{IdentityCoreError, ProfileError};
 use zid_methods::AuthMethodsError;
 use zid_policy::PolicyError;
 use zid_sessions::SessionError;
@@ -202,10 +202,23 @@ fn identity_core(error: &IdentityCoreError) -> Option<ApiError> {
         E::Policy(inner) => policy(inner),
         E::Crypto(inner) => crypto(inner),
         E::PolicyDenied(reason) => Some(policy_refusal(reason)),
+        E::Profile(inner) => Some(profile(inner)),
         E::Other(message) => other_message(message),
         _ => identity_state(error)
             .or_else(|| ceremony(error))
             .or_else(|| namespace(error)),
+    }
+}
+
+/// Profile refusals carry fixed messages (field name and limit, never the
+/// input), so their text is the answer.
+fn profile(error: &ProfileError) -> ApiError {
+    match error {
+        ProfileError::AvatarTooLarge { .. } => ApiError::PayloadTooLarge(error.to_string()),
+        ProfileError::UnsupportedImage => ApiError::UnsupportedMediaType(error.to_string()),
+        ProfileError::TooLong { .. }
+        | ProfileError::ControlCharacters { .. }
+        | ProfileError::EmptyAvatar => ApiError::InvalidRequest(error.to_string()),
     }
 }
 
