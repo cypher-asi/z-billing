@@ -118,6 +118,7 @@ pub fn create_router(state: AppState) -> Router {
     Router::new()
         .merge(crate::handlers::operator::routes(&state))
         .merge(crate::handlers::operator_session::routes())
+        .merge(crate::handlers::operator_sign_in::routes())
         .merge(crate::handlers::operator_console::routes())
         .merge(crate::handlers::catalog::routes())
         .merge(crate::handlers::stripe_test::routes(&state))

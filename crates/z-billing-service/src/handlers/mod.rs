@@ -8,6 +8,7 @@ pub mod health;
 pub(crate) mod operator;
 pub(crate) mod operator_console;
 pub(crate) mod operator_session;
+pub(crate) mod operator_sign_in;
 pub(crate) mod stripe_test;
 pub mod subscriptions;
 pub mod usage;

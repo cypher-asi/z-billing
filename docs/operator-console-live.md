@@ -38,6 +38,9 @@ picks an account, amount or price.
 | `GET /operator/api/session` | Is the caller an operator? `{"mode":"live",...}` |
 | `POST /operator/api/session` | Exchanges `Authorization: Bearer <token>` for the console cookie (below) |
 | `DELETE /operator/api/session` | Clears the console cookie (sign out) |
+| `GET /operator/api/sign-in` | `{"redirect":true\|false}`: is the redirect sign-in configured? No session needed |
+| `GET /operator/api/sign-in/start` | Starts the redirect sign-in (PKCE): `303` to zauth, or to `/operator?sign_in=unavailable` |
+| `GET /operator/api/sign-in/callback` | zauth returns here; on success sets the console cookie, `303 /operator`; otherwise `303 /operator?sign_in=<reason>` |
 | `GET /operator/api/workflows` | The live catalog: `[{id,title,category,kind,description,evidence,routes}]` |
 | `POST /operator/api/actions/:id` | Runs one workflow. Body exactly `{"confirm":false}` (read) or `{"confirm":true}` (write), `Content-Type: application/json` |
 
@@ -136,13 +139,12 @@ What the zero sign in side has to provide:
 2. Tokens whose `aud` contains `AUTH_AUDIENCE` (`z-billing` by default), not
    `zero-vault`.
 3. A way for an operator to get such a token: today, from zauth's login
-   response. For a seamless flow, zauth needs a hand-off to zpay.zero.tech
-   (see [operator-sign-in.md](operator-sign-in.md#what-zauth-needs-for-cross-site-sign-in)):
-   either a redirect to a page that posts the token to
-   `POST https://zpay.zero.tech/operator/api/session` as a bearer header, or
-   one that leaves `zid.session` in zpay.zero.tech's localStorage. Don't also
-   set an `access_token` cookie: two `access_token` cookies count as not
-   signed in.
+   response (pasted into the form). For a seamless flow, zauth adds the
+   redirect sign-in: the `zpay-operator` client, `/oauth/authorize` and
+   `POST /v1/oauth/token`, returning only to
+   `https://zpay.zero.tech/operator/api/sign-in/callback`
+   ([operator-sign-in.md](operator-sign-in.md#cross-site-sign-in-the-redirect-flow)).
+   No shared `.zero.tech` cookie and no CORS change are used.
 
 ## Settings
 
@@ -150,6 +152,7 @@ What the zero sign in side has to provide:
 |---|---|---|
 | `OPERATOR_IDENTITY_IDS` | Any operator access | Everyone gets 403 |
 | `AUTH_BASE_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE` | Verifying tokens | 401 or 503; the console stays locked |
+| `ZERO_SIGN_IN_AUTHORIZE_URL`, `ZERO_SIGN_IN_CLIENT_ID`, `ZERO_SIGN_IN_REDIRECT_URI` (`ZERO_SIGN_IN_TOKEN_URL` optional) | The redirect sign-in | Off: the token form only |
 | `STRIPE_API_KEY` (live key) | All live writes | 503 `live_stripe_unavailable` |
 | `STRIPE_WEBHOOK_SECRET` | All live writes (settlement) | 503 `webhook_unavailable` |
 | `STRIPE_PRICE_PRO` (live USD 20 monthly) | `live-pro-subscription` | 503 `price_unavailable` |

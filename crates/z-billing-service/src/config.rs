@@ -5,6 +5,7 @@ use std::path::Path;
 use z_billing_core::PricingConfig;
 
 use crate::operator_access::OperatorGrants;
+use crate::sign_in_redirect::RedirectSignInConfig;
 
 /// Service configuration loaded from environment variables.
 #[derive(Debug, Clone)]
@@ -27,6 +28,8 @@ pub struct ServiceConfig {
 
     /// zero sign in identities granted operator access, from `OPERATOR_IDENTITY_IDS`.
     pub operator_grants: OperatorGrants,
+    /// zero sign in redirect flow from `ZERO_SIGN_IN_*`; `None` leaves it off.
+    pub zero_sign_in_redirect: Option<RedirectSignInConfig>,
 
     /// Shared secret for HS256 token validation (same as aura-network/zOS).
     pub auth_cookie_secret: Option<String>,
@@ -140,6 +143,7 @@ impl ServiceConfig {
             operator_grants: OperatorGrants::from_env_value(
                 std::env::var("OPERATOR_IDENTITY_IDS").ok().as_deref(),
             ),
+            zero_sign_in_redirect: RedirectSignInConfig::from_env(&auth_base_url_from_env()),
             auth_cookie_secret: std::env::var("AUTH_COOKIE_SECRET")
                 .ok()
                 .filter(|s| !s.is_empty()),
@@ -284,6 +288,11 @@ pub fn is_exact_origin(value: &str) -> bool {
     })
 }
 
+/// `AUTH_BASE_URL`, or zauth's default issuer when unset.
+fn auth_base_url_from_env() -> String {
+    std::env::var("AUTH_BASE_URL").unwrap_or_else(|_| "https://zid.zero.tech".into())
+}
+
 /// Return the preferred value, or the fallback when the preferred one is
 /// unset or empty. An empty value counts as unset for both.
 fn first_non_empty(preferred: Option<String>, fallback: Option<String>) -> Option<String> {
@@ -386,6 +395,7 @@ impl Default for ServiceConfig {
             auth_audience: "z-billing".into(),
             auth_issuer: None,
             operator_grants: OperatorGrants::default(),
+            zero_sign_in_redirect: None,
             auth_cookie_secret: None,
             service_api_key: None,
             payments_internal_token: None,

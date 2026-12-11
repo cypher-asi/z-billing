@@ -48,6 +48,16 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
 /// Name, path and flags of the console's session cookie.
 const COOKIE_TAIL: &str = "Path=/operator; HttpOnly; Secure; SameSite=Strict";
 
+/// The console's `access_token` cookie for a verified `token` that expires in
+/// `max_age` seconds. `None` when the token cannot be a header value. Shared
+/// with the redirect sign in callback so both paths set the same cookie.
+pub(crate) fn console_cookie(token: &str, max_age: u64) -> Option<HeaderValue> {
+    HeaderValue::from_str(&format!(
+        "access_token={token}; Max-Age={max_age}; {COOKIE_TAIL}"
+    ))
+    .ok()
+}
+
 async fn session(operator: Operator) -> Response {
     authorized(operator)
 }
@@ -66,7 +76,7 @@ async fn sign_in(headers: HeaderMap, operator: Result<Operator, OperatorRejectio
         return OperatorRejection::NotSignedIn.into_response();
     };
     let max_age = operator.expires_at.saturating_sub(unix_now());
-    let Ok(cookie) = HeaderValue::from_str(&format!("access_token={token}; Max-Age={max_age}; {COOKIE_TAIL}")) else {
+    let Some(cookie) = console_cookie(token, max_age) else {
         return OperatorRejection::NotSignedIn.into_response();
     };
     let mut response = authorized(operator);

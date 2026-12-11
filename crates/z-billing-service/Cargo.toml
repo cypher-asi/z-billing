@@ -57,6 +57,11 @@ sha2 = "0.10"
 hmac = "0.12"
 hex = "0.4"
 
+# Sign-in redirect flow: PKCE secrets need the OS CSPRNG and base64url.
+# Both are already in the workspace lockfile (via reqwest/rustls and sqlx).
+base64 = "0.22"
+getrandom = "0.2"
+
 [dev-dependencies]
 wiremock.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
