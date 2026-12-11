@@ -59,6 +59,10 @@ zeroize.workspace = true
 # features as zid-methods, so the hosted image builds no second TLS stack.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
+# Parsing the urlencoded OAuth authorize query and token form, rejecting
+# repeated parameters (already in the tree through reqwest/url)
+form_urlencoded = "1"
+
 # Validation
 validator.workspace = true
 zxcvbn.workspace = true

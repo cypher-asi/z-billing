@@ -139,19 +139,22 @@ impl AppState {
             .with_wallet_auth_config(config.wallet_auth.clone()),
         );
 
-        let session_service = Arc::new(SessionService::with_event_publisher(
-            storage.clone(),
-            identity_service.clone(),
-            Arc::new(SessionEventBridge::new(
-                integrations_service.clone(),
+        let session_service = Arc::new(
+            SessionService::with_event_publisher(
                 storage.clone(),
-            )),
-            *keys.token_signing_key()?,
-            config.jwt_issuer.clone(),
-            vec![config.jwt_audience.clone()],
-            config.access_token_expiry,
-            config.refresh_token_expiry,
-        ));
+                identity_service.clone(),
+                Arc::new(SessionEventBridge::new(
+                    integrations_service.clone(),
+                    storage.clone(),
+                )),
+                *keys.token_signing_key()?,
+                config.jwt_issuer.clone(),
+                vec![config.jwt_audience.clone()],
+                config.access_token_expiry,
+                config.refresh_token_expiry,
+            )
+            .with_client_audiences(config.oauth_clients.audiences()),
+        );
         session_service.initialize().await?;
 
         let mailer = crate::email::Mailer::from_config(&config.email)

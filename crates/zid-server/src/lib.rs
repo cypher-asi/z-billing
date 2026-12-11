@@ -1,6 +1,7 @@
 pub mod config;
 pub mod deployment;
 pub mod email;
+pub mod oauth_clients;
 pub mod state;
 pub mod web_app;
 
@@ -188,6 +189,16 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/v1/auth/oauth/:provider/callback",
             post(api::auth::oauth_complete),
         )
+        // zauth as an authorization server for registered apps (zpay)
+        .route(
+            "/v1/oauth/authorize/check",
+            get(api::oauth_server::authorize_check),
+        )
+        .route(
+            "/v1/oauth/authorize",
+            post(api::oauth_server::authorize_approve),
+        )
+        .route("/v1/oauth/token", post(api::oauth_server::token))
         // Email verification, password reset and change
         .route(
             "/v1/auth/email/verify",
@@ -427,6 +438,7 @@ pub fn embedded_config(
         deployment: deployment::DeploymentConfig::self_hosted(),
         wallet_auth: zid_methods::WalletAuthConfig::default(),
         email: email::EmailConfig::log(),
+        oauth_clients: oauth_clients::OAuthClients::zero_tech_defaults(),
     }
 }
 

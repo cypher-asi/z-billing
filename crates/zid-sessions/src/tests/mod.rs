@@ -1,5 +1,6 @@
 //! Session service tests.
 
+mod authorization_codes;
 mod helpers;
 mod identity_status;
 mod jwt;

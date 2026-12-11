@@ -96,8 +96,12 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         Ok(refresh_token)
     }
 
-    /// Verify JWT token
-    pub(super) async fn verify_jwt_internal(&self, token: &str) -> Result<TokenClaims> {
+    /// Verify a JWT whose `aud` holds one of `audiences`.
+    pub(super) async fn verify_jwt_internal(
+        &self,
+        token: &str,
+        audiences: &[String],
+    ) -> Result<TokenClaims> {
         // Step 1: Parse header WITHOUT verification
         let header = jsonwebtoken::decode_header(token)?;
 
@@ -117,7 +121,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         // Step 5: Configure strict validation
         let mut validation = Validation::new(Algorithm::EdDSA);
         validation.set_issuer(&[&self.issuer]);
-        validation.set_audience(&self.default_audience);
+        validation.set_audience(audiences);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         validation.validate_exp = true;
         validation.validate_nbf = true;
@@ -129,6 +133,25 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         let token_data = decode::<TokenClaims>(token, &decoding_key, &validation)?;
 
         Ok(token_data.claims)
+    }
+
+    /// Sign a token for a registered client: `aud` is `audience` alone, it
+    /// carries no capabilities or scope, and it rides on `session` (same
+    /// `session_id`), so revoking the session ends it.
+    pub(super) async fn issue_client_token(
+        &self,
+        session: &Session,
+        audience: &str,
+        ttl: u64,
+    ) -> Result<String> {
+        let machine = self
+            .identity_core
+            .get_machine_key(session.machine_id)
+            .await?;
+        let mut claims = self.build_token_claims(session, Vec::new(), Vec::new(), machine.epoch);
+        claims.aud = vec![audience.to_string()];
+        claims.exp = claims.iat + ttl;
+        self.sign_jwt_with_key(&claims).await
     }
 
     fn build_token_claims(

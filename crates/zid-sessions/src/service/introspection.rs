@@ -8,14 +8,36 @@ use zid_storage::Storage;
 use super::{base64_url_encode, keyring::kid_for_epoch, SessionService};
 
 impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
-    /// Introspect a token and return its status and claims
+    /// Introspect a token of the default audience and return its status
+    /// and claims. Tokens of registered client audiences are inactive here.
     pub(crate) async fn introspect_token_internal(
         &self,
         token: String,
         audience: Option<String>,
     ) -> Result<TokenIntrospection> {
+        let audiences = self.default_audience.clone();
+        self.introspect_for_audiences(token, audience, &audiences)
+            .await
+    }
+
+    /// Introspect a token of the default audience or of any registered
+    /// client audience (a `z-billing` token issued through
+    /// `/v1/oauth/token`). Only for callers that need nothing but the
+    /// session's status, such as `/v1/auth/introspect`.
+    pub async fn introspect_token_any_audience(&self, token: String) -> Result<TokenIntrospection> {
+        let mut audiences = self.default_audience.clone();
+        audiences.extend(self.client_audiences.iter().cloned());
+        self.introspect_for_audiences(token, None, &audiences).await
+    }
+
+    async fn introspect_for_audiences(
+        &self,
+        token: String,
+        audience: Option<String>,
+        audiences: &[String],
+    ) -> Result<TokenIntrospection> {
         // Verify JWT signature
-        let claims = match self.verify_jwt_internal(&token).await {
+        let claims = match self.verify_jwt_internal(&token, audiences).await {
             Ok(claims) => claims,
             Err(_) => {
                 return Ok(build_inactive_introspection());

@@ -73,6 +73,9 @@ pub struct Config {
 
     /// Email provider and link base for verification and reset emails
     pub email: crate::email::EmailConfig,
+
+    /// Apps that may use `/oauth/authorize` (`OAUTH_CLIENTS`)
+    pub oauth_clients: crate::oauth_clients::OAuthClients,
 }
 
 impl std::fmt::Debug for Config {
@@ -95,6 +98,7 @@ impl std::fmt::Debug for Config {
             deployment,
             wallet_auth,
             email,
+            oauth_clients,
         } = self;
         f.debug_struct("Config")
             .field("bind_address", bind_address)
@@ -112,6 +116,7 @@ impl std::fmt::Debug for Config {
             .field("deployment", deployment)
             .field("wallet_auth", wallet_auth)
             .field("email", email)
+            .field("oauth_clients", oauth_clients)
             .finish()
     }
 }
@@ -168,6 +173,7 @@ impl Config {
         let (oauth_google, oauth_x, oauth_epic) = Self::load_oauth_configs();
         let cors_allowed_origins = Self::load_cors_allowed_origins();
         let trusted_proxies = Self::load_trusted_proxies();
+        let oauth_clients = crate::oauth_clients::OAuthClients::from_env(&jwt_audience)?;
 
         Ok(Config {
             bind_address,
@@ -188,6 +194,7 @@ impl Config {
                 |name| std::env::var(name).ok(),
                 run_mode == RunMode::Dev,
             )?,
+            oauth_clients,
         })
     }
 

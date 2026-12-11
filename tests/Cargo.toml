@@ -157,3 +157,8 @@ harness = true
 name = "profile"
 path = "integration/profile.rs"
 harness = true
+
+[[test]]
+name = "oauth_authorize"
+path = "integration/oauth_authorize.rs"
+harness = true

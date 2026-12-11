@@ -89,6 +89,56 @@ pub struct SessionTokens {
     pub token_type: String, // "Bearer"
 }
 
+/// An OAuth authorization code waiting to be exchanged, stored under the
+/// hex SHA-256 of the code (the code itself is never stored).
+///
+/// It is bound to everything the authorize request named, so the token
+/// request must repeat the same client and redirect URI and prove PKCE.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthorizationCodeRecord {
+    /// Registered client the code was issued to.
+    pub client_id: String,
+    /// The exact redirect URI the code was sent to.
+    pub redirect_uri: String,
+    /// `BASE64URL(SHA256(code_verifier))` from the authorize request (S256).
+    pub code_challenge: String,
+    /// Audience of the token the code is exchanged for.
+    pub audience: String,
+    /// The zauth session that approved the request; the token rides on it.
+    pub session_id: Uuid,
+    /// The identity of that session.
+    pub identity_id: Uuid,
+    pub created_at: u64,
+    pub expires_at: u64,
+}
+
+/// What an authorize request binds a new code to.
+#[derive(Debug, Clone)]
+pub struct NewAuthorizationCode {
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub code_challenge: String,
+    pub audience: String,
+    pub session_id: Uuid,
+}
+
+/// The parameters of a token request (`grant_type=authorization_code`).
+#[derive(Debug, Clone, Copy)]
+pub struct CodeExchange<'a> {
+    pub code: &'a str,
+    pub client_id: &'a str,
+    pub redirect_uri: &'a str,
+    pub code_verifier: &'a str,
+}
+
+/// An access token issued to a registered client: no refresh token.
+#[derive(Debug, Clone)]
+pub struct ClientAccessToken {
+    pub access_token: String,
+    /// Seconds until the token expires.
+    pub expires_in: u64,
+}
+
 /// JWKS response for public key distribution
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JwksResponse {

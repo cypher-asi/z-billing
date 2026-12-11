@@ -7,6 +7,7 @@ import { Join } from '@/pages/Join'
 import { NamespaceDetail } from '@/pages/NamespaceDetail'
 import { Namespaces } from '@/pages/Namespaces'
 import { NotFound } from '@/pages/NotFound'
+import { OAuthAuthorize } from '@/pages/OAuthAuthorize'
 import { OAuthCallback } from '@/pages/OAuthCallback'
 import { Recover } from '@/pages/Recover'
 import { ResetPassword } from '@/pages/ResetPassword'
@@ -34,6 +35,7 @@ export function App() {
             <Route path="/verify-email" element={<VerifyEmail />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/reset-password" element={<ResetPassword />} />
+            <Route path="/oauth/authorize" element={<OAuthAuthorize />} />
             <Route path="/oauth/:provider/callback" element={<OAuthCallback />} />
             <Route
               path="/account"

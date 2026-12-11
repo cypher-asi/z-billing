@@ -87,45 +87,83 @@ impl FromRequestParts<Arc<AppState>> for AuthenticatedUser {
         parts: &mut Parts,
         state: &Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
-        // Extract Authorization header
-        let auth_header = parts
-            .headers
-            .get("Authorization")
-            .and_then(|h| h.to_str().ok())
-            .ok_or(ApiError::Unauthorized)?;
-
-        // Parse Bearer token
-        let token = auth_header
-            .strip_prefix("Bearer ")
-            .ok_or(ApiError::Unauthorized)?;
-
-        // CRITICAL: Use session service to properly verify JWT signature
+        let token = bearer_token(parts)?;
+        // CRITICAL: Use session service to properly verify JWT signature.
+        // Only the server's own audience: tokens issued to registered OAuth
+        // clients (e.g. `z-billing`) are refused here.
         let introspection = state
             .session_service
             .introspect_token(token.to_string(), None)
-            .await
-            .map_err(|e| {
-                tracing::warn!("Token introspection failed: {}", e);
-                ApiError::Unauthorized
-            })?;
-
-        // Check if token is active
-        if !introspection.active {
-            tracing::warn!("Token is not active");
-            return Err(ApiError::Unauthorized);
-        }
-
-        // Convert introspection to claims format
-        // Note: Revocation epoch validation already performed in introspect_token
-        let claims = JwtClaims {
-            sub: introspection.identity_id.to_string(),
-            machine_id: introspection.machine_id,
-            session_id: introspection.session_id,
-        };
-
-        check_identity_limit(state, introspection.identity_id).await?;
-        Ok(AuthenticatedUser { claims })
+            .await;
+        authenticated(state, introspection).await
     }
+}
+
+/// Like [`AuthenticatedUser`], but also accepts a token issued to a
+/// registered OAuth client (audience such as `z-billing`). Only for
+/// `/v1/auth/introspect`, so such a client can ask whether its own token's
+/// session is still active; every other route takes [`AuthenticatedUser`]
+/// and refuses client tokens.
+pub struct IntrospectionCaller {
+    pub claims: JwtClaims,
+}
+
+#[async_trait]
+impl FromRequestParts<Arc<AppState>> for IntrospectionCaller {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, Self::Rejection> {
+        let token = bearer_token(parts)?;
+        let introspection = state
+            .session_service
+            .introspect_token_any_audience(token.to_string())
+            .await;
+        let user = authenticated(state, introspection).await?;
+        Ok(IntrospectionCaller {
+            claims: user.claims,
+        })
+    }
+}
+
+/// The token of `Authorization: Bearer <token>`.
+fn bearer_token(parts: &Parts) -> Result<&str, ApiError> {
+    parts
+        .headers
+        .get("Authorization")
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .ok_or(ApiError::Unauthorized)
+}
+
+/// The caller of an introspected bearer token, if it is active.
+async fn authenticated(
+    state: &AppState,
+    introspection: zid_sessions::Result<zid_sessions::TokenIntrospection>,
+) -> Result<AuthenticatedUser, ApiError> {
+    let introspection = introspection.map_err(|e| {
+        tracing::warn!("Token introspection failed: {}", e);
+        ApiError::Unauthorized
+    })?;
+
+    // Check if token is active
+    if !introspection.active {
+        tracing::warn!("Token is not active");
+        return Err(ApiError::Unauthorized);
+    }
+
+    // Convert introspection to claims format
+    // Note: Revocation epoch validation already performed in introspect_token
+    let claims = JwtClaims {
+        sub: introspection.identity_id.to_string(),
+        machine_id: introspection.machine_id,
+        session_id: introspection.session_id,
+    };
+
+    check_identity_limit(state, introspection.identity_id).await?;
+    Ok(AuthenticatedUser { claims })
 }
 
 /// Count the request against the identity's global request limit (one

@@ -6,7 +6,7 @@ use zid_sessions::SessionManager;
 
 use crate::{
     error::{ApiError, MapServiceErr},
-    extractors::AuthenticatedUser,
+    extractors::{AuthenticatedUser, IntrospectionCaller},
     state::AppState,
 };
 
@@ -147,15 +147,19 @@ pub async fn revoke_all_sessions(
 /// Ownership is checked whether or not the token is still active: only its
 /// owner sees its details. Another identity's active token is refused; its
 /// expired or revoked token is answered like an unreadable one.
+///
+/// Both the caller's token and the token asked about may be a registered
+/// OAuth client's (a `z-billing` token from `/v1/oauth/token`): that is how
+/// zpay checks its operator's zauth session is still active.
 pub async fn introspect_token(
     State(state): State<Arc<AppState>>,
-    auth: AuthenticatedUser,
+    auth: IntrospectionCaller,
     Json(req): Json<IntrospectTokenRequest>,
 ) -> Result<Json<IntrospectTokenResponse>, ApiError> {
     let requester_identity_id = auth.claims.identity_id()?;
     let Ok(result) = state
         .session_service
-        .introspect_token(req.token.clone(), None)
+        .introspect_token_any_audience(req.token.clone())
         .await
     else {
         // Invalid or expired beyond reading: nothing to tell.

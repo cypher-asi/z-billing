@@ -22,6 +22,8 @@ pub struct SessionCleanupStats {
     pub refresh_tokens_removed: usize,
     /// Signing key rows removed.
     pub signing_keys_removed: usize,
+    /// Expired OAuth authorization codes removed.
+    pub authorization_codes_removed: usize,
     /// `false` when the deadline stopped the run before every family was done.
     pub complete: bool,
 }
@@ -44,6 +46,13 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             removable_token_rows(record, now, revoked_token_retention_secs)
         })
         .await?;
+        let codes = sweep(
+            &*self.storage,
+            CF_OAUTH_AUTHORIZATION_CODES,
+            deadline,
+            |_, record: &AuthorizationCodeRecord| (record.expires_at <= now).then(Vec::new),
+        )
+        .await?;
 
         let keys_done = Instant::now() < deadline;
         let signing_keys_removed = if keys_done {
@@ -56,7 +65,8 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             sessions_removed: sessions.removed,
             refresh_tokens_removed: tokens.removed,
             signing_keys_removed,
-            complete: sessions.complete && tokens.complete && keys_done,
+            authorization_codes_removed: codes.removed,
+            complete: sessions.complete && tokens.complete && codes.complete && keys_done,
         };
         tracing::info!(?stats, "Session cleanup finished");
         Ok(stats)

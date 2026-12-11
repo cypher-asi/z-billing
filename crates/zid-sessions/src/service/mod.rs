@@ -1,11 +1,13 @@
 //! Session manager service implementation.
 
+mod authorization_codes;
 mod cleanup;
 mod index_keys;
 mod introspection;
 mod keyring;
 mod keys;
 mod lifecycle;
+mod pkce;
 mod revocation;
 mod tokens;
 
@@ -20,7 +22,9 @@ use zeroize::Zeroizing;
 use zid_identity_core::IdentityCore;
 use zid_storage::{column_families::*, Storage};
 
+pub use authorization_codes::{AUTHORIZATION_CODE_TTL_SECS, MAX_CLIENT_TOKEN_TTL_SECS};
 pub use cleanup::SessionCleanupStats;
+pub use pkce::{is_valid_code_challenge, s256_challenge, verify_pkce};
 pub use tokens::{base64_url_encode, generate_random_bytes, sha256};
 
 /// Session manager service implementation
@@ -30,6 +34,11 @@ pub struct SessionService<S: Storage, I: IdentityCore, E: EventPublisher> {
     pub(super) event_publisher: Arc<E>,
     pub(super) issuer: String,
     pub(super) default_audience: Vec<String>,
+    /// Audiences of registered OAuth clients (e.g. `z-billing`). Tokens for
+    /// them are accepted only where a caller asks for any audience
+    /// ([`SessionService::introspect_token_any_audience`]), never by the
+    /// default verification behind the account API.
+    pub(super) client_audiences: Vec<String>,
     pub(super) access_token_ttl: u64,  // seconds
     pub(super) refresh_token_ttl: u64, // seconds
     /// Snapshot of the stored signing keys, reloaded so that rotations made
@@ -87,11 +96,23 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             event_publisher,
             issuer,
             default_audience,
+            client_audiences: Vec::new(),
             access_token_ttl,
             refresh_token_ttl,
             key_ring: Arc::new(RwLock::new(KeyRing::from_rows(Vec::new(), Instant::now()))),
             token_signing_key: Zeroizing::new(token_signing_key),
         }
+    }
+
+    /// Accept and issue tokens for these registered client audiences too.
+    /// The default audience is never one of them.
+    #[must_use]
+    pub fn with_client_audiences(mut self, audiences: Vec<String>) -> Self {
+        self.client_audiences = audiences
+            .into_iter()
+            .filter(|audience| !self.default_audience.contains(audience))
+            .collect();
+        self
     }
 
     /// Load the signing keys, creating the first one if storage has none.

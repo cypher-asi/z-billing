@@ -121,6 +121,11 @@ pub const CF_REFRESH_TOKENS: &str = "refresh_tokens";
 /// Refresh tokens by family: (token_family_id, generation) → token_hash
 pub const CF_REFRESH_TOKENS_BY_FAMILY: &str = "refresh_tokens_by_family";
 
+/// OAuth authorization codes issued to registered clients (zpay's operator
+/// console): hex SHA-256 of the code → AuthorizationCodeRecord (TTL: 60 s).
+/// The code itself is never stored.
+pub const CF_OAUTH_AUTHORIZATION_CODES: &str = "oauth_authorization_codes";
+
 /// JWT signing keys: key_id → JwtSigningKey
 pub const CF_SIGNING_KEYS: &str = "signing_keys";
 
@@ -306,6 +311,7 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_EMAIL_DELIVERY_STATUS,
         CF_PROFILES,
         CF_PROFILE_AVATARS,
+        CF_OAUTH_AUTHORIZATION_CODES,
     ]
 }
 
