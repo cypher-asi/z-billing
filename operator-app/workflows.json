@@ -80,6 +80,19 @@
     ]
   },
   {
+    "id": "operator-sign-in-redirect",
+    "title": "Operator sign in by redirect to zero sign in",
+    "category": "Identity",
+    "kind": "protocol",
+    "description": "Reference only: the redirect sign in (authorization code with PKCE S256), off unless ZERO_SIGN_IN_AUTHORIZE_URL, ZERO_SIGN_IN_CLIENT_ID and ZERO_SIGN_IN_REDIRECT_URI are set. GET /operator/api/sign-in reports {\"redirect\": bool}; /start stores state and the PKCE verifier in the __Host-zpay-sign-in cookie and redirects to zauth's /oauth/authorize; /callback checks the state, exchanges the code at POST /v1/oauth/token, verifies the token and the operator grant like the session check, then sets the console's access_token cookie. Every refusal is 303 /operator?sign_in=<reason>. No console action is offered.",
+    "evidence": "crates/z-billing-service/src/handlers/operator_sign_in.rs: routes /operator/api/sign-in, /operator/api/sign-in/start, /operator/api/sign-in/callback; src/sign_in_redirect/; see docs/operator-sign-in.md.",
+    "routes": [
+      "GET /operator/api/sign-in",
+      "GET /operator/api/sign-in/start",
+      "GET /operator/api/sign-in/callback"
+    ]
+  },
+  {
     "id": "credits-grant",
     "title": "Operator credit grant",
     "category": "Credits",
