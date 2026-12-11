@@ -11,10 +11,29 @@
 // alone. The only storage write is clearZidSession() on sign-out. Importable
 // in Node: nothing here touches the DOM or `window` at import time; the caller
 // injects `fetch` and the storage.
+//
+// The zero sign in redirect flow (authorization code with PKCE) runs entirely
+// on the server: the console only asks whether it is configured
+// (getSignInOptions) and links to SIGN_IN_START_PATH as a normal navigation.
+// The code, PKCE verifier and token never reach JavaScript.
 
 export const SESSION_PATH = '/operator/api/session';
 export const WORKFLOWS_PATH = '/operator/api/workflows';
 export const ACTIONS_PATH = '/operator/api/actions/';
+/** Whether the zero sign in redirect flow is configured: `{"redirect": bool}`. */
+export const SIGN_IN_OPTIONS_PATH = '/operator/api/sign-in';
+/** Starts the redirect flow: a top-level navigation, never fetched. */
+export const SIGN_IN_START_PATH = '/operator/api/sign-in/start';
+/** The `sign_in` values the callback redirects back with, besides success. */
+export const SIGN_IN_RESULTS = Object.freeze([
+  'cancelled',
+  'invalid_request',
+  'not_signed_in',
+  'not_an_operator',
+  'unavailable',
+]);
+const NO_REDIRECT = Object.freeze({ redirect: false });
+const WITH_REDIRECT = Object.freeze({ redirect: true });
 
 export const SESSION_MODES = Object.freeze(['live', 'fixture']);
 export const WORKFLOW_KINDS = Object.freeze(['read', 'write', 'protocol', 'blocked']);
@@ -527,5 +546,38 @@ export function createOperatorApi(fetchImpl) {
     }
   }
 
-  return Object.freeze({ checkSession, signIn, signOut, loadWorkflows, openConsole, runAction, performAction });
+  /**
+   * One GET of the sign-in options. Resolves to { redirect: true } only for
+   * a 200 whose body is exactly {"redirect": true}; anything else, failures
+   * included, is { redirect: false }, so the token form always remains.
+   * Never rejects and never retries.
+   */
+  async function getSignInOptions() {
+    try {
+      const response = await send(fetchImpl, SIGN_IN_OPTIONS_PATH, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (response.status !== 200) {
+        return NO_REDIRECT;
+      }
+      const parsed = await readJson(response);
+      const body = parsed.ok ? parsed.value : null;
+      const exact = isPlainObject(body) && Object.keys(body).length === 1 && own(body, 'redirect') === true;
+      return exact ? WITH_REDIRECT : NO_REDIRECT;
+    } catch {
+      return NO_REDIRECT;
+    }
+  }
+
+  return Object.freeze({
+    checkSession,
+    signIn,
+    signOut,
+    getSignInOptions,
+    loadWorkflows,
+    openConsole,
+    runAction,
+    performAction,
+  });
 }

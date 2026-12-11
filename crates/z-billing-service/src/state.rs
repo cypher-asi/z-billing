@@ -23,6 +23,9 @@ pub struct AppState {
     /// zero sign in token verifier used for operator sessions.
     pub(crate) zero_sign_in: Arc<crate::zero_sign_in::ZeroSignIn>,
 
+    /// zero sign in redirect flow for the operator console; `None` when off.
+    pub(crate) sign_in_redirect: Option<Arc<crate::sign_in_redirect::RedirectSignIn>>,
+
     /// Lago client for usage reporting (optional).
     pub lago: Option<Arc<LagoClient>>,
 
@@ -100,6 +103,7 @@ impl AppState {
             store,
             payments_auth: Arc::new(crate::compat::auth::PaymentsAuth::new(&config)),
             zero_sign_in: Arc::new(crate::zero_sign_in::ZeroSignIn::new(&config)),
+            sign_in_redirect: sign_in_redirect(&config),
             config,
             lago,
             stripe,
@@ -118,6 +122,20 @@ impl AppState {
     #[must_use]
     pub fn has_stripe(&self) -> bool {
         self.stripe.is_some()
+    }
+}
+
+/// The redirect sign in flow, when configured and its HTTP client could be built.
+fn sign_in_redirect(
+    config: &ServiceConfig,
+) -> Option<Arc<crate::sign_in_redirect::RedirectSignIn>> {
+    let settings = config.zero_sign_in_redirect.clone()?;
+    match crate::sign_in_redirect::RedirectSignIn::new(settings) {
+        Ok(flow) => Some(Arc::new(flow)),
+        Err(error) => {
+            tracing::error!(%error, "zero sign in redirect is off: the token exchange client could not be built");
+            None
+        }
     }
 }
 
