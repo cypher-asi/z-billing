@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+# Runs the RocksDB cases too (CI's `rocksdb` job); they need librocksdb-sys.
+rocksdb = ["zid-storage/rocksdb", "zid-server/rocksdb"]
+
 [dev-dependencies]
 # Internal crates
 zid-crypto = { path = "../crates/zid-crypto" }

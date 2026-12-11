@@ -28,5 +28,7 @@ echo "Bind Address: $BIND_ADDRESS"
 echo "Log Level: $RUST_LOG"
 echo ""
 
-# Run the server in release mode
-cargo run -p zid-server --release
+# Run the server in release mode. The `rocksdb` feature (off by default)
+# gives a single-node server local storage at DATABASE_PATH when DATABASE_URL
+# is unset; its first build compiles librocksdb-sys, which needs clang.
+cargo run -p zid-server --release --features rocksdb

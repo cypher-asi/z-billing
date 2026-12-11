@@ -7,10 +7,11 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-default = ["rocksdb"]
+default = []
 # RocksDB storage for the desktop app's embedded server and self-hosted
-# servers. The hosted image (Dockerfile.vercel) builds without it and runs on
-# Postgres only, so it needs no clang or C++ toolchain.
+# servers: `cargo build --release -p zid-server --features rocksdb`. Opt-in
+# (see zid-storage); without it the server runs on Postgres (or memory in
+# dev), as the hosted image (Dockerfile.vercel) does.
 rocksdb = ["zid-storage/rocksdb"]
 
 [dependencies]

@@ -314,8 +314,11 @@ flowchart LR
   Postgres (`testing::fresh_database_url`). A new check added to the suite
   therefore runs on every backend. Backend-specific tests (concurrent
   migrations, reopen) stay next to their backend.
-- **Features.** The `rocksdb` cargo feature stays, and Vercel builds without
-  it (no clang or C++). Postgres is always compiled in (sqlx on rustls). A
+- **Features.** The `rocksdb` cargo feature stays, off by default: the
+  workspace build, the test suite and Vercel build without it (no clang or
+  C++, and no 15-minute librocksdb-sys build). The desktop app and
+  self-hosted single-node servers opt in with `--features rocksdb`, and CI's
+  `rocksdb` job runs clippy and the tests with all features. Postgres is always compiled in (sqlx on rustls). A
   future backend such as SQLite only implements `KvBackend` and joins the
   macro.
 
@@ -396,7 +399,8 @@ Every piece:
 - starts with `git_start_task` from the latest main,
 - ships through the merge queue,
 - passes `cargo fmt --all -- --check`,
-  `cargo clippy --all-targets --all-features -- -D warnings` and its own check
+  `cargo clippy --workspace --all-targets -- -D warnings` (CI's `rocksdb` job
+  adds `--all-features`) and its own check
   below.
 
 The end-to-end check is ENG141's proof:
@@ -482,7 +486,7 @@ Choices made while building, one line each, with the phase that made them.
   `SERVICE_MASTER_KEY` needed) and is a no-op with a log line on RocksDB and
   memory until P3 adds the RocksDB format migration.
 - P4: `ZID_STORAGE=rocksdb ./scripts/prove-local.sh` builds zid-server with
-  default features and runs without any container; it is binary mode only.
+  `--features rocksdb` and runs without any container; it is binary mode only.
 - P2: the byte-level CAS replaced the old `Some`-to-`Some` one in place
   (`KvBackend::compare_and_swap` now takes `Option`s). The typed layer keeps
   `Storage::compare_and_swap` for replacements and adds

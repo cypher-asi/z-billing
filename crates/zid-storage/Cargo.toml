@@ -7,10 +7,11 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-default = ["rocksdb"]
+default = []
 # RocksDB backend for the desktop app's embedded server and self-hosted
-# servers. Off for the hosted (Postgres-only) build: librocksdb-sys needs
-# clang and a C++ toolchain at build time.
+# servers. Opt-in: librocksdb-sys needs clang and a C++ toolchain and takes
+# about 15 minutes to build cold, so the workspace build, the test suite and
+# the hosted (Postgres-only) image leave it out. CI's `rocksdb` job builds it.
 rocksdb = ["dep:rocksdb"]
 # Test support: fresh Postgres databases for tests (env URL or local Docker).
 testing = ["dep:uuid"]

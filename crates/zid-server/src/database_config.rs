@@ -32,8 +32,9 @@
 //! server refuses it when `VERCEL` is set, and logs a warning when it is used.
 //! The URL's own `sslmode` then applies to that host.
 //!
-//! A build without the `rocksdb` feature has no local backend: without
-//! `DATABASE_URL` it fails at startup instead of guessing.
+//! The `rocksdb` feature is off by default (librocksdb-sys is slow to build);
+//! a build without it has no local backend: without `DATABASE_URL`, or with
+//! `STORAGE_BACKEND=rocksdb`, it fails at startup and says how to opt in.
 
 use anyhow::{Context, Result};
 #[cfg(feature = "rocksdb")]
@@ -105,11 +106,17 @@ fn local_storage_config(non_empty: &impl Fn(&str) -> Option<String>) -> Result<S
 }
 
 #[cfg(not(feature = "rocksdb"))]
-fn local_storage_config(_non_empty: &impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
+fn local_storage_config(non_empty: &impl Fn(&str) -> Option<String>) -> Result<StorageConfig> {
+    let selected_by = if non_empty(STORAGE_BACKEND_ENV).is_some() {
+        "STORAGE_BACKEND=rocksdb selects RocksDB storage"
+    } else {
+        "DATABASE_URL is not set, so RocksDB storage at DATABASE_PATH was selected"
+    };
     anyhow::bail!(
-        "RocksDB storage was selected (STORAGE_BACKEND=rocksdb, or DATABASE_URL is not set), \
-         but this zid-server was built without the `rocksdb` feature. Set DATABASE_URL to a \
-         Postgres URL, or use a build with default features for RocksDB at DATABASE_PATH."
+        "{selected_by}, but this zid-server was built without the `rocksdb` feature (it is off \
+         by default). Use Postgres (DATABASE_URL set, STORAGE_BACKEND=postgres or unset), \
+         or rebuild with RocksDB: \
+         cargo build --release -p zid-server --features rocksdb"
     )
 }
 
@@ -206,8 +213,8 @@ mod tests {
             &[("DATABASE_URL", " "), ("DATABASE_PATH", "/var/lib/zid")],
         ] {
             let message = storage_from(vars).unwrap_err().to_string();
-            assert!(message.contains("DATABASE_URL"), "{message}");
-            assert!(message.contains("rocksdb"), "{message}");
+            assert!(message.contains("DATABASE_URL is not set"), "{message}");
+            assert!(message.contains("--features rocksdb"), "{message}");
         }
     }
 
@@ -336,6 +343,8 @@ mod tests {
         let message = storage_from(&[(STORAGE_BACKEND_ENV, "rocksdb")])
             .unwrap_err()
             .to_string();
+        assert!(message.contains("STORAGE_BACKEND=rocksdb"), "{message}");
         assert!(message.contains("`rocksdb` feature"), "{message}");
+        assert!(message.contains("--features rocksdb"), "{message}");
     }
 }

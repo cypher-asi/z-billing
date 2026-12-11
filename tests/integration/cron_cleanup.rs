@@ -10,14 +10,16 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const SECRET: &str = "test-cron-secret";
 
-async fn start_server() -> Result<(String, tempfile::TempDir), Box<dyn std::error::Error>> {
-    let data_dir = tempfile::tempdir()?;
+/// A server on memory storage: the cron routes behave the same on every
+/// backend, and the default build has no RocksDB.
+async fn start_server() -> Result<String, Box<dyn std::error::Error>> {
     // Binding before spawning means requests queue until the server is up.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let base = format!("http://{}", listener.local_addr()?);
-    let path = data_dir.path().to_path_buf();
-    tokio::spawn(async move { zid_server::serve_embedded(listener, path).await });
-    Ok((base, data_dir))
+    let address = listener.local_addr()?;
+    let storage = zid_server::config::StorageConfig::Memory;
+    let config = zid_server::embedded_config(address, [9u8; 32], storage);
+    tokio::spawn(zid_server::serve(listener, config));
+    Ok(format!("http://{address}"))
 }
 
 async fn get_cron(
@@ -37,7 +39,7 @@ async fn get_cron(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cron_routes_require_the_configured_secret_and_run() -> TestResult {
-    let (base, _data_dir) = start_server().await?;
+    let base = start_server().await?;
     let http = Client::new();
 
     std::env::remove_var(zid_server::CRON_SECRET_ENV);
