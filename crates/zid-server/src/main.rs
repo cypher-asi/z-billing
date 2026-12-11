@@ -107,13 +107,14 @@ async fn main() -> Result<()> {
 
     let config = Config::from_env()?;
     let bind_address = config.bind_address;
+    let app_base_url = config.email.app_base_url.clone();
     tracing::info!("Starting zid server on {}", bind_address);
 
     let state = Arc::new(AppState::new(config).await?);
     start_cleanup(&state);
     let mut app = create_router(state);
     if let Some(dir) = web_app_dir_from_env() {
-        app = with_web_app(app, &dir);
+        app = with_web_app(app, &dir, &app_base_url);
     }
 
     let listener = tokio::net::TcpListener::bind(&bind_address).await?;

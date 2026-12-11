@@ -17,7 +17,9 @@
 //!   only from this origin plus `wasm-unsafe-eval` for the crypto module,
 //!   network only to this origin and the Have I Been Pwned range API (the
 //!   app's breached-password check sends a 5-character hash prefix), no
-//!   framing.
+//!   framing. Images come from this origin, `data:` URLs and the origin of
+//!   `APP_BASE_URL`, which profile photo links are built from (see
+//!   [`csp`] for how that origin is validated).
 
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
@@ -32,36 +34,41 @@ use axum::{
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 
+mod csp;
+
 /// Environment variable naming the built web app directory.
 pub const WEB_APP_DIR_ENV: &str = "WEB_APP_DIR";
 
 /// Path prefixes owned by the API; never answered with the app.
 const RESERVED_PREFIXES: [&str; 3] = ["/v1/", "/.well-known/", "/cron/"];
 
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
-     script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; \
-     font-src 'self'; connect-src 'self' https://api.pwnedpasswords.com; object-src 'none'; base-uri 'none'; \
-     form-action 'self'; frame-ancestors 'none'";
-
 /// Hashed build assets never change under the same name.
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 /// Everything else (index.html, icons) is revalidated on each load.
 const REVALIDATE: &str = "no-cache";
 
-/// Add the web app in `dir` as the fallback of `router`.
+/// Add the web app in `dir` as the fallback of `router`, allowing images
+/// from the origin of `app_base_url` (the `APP_BASE_URL` setting).
 ///
 /// Returns `router` unchanged, with a warning, when `dir` has no
 /// `index.html`, so a missing build never breaks the API.
-pub fn with_web_app(router: Router, dir: &Path) -> Router {
+pub fn with_web_app(router: Router, dir: &Path, app_base_url: &str) -> Router {
     let index = dir.join("index.html");
     if !index.is_file() {
         tracing::warn!(dir = %dir.display(), "Web app directory has no index.html; not serving it");
         return router;
     }
-    tracing::info!(dir = %dir.display(), "Serving web app");
+    let image_origin = csp::image_origin(app_base_url);
+    if image_origin.is_none() {
+        tracing::warn!(
+            "APP_BASE_URL is not a plain http(s) origin; images load from this origin only"
+        );
+    }
+    tracing::info!(dir = %dir.display(), image_origin = ?image_origin, "Serving web app");
     let app = WebApp {
         files: ServeDir::new(dir),
         index,
+        policy: csp::content_security_policy(image_origin.as_deref()),
     };
     router.fallback(move |req: Request| {
         let app = app.clone();
@@ -81,6 +88,7 @@ pub fn web_app_dir_from_env() -> Option<PathBuf> {
 struct WebApp {
     files: ServeDir,
     index: PathBuf,
+    policy: HeaderValue,
 }
 
 impl WebApp {
@@ -96,7 +104,7 @@ impl WebApp {
             self.files.oneshot(req).await
         };
         match served {
-            Ok(response) => with_headers(response.map(Body::new), &path),
+            Ok(response) => with_headers(response.map(Body::new), &path, &self.policy),
             Err(never) => match never {},
         }
     }
@@ -119,15 +127,15 @@ fn is_navigation(req: &Request) -> bool {
     wants_html && !last_segment.contains('.')
 }
 
-fn with_headers(mut response: Response, path: &str) -> Response {
+fn with_headers(mut response: Response, path: &str, policy: &HeaderValue) -> Response {
     let cache = if path.starts_with("/assets/") && response.status().is_success() {
         IMMUTABLE
     } else {
         REVALIDATE
     };
     let headers = response.headers_mut();
+    headers.insert(header::CONTENT_SECURITY_POLICY, policy.clone());
     let fixed = [
-        (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::X_FRAME_OPTIONS, "DENY"),
         (header::REFERRER_POLICY, "no-referrer"),
@@ -148,9 +156,29 @@ mod tests {
     use super::*;
     use axum::routing::get;
 
+    const DEFAULT_BASE_URL: &str = "https://zauth.zero.tech";
+
     fn app(dir: &Path) -> Router {
+        app_with_base_url(dir, DEFAULT_BASE_URL)
+    }
+
+    fn app_with_base_url(dir: &Path, app_base_url: &str) -> Router {
         let api = Router::new().route("/health", get(|| async { "ok" }));
-        with_web_app(api, dir)
+        with_web_app(api, dir, app_base_url)
+    }
+
+    async fn image_sources(app_base_url: &str) -> String {
+        let dir = site();
+        let app = app_with_base_url(dir.path(), app_base_url);
+        let res = call(app, Method::GET, "/account", "text/html").await;
+        let policy = res.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        let img = policy
+            .split("; ")
+            .find(|d| d.starts_with("img-src "))
+            .unwrap();
+        img.to_string()
     }
 
     fn site() -> tempfile::TempDir {
@@ -200,6 +228,29 @@ mod tests {
                 .headers()
                 .contains_key(header::STRICT_TRANSPORT_SECURITY));
             assert_eq!(body(res).await, "<html>app</html>");
+        }
+    }
+
+    #[tokio::test]
+    async fn images_are_allowed_from_the_app_base_url_origin() {
+        let cases = [
+            (
+                DEFAULT_BASE_URL,
+                "img-src 'self' data: https://zauth.zero.tech",
+            ),
+            (
+                "http://localhost:3000/",
+                "img-src 'self' data: http://localhost:3000",
+            ),
+            (
+                "https://id.example/app/",
+                "img-src 'self' data: https://id.example",
+            ),
+            ("https://a.example;script-src *", "img-src 'self' data:"),
+            ("not a url", "img-src 'self' data:"),
+        ];
+        for (base_url, expected) in cases {
+            assert_eq!(image_sources(base_url).await, expected, "{base_url}");
         }
     }
 
