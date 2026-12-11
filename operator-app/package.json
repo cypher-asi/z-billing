@@ -3,13 +3,14 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Operator console client for the zpay fixture (React 18, vendored UMD build, no bundler).",
+  "description": "Operator console client for zpay (React 18 and Inter, vendored, no bundler).",
   "license": "UNLICENSED",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test.mjs"
+    "test": "node --test test.mjs signin.test.mjs"
   },
   "dependencies": {
+    "@fontsource/inter": "5.3.1",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   }

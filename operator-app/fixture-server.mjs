@@ -30,7 +30,13 @@ const PAGE_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   // same-origin: the console's own POSTs must carry its real Origin.
   'Referrer-Policy': 'same-origin',
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+};
+
+const ASSET_TYPES = {
+  js: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  woff2: 'font/woff2',
 };
 
 class Denial extends Error {
@@ -136,9 +142,9 @@ export function createFixtureServer({ identityVerified = false, operatorAuthoriz
       if (req.method === 'GET' && (path === '/operator' || path === '/operator/')) {
         return send(200, await localFile('dist/index.html'), 'text/html; charset=utf-8', PAGE_HEADERS);
       }
-      const asset = req.method === 'GET' && /^\/operator\/assets\/([a-z][a-z0-9-]*(?:\.[a-z0-9]+)*\.(js|css))$/.exec(path);
+      const asset = req.method === 'GET' && /^\/operator\/assets\/([a-z][a-z0-9-]*(?:\.[a-z0-9]+)*\.(js|css|woff2))$/.exec(path);
       if (asset) {
-        return send(200, await localFile(`dist/assets/${asset[1]}`), asset[2] === 'js' ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8', PAGE_HEADERS);
+        return send(200, await localFile(`dist/assets/${asset[1]}`), ASSET_TYPES[asset[2]], PAGE_HEADERS);
       }
       if (!path.startsWith('/operator/api/')) deny(404, 'Not found');
 
