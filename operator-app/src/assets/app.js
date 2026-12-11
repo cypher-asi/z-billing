@@ -9,6 +9,11 @@
 // The session's mode ('live' or 'fixture', checked by api.js) picks the labels
 // and messages: labelsFor(mode) and messagesFor(mode). Fixture strings are the
 // defaults, so helpers called without a mode keep their fixture wording.
+//
+// Signing in (startConsole): the HttpOnly cookie session first; when that
+// locks, zauth's `zid.session` in this origin's localStorage is exchanged once
+// with no prompt; otherwise the zero sign in screen, drawn like
+// zauth.zero.tech (AuthLayout, SignInForm; styles under .zid in style.css).
 
 import {
   ForbiddenError,
@@ -17,8 +22,11 @@ import {
   RequestRefusedError,
   SessionRejectedError,
   UnauthorizedError,
+  accessTokenFromInput,
+  clearZidSession,
   createOperatorApi,
   locksConsole,
+  readZidSession,
   verifiedStripeUrl,
 } from './api.js';
 
@@ -41,10 +49,6 @@ export const MESSAGES = Object.freeze({
   heading: 'Workflow catalog',
   modeBanner: 'Mode: FIXTURE',
   notice: 'Fixture access authorized · Not a live identity or payment session.',
-  lockedHeading: 'Console locked',
-  locked:
-    'Sign in with zero sign in as an authorized operator, then reload this page. ' +
-    'The workflow catalog and all evidence shown in this console were cleared.',
   unavailableHeading: 'Workflow catalog unavailable',
   stale: 'Stale after a write — run the readback again.',
   uncertain:
@@ -69,9 +73,24 @@ export const LIVE_MESSAGES = Object.freeze({
   denied: 'Denied by the server (HTTP 403). Your session is still valid. The action was not retried.',
 });
 
+/** The zero sign in display name, exactly as shown (never uppercased). */
+export const DISPLAY_NAME = 'zero sign in';
+
 export const SIGN_IN_MESSAGES = Object.freeze({
-  label: 'zero sign in access token',
+  title: 'Sign in',
+  subtitle: 'to the zpay operator console',
+  checking: 'Checking your zero sign in session…',
+  label: 'Access token',
+  hint: 'Paste a zero sign in access token, or the zid.session value zero sign in keeps in your browser. It is sent once and never stored.',
   button: 'Sign in',
+  pendingButton: 'Signing in…',
+  operatorsOnly: 'Only zero sign in identities with the zpay operator grant can open the console.',
+  footer: 'zero sign in by zero.tech',
+  footerApp: 'zpay operator console',
+  caption: 'one identity for zero.tech apps',
+  expired: 'Your zero sign in session has expired. Sign in again to continue.',
+  sessionEnded: 'Your session ended. The workflow catalog and all evidence shown were cleared. Sign in again to continue.',
+  signedOut: 'You are signed out of the zpay operator console.',
   unauthorized: 'zero sign in did not accept this token (expired, revoked or for another audience).',
   notOperator: 'Signed in, but this identity is not an authorized operator.',
   unavailable: 'zero sign in could not be checked right now. Try again later.',
@@ -201,6 +220,66 @@ export function catalogFailureText(error) {
   );
 }
 
+/** The locked phase, with an optional { tone, text } notice for the sign-in screen. */
+export function lockedPhase(notice = null) {
+  return Object.freeze({ name: 'locked', notice });
+}
+
+function readyPhase(session, workflows, via) {
+  return Object.freeze({ name: 'ready', mode: session.mode, workflows, via });
+}
+
+function openFailurePhase(error) {
+  return locksConsole(error)
+    ? lockedPhase()
+    : Object.freeze({ name: 'unavailable', text: catalogFailureText(error) });
+}
+
+/**
+ * The first phase of a page load, with no prompt:
+ *
+ * 1. The cookie session: api.openConsole() (session check, then catalog).
+ * 2. When that locks, zauth's `zid.session` in `storage`: a present,
+ *    unexpired, well-formed token is exchanged once (api.signIn, one bearer
+ *    POST), then the catalog is loaded. The server checks the token as for
+ *    any zero sign in token (audience, freshness, introspection) and the
+ *    operator grant (OPERATOR_IDENTITY_IDS).
+ * 3. Otherwise the locked phase: no notice when there is no stored session
+ *    (or it is not zauth's shape), an expired notice when it has expired,
+ *    and the server's refusal (401, 403, 503) when the exchange failed.
+ *
+ * Resolves to { name: 'ready', mode, workflows, via: 'cookie' | 'zid.session' },
+ * { name: 'locked', notice } or { name: 'unavailable', text }; never rejects.
+ */
+export async function startConsole(api, { storage = null, now = Date.now } = {}) {
+  try {
+    const opened = await api.openConsole();
+    return readyPhase(opened.session, opened.workflows, 'cookie');
+  } catch (error) {
+    if (!locksConsole(error)) {
+      return openFailurePhase(error);
+    }
+  }
+  const saved = readZidSession(storage, now());
+  if (saved.status === 'expired') {
+    return lockedPhase({ tone: 'warning', text: SIGN_IN_MESSAGES.expired });
+  }
+  if (saved.status !== 'present') {
+    return lockedPhase();
+  }
+  let session;
+  try {
+    session = await api.signIn(saved.accessToken);
+  } catch (error) {
+    return lockedPhase({ tone: 'error', text: signInFailureText(error) });
+  }
+  try {
+    return readyPhase(session, await api.loadWorkflows(), 'zid.session');
+  } catch (error) {
+    return openFailurePhase(error);
+  }
+}
+
 // Per-workflow action state. `writeEpoch` counts successful writes; a read
 // that started before the latest successful write can only show as stale.
 const EMPTY_CARD = Object.freeze({
@@ -280,8 +359,12 @@ export function actionsReducer(state, event) {
   }
 }
 
-/** Build the root component around a React instance and an operator API client. */
-export function createConsole(React, api) {
+/**
+ * Build the root component around a React instance and an operator API
+ * client. `storage` is where zauth's `zid.session` is read and, on sign-out,
+ * cleared (the browser's localStorage, or null); `now` is the clock.
+ */
+export function createConsole(React, api, { storage = null, now = Date.now } = {}) {
   const h = React.createElement;
   const { useCallback, useEffect, useReducer, useRef, useState } = React;
 
@@ -445,12 +528,107 @@ export function createConsole(React, api) {
     );
   }
 
-  // Locked page sign-in: the token is read from an uncontrolled field, which is
-  // cleared at once; it is never held in React state or stored anywhere.
-  function SignInForm({ onSignedIn }) {
+  // zauth's mark: an outlined square with a Z through it, in the text colour.
+  function LogoMark({ className }) {
+    return h(
+      'svg',
+      { className, viewBox: '0 0 32 32', fill: 'none', 'aria-hidden': 'true', focusable: 'false' },
+      h('rect', { x: '1', y: '1', width: '30', height: '30', stroke: 'currentColor', strokeOpacity: '0.35', strokeWidth: '1.5' }),
+      h('path', {
+        d: 'M9.5 10h13l-13 12h13',
+        stroke: 'currentColor',
+        strokeWidth: '2.5',
+        strokeLinecap: 'square',
+        strokeLinejoin: 'miter',
+      }),
+    );
+  }
+
+  // zauth's AuthLayout: one bordered card, the wordmark on top, the step at
+  // the bottom, a footnote row, and a decorative panel from 768px up.
+  function AuthLayout({ children }) {
+    return h(
+      'div',
+      { className: 'zid auth' },
+      h(
+        'main',
+        { className: 'auth-card' },
+        h(
+          'div',
+          { className: 'auth-pane' },
+          h(
+            'a',
+            { href: '/operator', className: 'brand auth-home', 'aria-label': `${DISPLAY_NAME}, zpay operator console` },
+            h(
+              'span',
+              { className: 'wordmark' },
+              h(LogoMark, { className: 'wordmark-mark' }),
+              h('span', { className: 'wordmark-name' }, DISPLAY_NAME),
+            ),
+          ),
+          h('div', { className: 'auth-body' }, children),
+          h(
+            'div',
+            { className: 'auth-foot' },
+            h('span', null, SIGN_IN_MESSAGES.footer),
+            h('span', { className: 'footer-links' }, h('span', null, SIGN_IN_MESSAGES.footerApp)),
+          ),
+        ),
+        h(
+          'div',
+          { className: 'auth-art', 'aria-hidden': 'true' },
+          h('div', { className: 'auth-art-grid' }),
+          h('div', { className: 'auth-art-glow' }),
+          h(LogoMark, { className: 'auth-art-mark' }),
+          h(
+            'p',
+            { className: 'auth-art-caption' },
+            h('span', { className: 'auth-art-name' }, DISPLAY_NAME),
+            h('span', null, SIGN_IN_MESSAGES.caption),
+          ),
+        ),
+      ),
+    );
+  }
+
+  function Heading({ id, children }) {
+    return h('h1', { id, className: 'zui-heading zui-heading-1 zui-heading-primary' }, children);
+  }
+
+  function LoadingScreen() {
+    return h(
+      AuthLayout,
+      null,
+      h(Heading, null, SIGN_IN_MESSAGES.title),
+      h('p', null, SIGN_IN_MESSAGES.subtitle),
+      h(
+        'div',
+        { className: 'loading', role: 'status' },
+        h('div', { className: 'zui-spinner zui-spinner-sm', 'aria-hidden': 'true' }),
+        SIGN_IN_MESSAGES.checking,
+      ),
+    );
+  }
+
+  // The notice or error above the field. Always rendered (empty when there is
+  // nothing to say) so screen readers hear the text when it arrives.
+  function SignInAlert({ shown }) {
+    const tone = shown ? shown.tone : 'error';
+    return h(
+      'div',
+      { className: `alert alert-${tone}`, role: tone === 'error' ? 'alert' : 'status' },
+      shown ? shown.text : '',
+    );
+  }
+
+  // The sign-in step. The token is read from an uncontrolled field, which is
+  // cleared at once; it is never held in React state or stored anywhere. Only
+  // whether the field is empty is kept, to enable the button as zauth does.
+  function SignInForm({ notice, onSignedIn }) {
     const field = useRef(null);
     const busy = useRef(false);
     const [pending, setPending] = useState(false);
+    const [filled, setFilled] = useState(false);
     const [failure, setFailure] = useState('');
 
     // CSP form-action 'none': the native submission is always prevented.
@@ -460,14 +638,19 @@ export function createConsole(React, api) {
         return;
       }
       const input = field.current;
-      const token = input ? input.value : '';
+      const parsed = accessTokenFromInput(input ? input.value : '', now());
       if (input) {
         input.value = '';
+      }
+      setFilled(false);
+      if (parsed.status !== 'present') {
+        setFailure(parsed.status === 'expired' ? SIGN_IN_MESSAGES.expired : SIGN_IN_MESSAGES.refused);
+        return;
       }
       busy.current = true;
       setPending(true);
       setFailure('');
-      api.signIn(token).then(
+      api.signIn(parsed.accessToken).then(
         () => {
           busy.current = false;
           onSignedIn();
@@ -481,24 +664,45 @@ export function createConsole(React, api) {
     };
 
     return h(
-      'form',
-      { className: 'sign-in', onSubmit, noValidate: true },
+      React.Fragment,
+      null,
+      h(Heading, { id: 'sign-in-title' }, SIGN_IN_MESSAGES.title),
+      h('p', null, SIGN_IN_MESSAGES.subtitle),
       h(
-        'div',
-        { className: 'field' },
-        h('label', { htmlFor: 'access-token' }, SIGN_IN_MESSAGES.label),
-        h('input', {
-          id: 'access-token',
-          ref: field,
-          type: 'password',
-          autoComplete: 'off',
-          autoCapitalize: 'none',
-          spellCheck: false,
-          disabled: pending,
-        }),
+        'form',
+        { className: 'sign-in-form', onSubmit, noValidate: true, 'aria-labelledby': 'sign-in-title' },
+        h(SignInAlert, { shown: failure === '' ? notice : { tone: 'error', text: failure } }),
+        h(
+          'div',
+          { className: 'field' },
+          h('label', { htmlFor: 'access-token' }, SIGN_IN_MESSAGES.label),
+          h('input', {
+            id: 'access-token',
+            ref: field,
+            className: 'zui-input',
+            type: 'password',
+            autoComplete: 'off',
+            autoCapitalize: 'none',
+            spellCheck: false,
+            disabled: pending,
+            'aria-describedby': 'access-token-hint',
+            onInput: (event) => setFilled(event.target.value.trim() !== ''),
+          }),
+          h('span', { id: 'access-token-hint', className: 'hint' }, SIGN_IN_MESSAGES.hint),
+        ),
+        h(
+          'button',
+          {
+            type: 'submit',
+            className: 'zui-button zui-button-primary btn btn-primary button-block',
+            disabled: pending || !filled,
+            'aria-busy': pending || undefined,
+          },
+          pending ? h('div', { className: 'zui-spinner zui-spinner-sm', 'aria-hidden': 'true' }) : null,
+          pending ? SIGN_IN_MESSAGES.pendingButton : SIGN_IN_MESSAGES.button,
+        ),
+        h('p', { className: 'zui-text zui-text-muted zui-text-sm spaced-top' }, SIGN_IN_MESSAGES.operatorsOnly),
       ),
-      h('button', { type: 'submit', disabled: pending }, SIGN_IN_MESSAGES.button),
-      h('p', { role: 'alert', className: 'sign-in-error' }, failure),
     );
   }
 
@@ -513,48 +717,67 @@ export function createConsole(React, api) {
     const started = useRef(false);
     const mode = phase.name === 'ready' ? phase.mode : null;
 
-    const lock = useCallback(() => {
+    // Clear everything shown and start a new generation; returns it.
+    const reset = useCallback(() => {
       generation.current += 1;
       inFlight.current = new Set();
       setWorkflows([]);
       dispatch({ type: 'reset' });
       setSigningOut(false);
-      setPhase({ name: 'locked' });
+      return generation.current;
     }, []);
 
-    // Session gate, then catalog: on first load and again after a sign-in.
+    const lock = useCallback(
+      (notice = null) => {
+        reset();
+        setPhase(lockedPhase(notice));
+      },
+      [reset],
+    );
+
+    const show = useCallback((next) => {
+      if (next.name === 'ready') {
+        setWorkflows(next.workflows);
+      }
+      setPhase(next);
+    }, []);
+
+    // First load: the cookie session, then zauth's stored session, with no prompt.
+    const start = useCallback(() => {
+      const gen = reset();
+      setPhase({ name: 'loading' });
+      startConsole(api, { storage, now }).then((next) => {
+        if (gen === generation.current) show(next);
+      });
+    }, [reset, show]);
+
+    // After a sign-in on the form: session gate, then catalog.
     const open = useCallback(() => {
-      generation.current += 1;
-      const gen = generation.current;
-      inFlight.current = new Set();
-      setWorkflows([]);
-      dispatch({ type: 'reset' });
-      setSigningOut(false);
+      const gen = reset();
       setPhase({ name: 'loading' });
       api.openConsole().then(
         (opened) => {
           if (gen !== generation.current) return;
-          setWorkflows(opened.workflows);
-          setPhase({ name: 'ready', mode: opened.session.mode });
+          show({ name: 'ready', mode: opened.session.mode, workflows: opened.workflows });
         },
         (error) => {
           if (gen !== generation.current) return;
           if (locksConsole(error)) {
-            lock();
+            lock({ tone: 'error', text: SIGN_IN_MESSAGES.failed });
             return;
           }
           setPhase({ name: 'unavailable', text: catalogFailureText(error) });
         },
       );
-    }, [lock]);
+    }, [reset, show, lock]);
 
     useEffect(() => {
       if (started.current) {
         return;
       }
       started.current = true;
-      open();
-    }, [open]);
+      start();
+    }, [start]);
 
     // One explicit click, at most one request; never retried.
     const onRun = useCallback(
@@ -577,7 +800,7 @@ export function createConsole(React, api) {
             pending.delete(workflow.id);
             const failure = describeFailure(error, mode);
             if (failure.lock) {
-              lock();
+              lock({ tone: 'warning', text: SIGN_IN_MESSAGES.sessionEnded });
               return;
             }
             dispatch({ type: 'failure', id: workflow.id, tone: failure.tone, text: failure.text });
@@ -591,28 +814,20 @@ export function createConsole(React, api) {
       dispatch({ type: 'confirm', id, checked });
     }, []);
 
-    // One DELETE of the session, then lock whatever the outcome.
+    // Forget zauth's stored session in this origin, then one DELETE of the
+    // cookie session, then lock whatever the outcome.
     const onSignOut = useCallback(() => {
       const gen = generation.current;
       setSigningOut(true);
+      clearZidSession(storage);
       const done = () => {
-        if (gen === generation.current) lock();
+        if (gen === generation.current) lock({ tone: 'info', text: SIGN_IN_MESSAGES.signedOut });
       };
       api.signOut().then(done, done);
     }, [lock]);
 
     if (phase.name === 'locked') {
-      return h(
-        'main',
-        null,
-        h(
-          'section',
-          { className: 'panel locked', 'aria-labelledby': 'locked-title' },
-          h('h1', { id: 'locked-title' }, MESSAGES.lockedHeading),
-          h('p', null, MESSAGES.locked),
-          h(SignInForm, { onSignedIn: open }),
-        ),
-      );
+      return h(AuthLayout, null, h(SignInForm, { notice: phase.notice, onSignedIn: open }));
     }
     if (phase.name === 'unavailable') {
       return h(
@@ -627,12 +842,21 @@ export function createConsole(React, api) {
       );
     }
     if (phase.name === 'loading') {
-      return h('main', null, h('p', { role: 'status', className: 'panel' }, MESSAGES.loading));
+      return h(LoadingScreen);
     }
     return h(Catalog, { workflows, actions, mode, signingOut, onRun, onConfirm, onSignOut });
   }
 
   return App;
+}
+
+/** This origin's localStorage, or null where reading it is refused. */
+function browserStorage() {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function boot() {
@@ -649,7 +873,8 @@ function boot() {
     return;
   }
   const api = createOperatorApi((path, init) => globalThis.fetch(path, init));
-  ReactDOM.createRoot(container).render(React.createElement(createConsole(React, api)));
+  const App = createConsole(React, api, { storage: browserStorage(), now: Date.now });
+  ReactDOM.createRoot(container).render(React.createElement(App));
 }
 
 boot();

@@ -12,7 +12,7 @@ shows **Mode: LIVE** in production and **Mode: FIXTURE** against the local
 fixture server. See [operator-console-live.md](operator-console-live.md) for
 the API, sign-in and settings, and [operator-identity.md](operator-identity.md)
 for the operator check. Until zero sign in and the operator list are
-configured in production, the console stays on **Console locked**.
+configured in production, the console stays on the **zero sign in** screen ([operator-sign-in.md](operator-sign-in.md)).
 
 The staging billing check (`/operator/billing-check`, see
 [operator-billing-check.md](operator-billing-check.md)) is a separate,

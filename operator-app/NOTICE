@@ -14,3 +14,17 @@ React 18.3.1 (react) and React DOM 18.3.1 (react-dom)
 
 The production UMD builds of React and React DOM bundle the scheduler package
 (MIT, same copyright holder); its license is the same MIT text.
+
+Inter 5.3.1 (@fontsource/inter), latin subset, weights 400, 500, 600 and 700
+  Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter).
+  Licensed under the SIL Open Font License, Version 1.1.
+  Vendored files: vendor/fontsource-inter/inter-latin-{400,500,600,700}-normal.woff2
+  Full license text: vendor/fontsource-inter/LICENSE.
+  Source tarball, npm integrity and per-file sha512: vendor/provenance.json.
+
+ZUI design system (@cypher-asi/zui at 9e3d587, https://github.com/cypher-asi/zui)
+  Copyright (c) Cypher ASI. Licensed under the MIT License.
+  Its dark theme and cyan accent tokens and the Button, Input, Heading, Text and
+  Spinner rules are mirrored by hand, with zauth's sign-in layout
+  (https://github.com/cypher-asi/zauth at 3330f42), into the .zid section of
+  src/assets/style.css. No ZUI or zauth file is copied verbatim.

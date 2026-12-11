@@ -265,3 +265,216 @@ select:focus-visible {
   font-weight: 600;
   color: #7c2d12;
 }
+
+/* ==========================================================================
+ * zero sign in: the locked and loading screens, drawn like zauth.zero.tech.
+ *
+ * Mirrored by hand from zauth (github.com/cypher-asi/zauth, web/src at
+ * 3330f42: auth.css, styles.css, components/AuthLayout.tsx) and the ZUI design
+ * system it uses (github.com/cypher-asi/zui at 9e3d587, MIT: styles/tokens.css,
+ * themes.css dark + cyan accent, reset.css, base.css, and the Button, Input,
+ * Heading, Text and Spinner modules). ZUI's CSS-module classes are named
+ * zui-* here. Everything is scoped under .zid, so the catalog keeps its own
+ * styles. Fonts: Inter 5.3.1 by The Inter Project Authors, SIL Open Font
+ * License 1.1, from @fontsource/inter (vendor/fontsource-inter).
+ * ========================================================================== */
+
+@font-face { font-family: 'Inter'; font-style: normal; font-display: swap; font-weight: 400; src: url(./inter-latin-400-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-display: swap; font-weight: 500; src: url(./inter-latin-500-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-display: swap; font-weight: 600; src: url(./inter-latin-600-normal.woff2) format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-display: swap; font-weight: 700; src: url(./inter-latin-700-normal.woff2) format('woff2'); }
+
+/* ZUI tokens, dark theme, cyan accent; then zauth's type scale and control sizes. */
+.zid {
+  --space-1: 4px; --space-1-5: 6px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px;
+  --icon-md: 18px; --icon-xl: 24px;
+  --control-height-sm: 28px; --control-height-md: 32px; --control-width-default: 200px;
+  --radius-md: 0;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-sans);
+  --text-2xs: 11px; --text-xs: 12px; --text-sm: 12px; --text-base: 13px; --text-lg: 14px; --text-xl: 16px;
+  --font-normal: 400; --font-medium: 500; --font-semibold: 600;
+  --leading-tight: 1.25; --leading-normal: 1.5;
+  --transition-fast: 75ms ease-out;
+  --focus-outline: 1px solid color-mix(in srgb, var(--color-focus-ring) 70%, transparent);
+  --tracking-brand: -0.02em;
+
+  --color-bg: #09090b; --color-surface: #0e0e10; --color-elevated: #131316;
+  --color-border: #17171a; --color-border-light: #1f1f23;
+  --color-text-primary: #e6e8eb; --color-text-secondary: #969696; --color-text-muted: #6b7280;
+  --color-success: #01f4cb; --color-warning: #f59e0b; --color-error: #f4012a; --color-provisioning: #01a4f4;
+  --color-focus-ring: #ffffff; --color-selection: rgba(255, 255, 255, 0.2);
+  --color-overlay-subtle: rgba(255, 255, 255, 0.04); --color-overlay-heavy: rgba(255, 255, 255, 0.1);
+  --color-backdrop-medium: rgba(0, 0, 0, 0.4);
+  --color-accent: #01f4cb; --color-accent-muted: rgba(1, 244, 203, 0.15);
+
+  color-scheme: dark;
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+.zid { box-sizing: border-box; }
+html:has(.zid), body:has(.zid) { background: #09090b; color-scheme: dark; }
+html:has(.zid) { scrollbar-gutter: stable; }
+
+/* ZUI reset and base, scoped. */
+.zid *, .zid *::before, .zid *::after { margin: 0; padding: 0; box-sizing: border-box; }
+.zid :is(button, input) { font: inherit; color: inherit; }
+.zid svg { display: block; max-width: 100%; }
+.zid :is(p, h1) { overflow-wrap: break-word; }
+.zid :focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
+.zid ::selection { background: var(--color-selection); }
+.zid a {
+  color: var(--color-text-primary); font-weight: var(--font-medium);
+  text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--color-text-primary) 30%, transparent);
+  transition: text-decoration-color var(--transition-fast), color var(--transition-fast);
+}
+.zid a:hover { color: var(--color-text-primary); text-decoration-color: currentColor; }
+
+/* ZUI Heading (level 1) and Text. */
+.zid .zui-heading { font-family: var(--font-sans); font-weight: var(--font-semibold); line-height: var(--leading-tight); }
+.zid .zui-heading-primary { color: var(--color-text-primary); }
+.zid .zui-text { font-family: var(--font-sans); line-height: var(--leading-normal); }
+.zid .zui-text-secondary { color: var(--color-text-secondary); }
+.zid .zui-text-muted { color: var(--color-text-muted); }
+.zid .zui-text-sm { font-size: var(--text-sm); }
+
+/* ZUI Button (primary, no dim), sized by zauth's .btn rules. */
+.zid .zui-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-4); font-size: var(--text-base); font-weight: var(--font-medium);
+  border-radius: var(--radius-md); transition: all var(--transition-fast);
+  min-height: var(--control-height-md); min-width: var(--control-width-default);
+  cursor: pointer; text-decoration: none; border: 1px solid transparent; user-select: none; white-space: nowrap;
+}
+.zid .zui-button:focus-visible { box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-focus-ring); outline: none; }
+.zid .zui-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.zid .zui-button-primary { background-color: var(--color-elevated); color: var(--color-text-primary); border-color: var(--color-border); }
+.zid .zui-button-primary:hover:not(:disabled) { background-color: var(--color-border); border-color: var(--color-border-light); }
+.zid .btn.btn { min-width: 0; min-height: 0; height: var(--control-height-md); padding: 0 var(--space-3); font-size: var(--text-base); gap: var(--space-2); }
+.zid .btn.btn:focus-visible { box-shadow: none; outline: var(--focus-outline); outline-offset: 1px; }
+.zid .btn.btn-primary { background: var(--color-elevated); color: var(--color-text-primary); border-color: var(--color-border-light); }
+.zid .btn.btn-primary:hover:not(:disabled) { background: var(--color-border-light); border-color: var(--color-overlay-heavy); }
+.zid .btn .zui-spinner { width: 14px; height: 14px; }
+.zid .button-block { width: 100%; }
+
+/* ZUI Input in zauth's labelled .field. */
+.zid .zui-input {
+  width: 100%; min-width: var(--control-width-default); padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md); font-size: var(--text-base);
+  background-color: rgba(255, 255, 255, 0.01); border: 1px solid rgba(255, 255, 255, 0.04);
+  color: var(--color-text-primary); min-height: var(--control-height-md);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+.zid .zui-input:hover { background-color: rgba(255, 255, 255, 0.02); border-color: rgba(255, 255, 255, 0.08); }
+.zid .zui-input::placeholder { color: var(--color-text-secondary); }
+.zid .zui-input:focus, .zid .zui-input:focus-visible {
+  background-color: rgba(255, 255, 255, 0.02); border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.02); outline: none;
+}
+.zid .zui-input:disabled { opacity: 0.6; }
+@media (pointer: coarse), (max-width: 900px) { .zid .zui-input { font-size: 16px; } }
+.zid .field { display: flex; flex-direction: column; gap: var(--space-1-5); margin-bottom: var(--space-4); }
+.zid .field label { font-size: var(--text-xs); font-weight: var(--font-medium); color: var(--color-text-secondary); }
+.zid .field input { min-height: var(--control-height-md); padding-top: 5px; padding-bottom: 5px; line-height: 1.25; min-width: 0; }
+.zid .field .hint { color: var(--color-text-muted); font-size: var(--text-2xs); line-height: 1.45; }
+.zid .field [aria-invalid='true'] { border-color: color-mix(in srgb, var(--color-error) 60%, transparent); }
+
+/* ZUI Spinner and zauth's Loading row. */
+.zid .zui-spinner {
+  width: var(--icon-xl); height: var(--icon-xl); border: 2px solid var(--color-border);
+  border-top-color: var(--color-accent); border-radius: 50%; animation: zid-spin 0.8s linear infinite;
+}
+.zid .zui-spinner-sm { width: var(--icon-md); height: var(--icon-md); border-width: 1.5px; }
+.zid .loading { color: var(--color-text-muted); padding: var(--space-6) 0; min-height: 80px; display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-xs); }
+
+/* zauth's Alert (machina's Notice). An empty one keeps its space but draws nothing. */
+.zid .alert {
+  --tone: var(--color-text-muted);
+  position: relative; border: 1px solid color-mix(in srgb, var(--tone) 25%, transparent);
+  background: color-mix(in srgb, var(--tone) 5%, transparent); padding: var(--space-3) var(--space-4) var(--space-3) 30px;
+  margin-bottom: var(--space-4); color: var(--color-text-primary); font-size: var(--text-base); line-height: 1.5;
+  animation: zid-fade-in 120ms ease-out;
+}
+.zid .alert::before { content: ''; position: absolute; left: var(--space-3); top: 18px; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
+.zid .alert-error { --tone: var(--color-error); }
+.zid .alert-warning { --tone: var(--color-warning); }
+.zid .alert-info { --tone: var(--color-provisioning); }
+.zid .alert:empty { border-color: transparent; background: none; padding: 0; margin: 0; }
+.zid .alert:empty::before { content: none; }
+
+/* Wordmark. The display name is exactly "zero sign in", so it is not uppercased. */
+.zid .brand { color: var(--color-text-primary); text-decoration: none; }
+.zid .wordmark { display: inline-flex; align-items: center; gap: 10px; }
+.zid .wordmark-mark { width: 22px; height: 22px; flex-shrink: 0; color: var(--color-text-primary); }
+.zid .wordmark-name { font-size: var(--text-base); font-weight: var(--font-semibold); letter-spacing: var(--tracking-brand); text-transform: none; }
+.zid .footer-links { display: flex; align-items: baseline; gap: var(--space-3); }
+
+/* AuthLayout (zauth auth.css). */
+.zid.auth { min-height: 100vh; display: grid; place-items: center; padding: var(--space-4); background: var(--color-bg); }
+.zid .auth-card {
+  display: flex; width: 100%; max-width: 480px; margin: 0; padding: 0;
+  background: var(--color-bg); border: 1px solid var(--color-border);
+  box-shadow: 0 24px 48px -12px var(--color-backdrop-medium);
+  animation: zid-fade-in 120ms ease-out;
+}
+.zid .auth-pane { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: var(--space-8); }
+.zid .auth-home { align-self: flex-start; }
+.zid .auth-body { margin-top: auto; padding-top: 40px; }
+.zid .auth-body > * { animation: zid-fade-up 260ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.zid .auth-body h1 { font-size: var(--text-lg); font-weight: var(--font-medium); letter-spacing: 0; line-height: 1.3; margin-bottom: var(--space-5); }
+.zid .auth-body h1:has(+ p) { margin-bottom: var(--space-1); }
+.zid .auth-body p { margin-bottom: var(--space-3); }
+.zid .auth-body p:last-child { margin-bottom: 0; }
+.zid .auth-body h1 + p { color: var(--color-text-secondary); margin-bottom: var(--space-6); }
+.zid .auth-body .spaced-top { margin-top: var(--space-3); }
+.zid .auth-foot {
+  display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); flex-wrap: wrap;
+  margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--color-border);
+  color: var(--color-text-muted); font-size: var(--text-2xs); line-height: 1rem;
+}
+.zid .auth-art { position: relative; display: none; flex: 1; overflow: hidden; border-left: 1px solid var(--color-border); background: var(--color-bg); }
+.zid .auth-art-grid {
+  position: absolute; inset: 0;
+  background-image: linear-gradient(var(--color-border) 1px, transparent 1px), linear-gradient(90deg, var(--color-border) 1px, transparent 1px);
+  background-size: 40px 40px; background-position: -1px -1px;
+  mask-image: radial-gradient(ellipse at 50% 50%, #000 20%, transparent 75%);
+}
+.zid .auth-art-glow {
+  position: absolute; left: 50%; top: 50%; width: 520px; height: 520px; transform: translate(-50%, -50%);
+  background: radial-gradient(circle, var(--color-accent-muted) 0%, transparent 60%);
+  animation: zid-breathe 6s ease-in-out infinite;
+}
+.zid .auth-art-mark { position: absolute; left: 50%; top: 50%; width: 168px; height: 168px; transform: translate(-50%, -50%); color: var(--color-text-primary); }
+.zid .auth-art-caption {
+  position: absolute; left: var(--space-6); right: var(--space-6); bottom: var(--space-5);
+  display: flex; justify-content: space-between; gap: var(--space-4);
+  font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-text-muted);
+}
+.zid .auth-art-caption .auth-art-name { text-transform: none; }
+
+@keyframes zid-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes zid-fade-up { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes zid-breathe { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes zid-spin { to { transform: rotate(360deg); } }
+
+@media (min-width: 768px) {
+  .zid.auth { padding: var(--space-8) var(--space-4); }
+  .zid .auth-card { max-width: 1040px; min-height: 600px; }
+  .zid .auth-pane { flex: 0 0 440px; }
+  .zid .auth-art { display: block; }
+}
+@media (max-width: 480px) {
+  .zid.auth { padding: 0; place-items: stretch; }
+  .zid .auth-card { border: none; box-shadow: none; min-height: 100vh; }
+  .zid .auth-pane { padding: var(--space-6) var(--space-5); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zid *, .zid *::before, .zid *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+}

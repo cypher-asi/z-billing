@@ -3,14 +3,14 @@
 //
 //   node build.mjs
 //
-// 1. package.json (and package-lock.json) pin exactly the React versions
-//    recorded in vendor/provenance.json.
+// 1. package.json (and package-lock.json) pin exactly the React and Inter
+//    versions recorded in vendor/provenance.json.
 // 2. Every vendored file listed in vendor/provenance.json matches its sha512;
 //    any mismatch, missing file or symlink stops the build before dist/ is touched.
 // 3. src/index.html loads only the allowlisted same-origin assets, with no
 //    inline script or style.
 // 4. dist/ is written from scratch: index.html and assets/{React bundles,
-//    React licenses, app.js, api.js, style.css}.
+//    React licenses, Inter woff2 fonts, app.js, api.js, style.css}.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -27,12 +27,18 @@ const SCRIPT_ORDER = Object.freeze([
 ]);
 const STYLESHEET = `${ASSET_PREFIX}style.css`;
 
+/** The Inter faces zauth's sign-in page loads, referenced by style.css. */
+export const INTER_FONTS = Object.freeze(
+  [400, 500, 600, 700].map((weight) => `inter-latin-${weight}-normal.woff2`),
+);
+
 // vendor/<path> -> dist/assets/<name>
 const VENDOR_OUTPUTS = Object.freeze([
   ['react/react.production.min.js', 'react.production.min.js'],
   ['react/LICENSE', 'react.LICENSE'],
   ['react-dom/react-dom.production.min.js', 'react-dom.production.min.js'],
   ['react-dom/LICENSE', 'react-dom.LICENSE'],
+  ...INTER_FONTS.map((name) => [`fontsource-inter/${name}`, name]),
 ]);
 const SOURCE_ASSETS = Object.freeze(['app.js', 'api.js', 'style.css']);
 
@@ -146,6 +152,11 @@ export function verifyVendor(vendorDir, provenance) {
     if (!/^sha512-[A-Za-z0-9+/]+=*$/.test(entry?.integrity ?? '')) {
       fail(`vendor/provenance.json ${name} has no sha512 npm integrity`);
     }
+    // A scoped package (@scope/name) is vendored under its plain `dir`.
+    const dir = entry.dir === undefined ? name : entry.dir;
+    if (typeof dir !== 'string' || !/^[a-z0-9-]+$/.test(dir)) {
+      fail(`vendor/provenance.json ${name} has no safe vendor directory`);
+    }
     if (!Array.isArray(entry.files) || entry.files.length === 0) {
       fail(`vendor/provenance.json ${name} lists no files`);
     }
@@ -154,8 +165,8 @@ export function verifyVendor(vendorDir, provenance) {
       if (typeof rel !== 'string' || !/^[a-z0-9-]+\/[A-Za-z0-9.-]+$/.test(rel) || rel.split('/').includes('..')) {
         fail(`vendor/provenance.json ${name} lists an unsafe path ${JSON.stringify(rel)}`);
       }
-      if (!rel.startsWith(`${name}/`)) {
-        fail(`vendor/provenance.json ${name} lists ${rel} outside vendor/${name}/`);
+      if (!rel.startsWith(`${dir}/`)) {
+        fail(`vendor/provenance.json ${name} lists ${rel} outside vendor/${dir}/`);
       }
       if (typeof file.sha512 !== 'string' || !/^[0-9a-f]{128}$/.test(file.sha512)) {
         fail(`vendor/provenance.json ${rel} has no sha512 hex digest`);
@@ -207,12 +218,39 @@ export function checkIndexHtml(html) {
       fail(`src/index.html ${expected.src} must ${expected.module ? '' : 'not '}be type="module"`);
     }
   });
+  const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1];
+  if (csp === undefined) fail('src/index.html has no Content-Security-Policy meta');
+  for (const directive of ["default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'", "connect-src 'self'"]) {
+    if (!csp.split(';').map((part) => part.trim()).includes(directive)) {
+      fail(`src/index.html Content-Security-Policy lacks ${directive}`);
+    }
+  }
   if (!new RegExp(`<link rel="stylesheet" href="${STYLESHEET}">`).test(html)) {
     fail(`src/index.html must link the stylesheet ${STYLESHEET}`);
   }
   const allowed = new Set([STYLESHEET, ...SCRIPT_ORDER.map((script) => script.src)]);
   for (const [, , value] of html.matchAll(/\s(src|href)="([^"]*)"/gi)) {
     if (!allowed.has(value)) fail(`src/index.html references ${value}, which is not an allowlisted asset`);
+  }
+}
+
+/**
+ * style.css may load only the vendored Inter faces, by ./<file> url(): no
+ * @import, no other url() and no absolute URL text. Every face is used.
+ */
+export function checkStyles(css) {
+  if (/@import\b/i.test(css)) fail('style.css uses @import');
+  if (/[a-z][a-z0-9+.-]*:\/\//i.test(css)) fail('style.css contains an absolute URL');
+  const used = new Set();
+  for (const [, , url] of css.matchAll(/\burl\(\s*(['"]?)(.*?)\1\s*\)/gi)) {
+    const name = url.startsWith('./') ? url.slice(2) : null;
+    if (name === null || !INTER_FONTS.includes(name)) {
+      fail(`style.css references ${url}; only ./<vendored Inter woff2> is allowed`);
+    }
+    used.add(name);
+  }
+  for (const name of INTER_FONTS) {
+    if (!used.has(name)) fail(`style.css does not load ${name}`);
   }
 }
 
@@ -268,6 +306,7 @@ export function build(root = ROOT) {
   checkIndexHtml(html.toString('utf8'));
   const sources = new Map(SOURCE_ASSETS.map((name) => [name, readRegular(path.join(assetsDir, name))]));
   checkModules({ 'app.js': sources.get('app.js').toString('utf8'), 'api.js': sources.get('api.js').toString('utf8') });
+  checkStyles(sources.get('style.css').toString('utf8'));
 
   // Everything is verified; only now is dist/ replaced.
   const outputs = [['index.html', html]];

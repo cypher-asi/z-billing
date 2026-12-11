@@ -9,7 +9,7 @@
       "headers": { "Cache-Control": "no-store" }
     },
     {
-      "src": "^/operator/assets/([a-f0-9]{64}/(?:api\\.js|app\\.js|react(?:-dom)?\\.production\\.min\\.js|style\\.css))$",
+      "src": "^/operator/assets/([a-f0-9]{64}/(?:api\\.js|app\\.js|react(?:-dom)?\\.production\\.min\\.js|style\\.css|inter-latin-(?:400|500|600|700)-normal\\.woff2))$",
       "methods": ["GET", "HEAD"],
       "dest": "/operator/assets/$1",
       "headers": { "Cache-Control": "public, max-age=31536000, immutable" }
