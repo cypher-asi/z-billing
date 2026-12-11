@@ -116,11 +116,18 @@ cookie. To get the token into the browser, this repo adds the minimal piece:
   exp>; Path=/operator; HttpOnly; Secure; SameSite=Strict`. 401/403/503 set
   nothing. The cookie grants nothing by itself: every request re-verifies the
   token (signature, issuer, audience, freshness, introspection) and the grant.
-- **Console form.** The locked console offers "zero sign in access token":
-  paste a token and sign in. The console sends it once to the exchange and
-  never stores it in JavaScript. "Sign out" calls `DELETE /operator/api/session`.
+- **Console form.** The locked console is the zero sign in screen, drawn like
+  zauth.zero.tech ([operator-sign-in.md](operator-sign-in.md)). Its "Access
+  token" field takes a raw token or a whole `zid.session` value; the console
+  sends the token once to the exchange and never stores it in JavaScript.
+  "Sign out" clears `zid.session` in this origin and calls
+  `DELETE /operator/api/session`.
+- **Automatic sign-in.** When the cookie session is missing or rejected, the
+  console reads zauth's `zid.session` from this origin's localStorage and, if
+  it holds an unexpired token, exchanges it once with no prompt. See
+  [operator-sign-in.md](operator-sign-in.md).
 - zero sign in tokens live at most 900 seconds, so the console locks when the
-  token expires. Paste a fresh token to continue.
+  token expires. Sign in again to continue.
 
 What the zero sign in side has to provide:
 
@@ -129,11 +136,13 @@ What the zero sign in side has to provide:
 2. Tokens whose `aud` contains `AUTH_AUDIENCE` (`z-billing` by default), not
    `zero-vault`.
 3. A way for an operator to get such a token: today, from zauth's login
-   response. For a seamless flow, zauth (or the app that signs operators in)
-   can either redirect to a page that posts the token to
+   response. For a seamless flow, zauth needs a hand-off to zpay.zero.tech
+   (see [operator-sign-in.md](operator-sign-in.md#what-zauth-needs-for-cross-site-sign-in)):
+   either a redirect to a page that posts the token to
    `POST https://zpay.zero.tech/operator/api/session` as a bearer header, or
-   set the `access_token` cookie for `zpay.zero.tech` itself. Don't do both:
-   two `access_token` cookies count as not signed in.
+   one that leaves `zid.session` in zpay.zero.tech's localStorage. Don't also
+   set an `access_token` cookie: two `access_token` cookies count as not
+   signed in.
 
 ## Settings
 

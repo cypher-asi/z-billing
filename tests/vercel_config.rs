@@ -62,9 +62,10 @@ fn vercel_json_is_the_only_project_config() {
     }
 }
 
-/// The operator console shell page and its five fingerprinted assets.
+/// The operator console shell page and its nine fingerprinted assets (the
+/// React bundles, the console's own files and the four Inter faces).
 const SHELL_SRC: &str = r"^/(?:operator/?)?$";
-const ASSETS_SRC: &str = r"^/operator/assets/([a-f0-9]{64}/(?:api\.js|app\.js|react(?:-dom)?\.production\.min\.js|style\.css))$";
+const ASSETS_SRC: &str = r"^/operator/assets/([a-f0-9]{64}/(?:api\.js|app\.js|react(?:-dom)?\.production\.min\.js|style\.css|inter-latin-(?:400|500|600|700)-normal\.woff2))$";
 
 #[test]
 fn billing_function_packaging_is_unchanged() {
@@ -95,7 +96,7 @@ fn billing_function_packaging_is_unchanged() {
     );
 }
 
-/// Only GET/HEAD of the locked shell page and of the five fingerprinted
+/// Only GET/HEAD of the locked shell page and of the nine fingerprinted
 /// assets bypass the billing function; the catch-all to /api/billing is the
 /// last route, so nothing after it can shadow or widen it.
 #[test]
@@ -161,7 +162,7 @@ fn only_locked_shell_and_fingerprinted_assets_bypass_billing() {
             "asset route {src} must require a 64-hex version directory"
         );
     }
-    // The fingerprinted-asset pattern names exactly the five allowlisted
+    // The fingerprinted-asset pattern names exactly the nine allowlisted
     // files: no wildcard file name, no LICENSE, no source maps.
     for forbidden in [".*", ".+", "[^", "LICENSE", ".map", "index"] {
         assert!(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce operator-app/vendor/ from the pinned React npm tarballs.
+"""Reproduce operator-app/vendor/ from the pinned npm tarballs (React, React DOM, Inter).
 
 Offline by default: the tarballs are read from a local cache directory and the
 run stops if one is missing. Network access happens only with --download, which
@@ -8,8 +8,10 @@ the pins below, and only then stores the tarball in the cache.
 
 Every tarball (cached or downloaded) must match its pinned npm sha512 integrity
 before anything is extracted. Only package/LICENSE and
-package/umd/<name>.production.min.js are read from each tarball; nothing else
-is extracted and no archive paths are written to disk. The script then rewrites
+package/umd/<name>.production.min.js are read from each React tarball, and
+only package/LICENSE and the four latin woff2 files (400, 500, 600, 700) from
+@fontsource/inter, the face zauth's sign-in page uses; nothing else is
+extracted and no archive paths are written to disk. The script then rewrites
 vendor/<name>/... and vendor/provenance.json deterministically.
 
 Usage (from operator-app/):
@@ -48,7 +50,18 @@ PACKAGES = [
         "tarball": f"{REGISTRY}/react-dom/-/react-dom-18.3.1.tgz",
         "integrity": "sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==",
     },
+    {
+        # The font zauth bundles (web/package-lock.json at zauth 3330f42).
+        "name": "@fontsource/inter",
+        "dir": "fontsource-inter",
+        "license": "OFL-1.1",
+        "version": "5.3.1",
+        "tarball": f"{REGISTRY}/@fontsource/inter/-/inter-5.3.1.tgz",
+        "integrity": "sha512-RaUCOltVCcHt10SO6RK5+93r+TfQkvgqZNetztdxEfEwb/+nLNGrDryDKg3giaDv5w5b9jL3WGFh4PIBUHhRHw==",
+    },
 ]
+
+INTER_WEIGHTS = (400, 500, 600, 700)
 
 DOWNLOAD_TIMEOUT_SECONDS = 60
 MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024
@@ -67,8 +80,20 @@ def npm_integrity(data):
     return "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode("ascii")
 
 
-def extracted_files(name):
+def vendor_dir_name(pkg):
+    return pkg.get("dir", pkg["name"])
+
+
+def extracted_files(pkg):
     """(path inside the tarball, path relative to vendor/) for each kept file."""
+    name = pkg["name"]
+    if name == "@fontsource/inter":
+        folder = vendor_dir_name(pkg)
+        fonts = [
+            (f"package/files/inter-latin-{weight}-normal.woff2", f"{folder}/inter-latin-{weight}-normal.woff2")
+            for weight in INTER_WEIGHTS
+        ]
+        return [("package/LICENSE", f"{folder}/LICENSE"), *fonts]
     return [
         ("package/LICENSE", f"{name}/LICENSE"),
         (f"package/umd/{name}.production.min.js", f"{name}/{name}.production.min.js"),
@@ -125,7 +150,8 @@ def download(pkg, cache_path):
 
 
 def load_tarball(pkg, cache_dir, allow_download):
-    cache_path = cache_dir / f"{pkg['name']}-{pkg['version']}.tgz"
+    cache_name = pkg["name"].lstrip("@").replace("/", "-")
+    cache_path = cache_dir / f"{cache_name}-{pkg['version']}.tgz"
     if cache_path.is_file():
         data = cache_path.read_bytes()
     elif allow_download:
@@ -169,7 +195,7 @@ def build(cache_dir, allow_download):
     outputs = []
     for pkg in PACKAGES:
         data = load_tarball(pkg, cache_dir, allow_download)
-        files = extracted_files(pkg["name"])
+        files = extracted_files(pkg)
         members = read_members(data, [source for source, _ in files])
         entries = []
         for source, relative in files:
@@ -180,11 +206,13 @@ def build(cache_dir, allow_download):
                 "path": relative,
                 "sha512": hashlib.sha512(content).hexdigest(),
             })
+        entry = {"dir": pkg["dir"]} if "dir" in pkg else {}
         provenance["packages"][pkg["name"]] = {
+            **entry,
             "version": pkg["version"],
             "tarball": pkg["tarball"],
             "integrity": pkg["integrity"],
-            "license": "MIT",
+            "license": pkg.get("license", "MIT"),
             "files": entries,
         }
     # Write only after every package verified, so a failure leaves vendor/ untouched.
@@ -207,7 +235,7 @@ def main(argv):
         "--cache-dir",
         type=Path,
         default=default_cache_dir(),
-        help="directory holding <name>-<version>.tgz (default: %(default)s)",
+        help="directory holding <name>-<version>.tgz (scope '@' dropped, '/' as '-') (default: %(default)s)",
     )
     args = parser.parse_args(argv)
     try:
