@@ -11,14 +11,17 @@ A complete Rust example demonstrating how to integrate with the zid identity sys
    Windows:
    ```cmd
    set SERVICE_MASTER_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-   cargo run -p zid-server
+   cargo run -p zid-server --features rocksdb
    ```
 
    Linux/macOS:
    ```bash
    export SERVICE_MASTER_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-   cargo run -p zid-server
+   cargo run -p zid-server --features rocksdb
    ```
+
+   `--features rocksdb` gives the server local storage (needs clang to build);
+   without it, set `DATABASE_URL` to a Postgres URL.
 
 2. **Test with the Client**
 

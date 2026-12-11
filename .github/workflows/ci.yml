@@ -67,30 +67,26 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
+  # Default features: no RocksDB, so no librocksdb-sys (about 16 minutes
+  # cold) and no libclang. This is also the feature set Dockerfile.vercel
+  # ships. The desktop app (zid-bin) needs RocksDB and is skipped here; the
+  # rocksdb job below covers it.
   clippy:
     name: clippy
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      # librocksdb-sys generates its bindings with bindgen, which needs
-      # libclang; ubuntu-latest (26.04) no longer ships it.
-      - name: Install libclang
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libclang-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
-      # The feature set Dockerfile.vercel ships (Postgres only, no rocksdb),
-      # which --all-features does not cover.
-      - name: Check zid-server as built for Vercel
-        run: cargo check --locked -p zid-server --no-default-features
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   test:
     name: test
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     env:
       # zid-storage's test harness creates one fresh database per test on
       # this server instead of starting its own Docker container.
@@ -98,6 +94,45 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Started with docker run rather than a job service: services cannot
+      # pass server flags, and parallel tests need more than the default 100
+      # connections. Same image and flags as crates/zid-storage/src/testing.rs.
+      - name: Start Postgres
+        run: |
+          docker run -d --name zid-ci-postgres \
+            -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 \
+            postgres:17-alpine \
+            -c fsync=off -c synchronous_commit=off -c max_connections=1000
+          for _ in $(seq 60); do
+            if docker exec zid-ci-postgres pg_isready -h 127.0.0.1 -U postgres -q; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs zid-ci-postgres
+          echo "Postgres did not become ready" >&2
+          exit 1
+      # Default features (memory and Postgres backends), as in clippy.
+      - run: cargo test --locked --workspace
+
+  # The opt-in `rocksdb` feature, so the RocksDB path does not rot: the
+  # backend and its KvBackend conformance run, the legacy plaintext
+  # migration, the RocksDB integration cases and the desktop app (zid-bin),
+  # with clippy and every test on all features. The only job that builds
+  # librocksdb-sys; its build is cached between runs. Production does not
+  # use RocksDB, so deploy-production does not wait for it.
+  rocksdb:
+    name: rocksdb (all features)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      ZID_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       # librocksdb-sys generates its bindings with bindgen, which needs
       # libclang; ubuntu-latest (26.04) no longer ships it.
       - name: Install libclang
@@ -121,7 +156,8 @@ jobs:
           docker logs zid-ci-postgres
           echo "Postgres did not become ready" >&2
           exit 1
-      - run: cargo test --locked --all --all-features
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --workspace --all-features
 
   msrv:
     name: MSRV (1.88.0)
@@ -131,12 +167,8 @@ jobs:
       - uses: actions/checkout@v7
       # Keep in step with rust-version in Cargo.toml.
       - uses: dtolnay/rust-toolchain@1.88.0
-      # librocksdb-sys generates its bindings with bindgen, which needs
-      # libclang; ubuntu-latest (26.04) no longer ships it.
-      - name: Install libclang
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libclang-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --locked --workspace --all-targets --all-features
+      - run: cargo check --locked --workspace --all-targets
 
   web:
     name: web app

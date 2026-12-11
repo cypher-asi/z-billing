@@ -124,6 +124,8 @@ zid is a modular authentication system built on the principle that cryptographic
 
 zid is fully open source. Cypher operates the main authentication server at **https://auth.zero.tech** for public use, but anyone can run their own zid server. The system is designed to be self-hosted with no vendor lock-in—your cryptographic keys remain under your control regardless of which server you use.
 
+A self-hosted server stores its records in Postgres (`DATABASE_URL`) or, on a single node, in a local RocksDB directory. RocksDB is an opt-in build feature: build with `cargo build --release -p zid-server --features rocksdb` (see [Building](#building)).
+
 ### Identity Tiers
 
 zid supports two identity tiers to accommodate different security requirements and onboarding flows:
@@ -536,6 +538,7 @@ The system is composed of modular crates organized in three layers:
 
 - Rust 1.75.0 or later
 - OpenSSL development libraries
+- For the `rocksdb` feature only (desktop app, single-node self-hosting): clang/libclang and a C++ toolchain
 
 ### Building
 
@@ -546,6 +549,26 @@ cargo build --workspace
 # Run tests
 cargo test --workspace
 ```
+
+RocksDB storage is off by default, so these commands do not build
+`librocksdb-sys` (it needs clang/libclang and a C++ toolchain and takes about
+15 minutes cold). Without it `zid-server` runs on Postgres (`DATABASE_URL`),
+or on memory with `RUN_MODE=dev` and `STORAGE_BACKEND=memory`. Turn it on
+with the `rocksdb` feature where local storage is needed:
+
+```bash
+# Self-hosted single-node server on RocksDB at DATABASE_PATH
+cargo build --release -p zid-server --features rocksdb
+
+# Desktop app (embeds zid-server on RocksDB; it is skipped without the feature)
+cargo run -p zid-bin --features rocksdb
+
+# Everything, RocksDB included (what CI's `rocksdb` job runs)
+cargo test --workspace --all-features
+```
+
+A server built without the feature refuses to start when `STORAGE_BACKEND=rocksdb`
+is set or `DATABASE_URL` is missing, and its error names the build command above.
 
 ### Running the Server
 
@@ -560,8 +583,9 @@ export SERVICE_MASTER_KEY=$(openssl rand -hex 32)
 # On Windows PowerShell:
 $env:SERVICE_MASTER_KEY = -join ((1..64) | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
 
-# Run the server
-cargo run -p zid-server
+# Run the server on local RocksDB storage (or set DATABASE_URL for Postgres
+# and drop --features rocksdb)
+cargo run -p zid-server --features rocksdb
 ```
 
 The server starts on `http://127.0.0.1:9999` by default.
@@ -576,7 +600,7 @@ The server starts on `http://127.0.0.1:9999` by default.
 | `DATABASE_URL_UNPOOLED` | No | - | Direct Postgres URL used for migrations (required when `DATABASE_URL` is a Neon `-pooler` host) |
 | `DATABASE_POOL_MAX_CONNECTIONS` | No | `5` | Connection pool size per instance |
 | `DATABASE_MIGRATE_ON_START` | No | `true` | Apply migrations at startup (advisory-locked, safe with many instances) |
-| `DATABASE_PATH` | No | `./data/zid.db` | RocksDB directory, used when `DATABASE_URL` is unset |
+| `DATABASE_PATH` | No | `./data/zid.db` | RocksDB directory, used when `DATABASE_URL` is unset (builds with `--features rocksdb` only) |
 | `DATABASE_ALLOW_PLAINTEXT_HOST` | No | - | Local proofs only: one single-label Postgres host (e.g. a container name) exempt from the forced `verify-full`, keeping the URL's `sslmode`. Refused when `VERCEL` is set; never set it for a hosted database |
 | `PORT` | No | - | Port to listen on all interfaces when `BIND_ADDRESS` is unset (hosting platforms) |
 | `RUN_MODE` | No | `prod` | Run mode (`dev` or `prod`) |
@@ -1005,10 +1029,14 @@ The system is feature-complete with all major subsystems implemented:
 cargo fmt --all
 
 # Check lints
-cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 
 # Run tests
 cargo test --workspace
+
+# Same with RocksDB and the desktop app (slow first build, needs clang)
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
 ```
 
 ## License

@@ -6,9 +6,17 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+# The desktop app embeds zid-server on RocksDB, so it cannot be built without
+# it: `cargo run -p zid-bin --features rocksdb`. Not a default feature, so a
+# plain `cargo build`/`cargo test --workspace` skips the app instead of
+# building librocksdb-sys (see zid-storage).
+rocksdb = ["zid-server/rocksdb"]
+
 [[bin]]
 name = "zid-bin"
 path = "src/main.rs"
+required-features = ["rocksdb"]
 
 [dependencies]
 # PQ-Hybrid crypto

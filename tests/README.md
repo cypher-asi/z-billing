@@ -33,6 +33,16 @@ cargo test --test identity_creation -- --ignored
 cargo test --test identity_creation -- --ignored --nocapture
 ```
 
+### Include the RocksDB cases
+
+The servers in these tests run on memory or Postgres storage. The RocksDB
+cases (for example in `opaque_login_state.rs`) need the `rocksdb` feature,
+which builds librocksdb-sys (clang required, slow first build):
+
+```bash
+cargo test -p zid-integration-tests --features rocksdb
+```
+
 ## Writing New Tests
 
 1. Create a new file in `tests/integration/` (e.g., `auth_flow.rs`)

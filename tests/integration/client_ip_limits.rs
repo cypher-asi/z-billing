@@ -1,4 +1,4 @@
-//! Client-IP buckets of the rate limits, over HTTP on RocksDB behind a
+//! Client-IP buckets of the rate limits, over HTTP on memory storage behind a
 //! trusted proxy: IPv6 clients are counted per /64 by the global limit, and
 //! sign-up routes share a per-IP window of 20 requests an hour.
 
@@ -7,17 +7,16 @@ use serde_json::{json, Value};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// A server on RocksDB that trusts `X-Forwarded-For` from 127.0.0.1.
-async fn start_behind_proxy() -> Result<(String, tempfile::TempDir), Box<dyn std::error::Error>> {
-    let data_dir = tempfile::tempdir()?;
+/// A server on memory storage that trusts `X-Forwarded-For` from 127.0.0.1.
+async fn start_behind_proxy() -> Result<String, Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
-    let storage = zid_server::config::StorageConfig::RocksDb(data_dir.path().join("zid.db"));
+    let storage = zid_server::config::StorageConfig::Memory;
     let mut config = zid_server::embedded_config(address, [9u8; 32], storage);
     config.trusted_proxies = vec!["127.0.0.1".parse()?];
     let server = zid_server::start(listener, config).await?;
     tokio::spawn(server.run());
-    Ok((format!("http://{address}"), data_dir))
+    Ok(format!("http://{address}"))
 }
 
 async fn health(http: &Client, base: &str, client_ip: &str) -> reqwest::Result<reqwest::Response> {
@@ -54,7 +53,7 @@ fn sign_up_init(i: u32) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn global_limit_counts_an_ipv6_64_as_one_client() -> TestResult {
-    let (base, _dir) = start_behind_proxy().await?;
+    let base = start_behind_proxy().await?;
     let http = Client::new();
     for i in 1..=100u32 {
         let response = health(&http, &base, &format!("2001:db8:1:2::{i:x}")).await?;
@@ -72,7 +71,7 @@ async fn global_limit_counts_an_ipv6_64_as_one_client() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sign_up_routes_share_a_per_ip_window() -> TestResult {
-    let (base, _dir) = start_behind_proxy().await?;
+    let base = start_behind_proxy().await?;
     let http = Client::new();
     let ip = "2001:db8:5:6::1";
     let init = "/v1/identity/email/register/init";

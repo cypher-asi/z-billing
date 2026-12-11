@@ -2,6 +2,12 @@
 
 Helper scripts for running the zid server.
 
+The dev and prod scripts build `zid-server` with `--features rocksdb`, so it
+keeps its records in a local RocksDB directory (`DATABASE_PATH`) unless
+`DATABASE_URL` points it at Postgres. RocksDB is off in a plain `cargo build`;
+its first build compiles librocksdb-sys, which needs clang (libclang) and a
+C++ toolchain and takes several minutes.
+
 ## Development
 
 ### Windows (PowerShell)
@@ -82,7 +88,7 @@ ROOT_DIRECTORY=crates/zid-server ./scripts/vercel-check.sh
 | `SERVICE_MASTER_KEY` | (auto-generated) | (required) | 64-char hex key |
 | `BIND_ADDRESS` | `127.0.0.1:9999` | `0.0.0.0:9999` | Listen address |
 | `RUST_LOG` | `debug` | `info` | Log level |
-| `DATABASE_PATH` | `./data/zid.db` | `./data/zid.db` | RocksDB path (used when `DATABASE_URL` is unset) |
+| `DATABASE_PATH` | `./data/zid.db` | `./data/zid.db` | RocksDB path (used when `DATABASE_URL` is unset; needs `--features rocksdb`) |
 | `DATABASE_URL` | (unset) | (unset) | Postgres URL; when set, records go to Postgres, encrypted |
 
 ## Testing the Server

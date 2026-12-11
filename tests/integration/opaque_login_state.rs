@@ -1,6 +1,7 @@
-//! OPAQUE email-login state on both server backends: it is written, read
+//! OPAQUE email-login state on the server backends: it is written, read
 //! back and removed by the cleanup task once its 60-second TTL has passed.
-//! On Postgres the stored row must also be sealed.
+//! On Postgres the stored row must also be sealed. The RocksDB case needs
+//! this crate's `rocksdb` feature (CI's `rocksdb` job).
 
 use std::sync::Arc;
 use uuid::Uuid;
@@ -111,6 +112,7 @@ async fn opaque_login_state_lifecycle_on_postgres_is_sealed() {
     }
 }
 
+#[cfg(feature = "rocksdb")]
 #[tokio::test]
 async fn opaque_login_state_lifecycle_on_rocksdb() {
     let dir = tempfile::tempdir().unwrap();
@@ -132,11 +134,7 @@ struct EarlierLoginState {
 
 #[tokio::test]
 async fn cleanup_removes_expired_states_of_the_earlier_shape() {
-    let dir = tempfile::tempdir().unwrap();
-    let storage = EncryptedStorage::rocksdb(dir.path().join("db"), test_cipher())
-        .await
-        .unwrap();
-    let storage = Arc::new(storage);
+    let storage = Arc::new(EncryptedStorage::in_memory(test_cipher()));
     let id = Uuid::new_v4();
     let earlier = EarlierLoginState {
         server_login_bytes: b"server-login-state-bytes".to_vec(),

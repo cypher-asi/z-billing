@@ -26,16 +26,19 @@ fn copy(shard: &ShamirShare) -> ShamirShare {
 
 struct TestServer {
     url: String,
-    _data: tempfile::TempDir,
 }
 
+/// A server on memory storage: the flows do not depend on the backend, and
+/// the default build has no RocksDB.
 async fn start_server() -> TestServer {
-    let data = tempfile::tempdir().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let path = data.path().to_path_buf();
-    tokio::spawn(async move { zid_server::serve_embedded(listener, path).await });
-    TestServer { url, _data: data }
+    let address = listener.local_addr().unwrap();
+    let storage = zid_server::config::StorageConfig::Memory;
+    let config = zid_server::embedded_config(address, [7u8; 32], storage);
+    tokio::spawn(zid_server::serve(listener, config));
+    TestServer {
+        url: format!("http://{address}"),
+    }
 }
 
 async fn create_identity(server: &str, dir: &Path) -> (Uuid, Vec<ShamirShare>) {

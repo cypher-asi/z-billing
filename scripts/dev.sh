@@ -23,5 +23,7 @@ echo "Bind Address: $BIND_ADDRESS"
 echo "Log Level: $RUST_LOG"
 echo ""
 
-# Run the server
-cargo run -p zid-server
+# Run the server. The `rocksdb` feature (off by default) gives it local
+# storage at DATABASE_PATH when DATABASE_URL is unset; its first build
+# compiles librocksdb-sys, which needs clang and takes several minutes.
+cargo run -p zid-server --features rocksdb

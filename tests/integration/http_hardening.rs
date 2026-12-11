@@ -8,17 +8,16 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const ORIGINS: [&str; 2] = ["https://zauth.zero.tech", "http://localhost:3000"];
 
-/// A server on RocksDB that allows both [`ORIGINS`].
-async fn start() -> Result<(String, tempfile::TempDir), Box<dyn std::error::Error>> {
-    let data_dir = tempfile::tempdir()?;
+/// A server on memory storage that allows both [`ORIGINS`].
+async fn start() -> Result<String, Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
-    let storage = zid_server::config::StorageConfig::RocksDb(data_dir.path().join("zid.db"));
+    let storage = zid_server::config::StorageConfig::Memory;
     let mut config = zid_server::embedded_config(address, [9u8; 32], storage);
     config.cors_allowed_origins = ORIGINS.iter().map(|o| format!("{o}/")).collect();
     let server = zid_server::start(listener, config).await?;
     tokio::spawn(server.run());
-    Ok((format!("http://{address}"), data_dir))
+    Ok(format!("http://{address}"))
 }
 
 async fn preflight(http: &Client, base: &str, origin: &str) -> reqwest::Response {
@@ -43,7 +42,7 @@ fn allowed_origin(response: &reqwest::Response) -> Option<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_configured_origin_passes_cors() -> TestResult {
-    let (base, _dir) = start().await?;
+    let base = start().await?;
     let http = Client::new();
     for origin in ORIGINS {
         let response = preflight(&http, &base, origin).await;
@@ -63,7 +62,7 @@ async fn every_configured_origin_passes_cors() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn answers_carry_security_headers() -> TestResult {
-    let (base, _dir) = start().await?;
+    let base = start().await?;
     let http = Client::new();
     let ok = http.get(format!("{base}/health")).send().await?;
     let refused = http.get(format!("{base}/v1/identity")).send().await?;
@@ -84,7 +83,7 @@ async fn answers_carry_security_headers() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn errors_answer_fixed_messages() -> TestResult {
-    let (base, _dir) = start().await?;
+    let base = start().await?;
     let http = Client::new();
     let unknown = uuid::Uuid::new_v4();
     let response = http
@@ -101,7 +100,7 @@ async fn errors_answer_fixed_messages() -> TestResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn oversized_input_is_refused() -> TestResult {
-    let (base, _dir) = start().await?;
+    let base = start().await?;
     let http = Client::new();
     let login = format!("{base}/v1/auth/login/email/init");
     let long_email = format!("{}@example.com", "a".repeat(300));

@@ -52,7 +52,8 @@ ENVIRONMENT VARIABLES:
                                   set). Default: postgres when DATABASE_URL is
                                   set, else rocksdb
     DATABASE_URL                  Pooled Postgres URL; selects Postgres storage
-                                  (required when built without RocksDB)
+                                  (required unless built with
+                                  --features rocksdb)
     DATABASE_URL_UNPOOLED         Direct Postgres URL used for migrations
                                   (default: DATABASE_URL)
     DATABASE_POOL_MAX_CONNECTIONS Pool size per instance (default: 5)

@@ -17,8 +17,8 @@
 #                           Docker, so it needs git access to that repository)
 #   ZID_STORAGE=postgres    (default) throwaway Postgres container, as on Vercel
 #   ZID_STORAGE=rocksdb     no Postgres: STORAGE_BACKEND=rocksdb in a temporary
-#                           directory, with a default-features build (binary
-#                           mode only; the Vercel image has no RocksDB)
+#                           directory, with a `--features rocksdb` build
+#                           (binary mode only; the Vercel image has no RocksDB)
 #   POSTGRES_IMAGE=postgres:16-alpine
 #   KEEP=1                  leave the containers and server log for inspection
 #   FAKE_OAUTH=0            no fake Google OAuth client (default 1, see below)
@@ -135,8 +135,8 @@ start_server_docker() {
 }
 
 start_server_rocksdb() {
-    echo "Building zid-server with default features (RocksDB)..."
-    if ! cargo build --release --locked -p zid-server >"$log_file" 2>&1; then
+    echo "Building zid-server with --features rocksdb..."
+    if ! cargo build --release --locked -p zid-server --features rocksdb >"$log_file" 2>&1; then
         cat "$log_file" >&2
         exit 2
     fi
