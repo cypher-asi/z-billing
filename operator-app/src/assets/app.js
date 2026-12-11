@@ -10,16 +10,19 @@
 // and messages: labelsFor(mode) and messagesFor(mode). Fixture strings are the
 // defaults, so helpers called without a mode keep their fixture wording.
 //
-// Signing in (startConsole): the HttpOnly cookie session first; when that
-// locks, zauth's `zid.session` in this origin's localStorage is exchanged once
-// with no prompt; otherwise the zero sign in screen, drawn like
-// zauth.zero.tech (AuthLayout, SignInForm; styles under .zid in style.css).
+// Signing in (startConsole): the HttpOnly cookie session first (which is also
+// where the zero sign in redirect flow lands); when that locks, zauth's
+// `zid.session` in this origin's localStorage is exchanged once with no
+// prompt; otherwise the zero sign in screen, drawn like zauth.zero.tech
+// (AuthLayout, SignInForm; styles under .zid in style.css), with "Continue
+// with zero sign in" when the server reports the redirect flow is configured.
 
 import {
   ForbiddenError,
   InvalidCatalogError,
   RejectedError,
   RequestRefusedError,
+  SIGN_IN_START_PATH,
   SessionRejectedError,
   UnauthorizedError,
   accessTokenFromInput,
@@ -96,6 +99,10 @@ export const SIGN_IN_MESSAGES = Object.freeze({
   unavailable: 'zero sign in could not be checked right now. Try again later.',
   refused: 'That does not look like an access token. Nothing was sent.',
   failed: 'Sign in could not be completed. The request was not retried.',
+  continueWith: 'Continue with zero sign in',
+  orToken: 'Or use an access token',
+  cancelled: 'Sign in was cancelled at zero sign in.',
+  invalidRequest: 'That sign-in could not be completed (it expired or was already used). Start again.',
 });
 
 const NO_ACTION = Object.freeze({
@@ -220,9 +227,12 @@ export function catalogFailureText(error) {
   );
 }
 
-/** The locked phase, with an optional { tone, text } notice for the sign-in screen. */
-export function lockedPhase(notice = null) {
-  return Object.freeze({ name: 'locked', notice });
+/**
+ * The locked phase: an optional { tone, text } notice for the sign-in screen,
+ * and whether the zero sign in redirect ("Continue with zero sign in") is on.
+ */
+export function lockedPhase(notice = null, redirect = false) {
+  return Object.freeze({ name: 'locked', notice, redirect: redirect === true });
 }
 
 function readyPhase(session, workflows, via) {
@@ -235,23 +245,33 @@ function openFailurePhase(error) {
     : Object.freeze({ name: 'unavailable', text: catalogFailureText(error) });
 }
 
+/** The query parameter the sign-in callback redirects back with. */
+export const SIGN_IN_RESULT_PARAM = 'sign_in';
+
+const SIGN_IN_RESULT_NOTICES = Object.freeze({
+  cancelled: Object.freeze({ tone: 'info', text: SIGN_IN_MESSAGES.cancelled }),
+  invalid_request: Object.freeze({ tone: 'error', text: SIGN_IN_MESSAGES.invalidRequest }),
+  not_signed_in: Object.freeze({ tone: 'error', text: SIGN_IN_MESSAGES.unauthorized }),
+  not_an_operator: Object.freeze({ tone: 'error', text: SIGN_IN_MESSAGES.notOperator }),
+  unavailable: Object.freeze({ tone: 'error', text: SIGN_IN_MESSAGES.unavailable }),
+});
+
 /**
- * The first phase of a page load, with no prompt:
- *
- * 1. The cookie session: api.openConsole() (session check, then catalog).
- * 2. When that locks, zauth's `zid.session` in `storage`: a present,
- *    unexpired, well-formed token is exchanged once (api.signIn, one bearer
- *    POST), then the catalog is loaded. The server checks the token as for
- *    any zero sign in token (audience, freshness, introspection) and the
- *    operator grant (OPERATOR_IDENTITY_IDS).
- * 3. Otherwise the locked phase: no notice when there is no stored session
- *    (or it is not zauth's shape), an expired notice when it has expired,
- *    and the server's refusal (401, 403, 503) when the exchange failed.
- *
- * Resolves to { name: 'ready', mode, workflows, via: 'cookie' | 'zid.session' },
- * { name: 'locked', notice } or { name: 'unavailable', text }; never rejects.
+ * The notice for the `sign_in` result in a location search string (as the
+ * redirect callback sends back), or null for none or an unknown value.
  */
-export async function startConsole(api, { storage = null, now = Date.now } = {}) {
+export function signInResultNotice(search) {
+  let value;
+  try {
+    value = new URLSearchParams(typeof search === 'string' ? search : '').get(SIGN_IN_RESULT_PARAM);
+  } catch {
+    return null;
+  }
+  return value !== null && Object.hasOwn(SIGN_IN_RESULT_NOTICES, value) ? SIGN_IN_RESULT_NOTICES[value] : null;
+}
+
+/** Cookie session, then zauth's stored session; see startConsole. */
+async function openWithoutPrompt(api, storage, now) {
   try {
     const opened = await api.openConsole();
     return readyPhase(opened.session, opened.workflows, 'cookie');
@@ -278,6 +298,36 @@ export async function startConsole(api, { storage = null, now = Date.now } = {})
   } catch (error) {
     return openFailurePhase(error);
   }
+}
+
+/**
+ * The first phase of a page load, with no prompt:
+ *
+ * 1. The cookie session: api.openConsole() (session check, then catalog).
+ *    This is also where the redirect flow lands: its callback sets the
+ *    cookie and sends the browser to /operator.
+ * 2. When that locks, zauth's `zid.session` in `storage` (same-site
+ *    fallback): a present, unexpired, well-formed token is exchanged once
+ *    (api.signIn, one bearer POST), then the catalog is loaded. The server
+ *    checks the token as for any zero sign in token (audience, freshness,
+ *    introspection) and the operator grant (OPERATOR_IDENTITY_IDS).
+ * 3. Otherwise the locked phase: no notice when there is no stored session
+ *    (or it is not zauth's shape), an expired notice when it has expired,
+ *    and the server's refusal (401, 403, 503) when the exchange failed.
+ *    `resultNotice` (the redirect callback's outcome) fills an empty notice.
+ *    One GET of the sign-in options decides whether the redirect is offered.
+ *
+ * Resolves to { name: 'ready', mode, workflows, via: 'cookie' | 'zid.session' },
+ * { name: 'locked', notice, redirect } or { name: 'unavailable', text };
+ * never rejects.
+ */
+export async function startConsole(api, { storage = null, now = Date.now, resultNotice = null } = {}) {
+  const phase = await openWithoutPrompt(api, storage, now);
+  if (phase.name !== 'locked') {
+    return phase;
+  }
+  const options = typeof api.getSignInOptions === 'function' ? await api.getSignInOptions() : null;
+  return lockedPhase(phase.notice ?? resultNotice, options?.redirect === true);
 }
 
 // Per-workflow action state. `writeEpoch` counts successful writes; a read
@@ -364,7 +414,7 @@ export function actionsReducer(state, event) {
  * client. `storage` is where zauth's `zid.session` is read and, on sign-out,
  * cleared (the browser's localStorage, or null); `now` is the clock.
  */
-export function createConsole(React, api, { storage = null, now = Date.now } = {}) {
+export function createConsole(React, api, { storage = null, now = Date.now, resultNotice = null } = {}) {
   const h = React.createElement;
   const { useCallback, useEffect, useReducer, useRef, useState } = React;
 
@@ -624,7 +674,7 @@ export function createConsole(React, api, { storage = null, now = Date.now } = {
   // The sign-in step. The token is read from an uncontrolled field, which is
   // cleared at once; it is never held in React state or stored anywhere. Only
   // whether the field is empty is kept, to enable the button as zauth does.
-  function SignInForm({ notice, onSignedIn }) {
+  function SignInForm({ notice, redirect, onSignedIn }) {
     const field = useRef(null);
     const busy = useRef(false);
     const [pending, setPending] = useState(false);
@@ -663,46 +713,67 @@ export function createConsole(React, api, { storage = null, now = Date.now } = {
       );
     };
 
+    const form = h(
+      'form',
+      { className: 'sign-in-form', onSubmit, noValidate: true, 'aria-label': SIGN_IN_MESSAGES.label },
+      h(
+        'div',
+        { className: 'field' },
+        h('label', { htmlFor: 'access-token' }, SIGN_IN_MESSAGES.label),
+        h('input', {
+          id: 'access-token',
+          ref: field,
+          className: 'zui-input',
+          type: 'password',
+          autoComplete: 'off',
+          autoCapitalize: 'none',
+          spellCheck: false,
+          disabled: pending,
+          'aria-describedby': 'access-token-hint',
+          onInput: (event) => setFilled(event.target.value.trim() !== ''),
+        }),
+        h('span', { id: 'access-token-hint', className: 'hint' }, SIGN_IN_MESSAGES.hint),
+      ),
+      h(
+        'button',
+        {
+          type: 'submit',
+          // With the redirect on, the redirect is the primary action (as in zauth).
+          className: `zui-button zui-button-primary btn ${redirect ? 'btn-secondary' : 'btn-primary'} button-block`,
+          disabled: pending || !filled,
+          'aria-busy': pending || undefined,
+        },
+        pending ? h('div', { className: 'zui-spinner zui-spinner-sm', 'aria-hidden': 'true' }) : null,
+        pending ? SIGN_IN_MESSAGES.pendingButton : SIGN_IN_MESSAGES.button,
+      ),
+      h('p', { className: 'zui-text zui-text-muted zui-text-sm spaced-top' }, SIGN_IN_MESSAGES.operatorsOnly),
+    );
+
     return h(
       React.Fragment,
       null,
       h(Heading, { id: 'sign-in-title' }, SIGN_IN_MESSAGES.title),
       h('p', null, SIGN_IN_MESSAGES.subtitle),
-      h(
-        'form',
-        { className: 'sign-in-form', onSubmit, noValidate: true, 'aria-labelledby': 'sign-in-title' },
-        h(SignInAlert, { shown: failure === '' ? notice : { tone: 'error', text: failure } }),
-        h(
-          'div',
-          { className: 'field' },
-          h('label', { htmlFor: 'access-token' }, SIGN_IN_MESSAGES.label),
-          h('input', {
-            id: 'access-token',
-            ref: field,
-            className: 'zui-input',
-            type: 'password',
-            autoComplete: 'off',
-            autoCapitalize: 'none',
-            spellCheck: false,
-            disabled: pending,
-            'aria-describedby': 'access-token-hint',
-            onInput: (event) => setFilled(event.target.value.trim() !== ''),
-          }),
-          h('span', { id: 'access-token-hint', className: 'hint' }, SIGN_IN_MESSAGES.hint),
-        ),
-        h(
-          'button',
-          {
-            type: 'submit',
-            className: 'zui-button zui-button-primary btn btn-primary button-block',
-            disabled: pending || !filled,
-            'aria-busy': pending || undefined,
-          },
-          pending ? h('div', { className: 'zui-spinner zui-spinner-sm', 'aria-hidden': 'true' }) : null,
-          pending ? SIGN_IN_MESSAGES.pendingButton : SIGN_IN_MESSAGES.button,
-        ),
-        h('p', { className: 'zui-text zui-text-muted zui-text-sm spaced-top' }, SIGN_IN_MESSAGES.operatorsOnly),
-      ),
+      h(SignInAlert, { shown: failure === '' ? notice : { tone: 'error', text: failure } }),
+      redirect ? h(RedirectSignIn) : null,
+      redirect
+        ? h(
+            'section',
+            { className: 'divided', 'aria-labelledby': 'token-title' },
+            h('h2', { id: 'token-title' }, SIGN_IN_MESSAGES.orToken),
+            form,
+          )
+        : form,
+    );
+  }
+
+  // The redirect flow starts with a plain navigation: the server makes the
+  // PKCE verifier and state and sends the browser on to zero sign in.
+  function RedirectSignIn() {
+    return h(
+      'a',
+      { href: SIGN_IN_START_PATH, className: 'zui-button zui-button-primary btn btn-primary button-block' },
+      SIGN_IN_MESSAGES.continueWith,
     );
   }
 
@@ -727,10 +798,22 @@ export function createConsole(React, api, { storage = null, now = Date.now } = {
       return generation.current;
     }, []);
 
+    // Whether the redirect sign-in is offered: learned once per page load,
+    // from the first locked phase or, after a lock from a ready console, from
+    // one GET of the sign-in options.
+    const redirect = useRef(null);
+
     const lock = useCallback(
       (notice = null) => {
-        reset();
-        setPhase(lockedPhase(notice));
+        const gen = reset();
+        setPhase(lockedPhase(notice, redirect.current === true));
+        if (redirect.current !== null) {
+          return;
+        }
+        api.getSignInOptions().then((options) => {
+          redirect.current = options.redirect === true;
+          if (gen === generation.current) setPhase(lockedPhase(notice, redirect.current));
+        });
       },
       [reset],
     );
@@ -746,7 +829,8 @@ export function createConsole(React, api, { storage = null, now = Date.now } = {
     const start = useCallback(() => {
       const gen = reset();
       setPhase({ name: 'loading' });
-      startConsole(api, { storage, now }).then((next) => {
+      startConsole(api, { storage, now, resultNotice }).then((next) => {
+        if (next.name === 'locked') redirect.current = next.redirect;
         if (gen === generation.current) show(next);
       });
     }, [reset, show]);
@@ -827,7 +911,7 @@ export function createConsole(React, api, { storage = null, now = Date.now } = {
     }, [lock]);
 
     if (phase.name === 'locked') {
-      return h(AuthLayout, null, h(SignInForm, { notice: phase.notice, onSignedIn: open }));
+      return h(AuthLayout, null, h(SignInForm, { notice: phase.notice, redirect: phase.redirect, onSignedIn: open }));
     }
     if (phase.name === 'unavailable') {
       return h(
@@ -859,6 +943,26 @@ function browserStorage() {
   }
 }
 
+/**
+ * The redirect callback's outcome from this page's URL (`?sign_in=...`), then
+ * the parameter is removed from the address bar so a reload does not repeat
+ * the notice. Null when there is none or the location cannot be read.
+ */
+function takeSignInResult() {
+  try {
+    const { location, history } = globalThis;
+    const notice = signInResultNotice(location.search);
+    const url = new URL(location.href);
+    if (url.searchParams.has(SIGN_IN_RESULT_PARAM)) {
+      url.searchParams.delete(SIGN_IN_RESULT_PARAM);
+      history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+    return notice;
+  } catch {
+    return null;
+  }
+}
+
 function boot() {
   const { React, ReactDOM, document } = globalThis;
   if (typeof document === 'undefined' || document === null) {
@@ -873,7 +977,7 @@ function boot() {
     return;
   }
   const api = createOperatorApi((path, init) => globalThis.fetch(path, init));
-  const App = createConsole(React, api, { storage: browserStorage(), now: Date.now });
+  const App = createConsole(React, api, { storage: browserStorage(), now: Date.now, resultNotice: takeSignInResult() });
   ReactDOM.createRoot(container).render(React.createElement(App));
 }
 
