@@ -14,13 +14,16 @@ interface SectionProps {
   as?: 'section' | 'form'
   onSubmit?: FormEventHandler<HTMLFormElement>
   noValidate?: boolean
+  /** Extra classes on the outer element, for a page's own layout. */
+  className?: string
   children: ReactNode
 }
 
 /**
- * A titled ZUI Card: the building block of the account, devices, namespaces
- * and status pages. New account features (credential actions, upgrades) add
- * a Section, or actions to an existing one.
+ * A titled panel (a ZUI Card): the building block of the account, devices,
+ * namespaces and status pages. Its header is a one-tab bar (the title, with
+ * any actions on the right) over a padded body. New account features
+ * (credential actions, upgrades) add a Section, or actions to an existing one.
  */
 export function Section({
   title,
@@ -30,10 +33,11 @@ export function Section({
   as = 'section',
   onSubmit,
   noValidate,
+  className: extraClass,
   children,
 }: SectionProps) {
   const titleId = useId()
-  const className = tone === 'danger' ? 'section section-danger' : 'section'
+  const className = ['section', tone === 'danger' && 'section-danger', extraClass].filter(Boolean).join(' ')
   const body = (
     <Card className="section-card">
       <div className="section-header">
@@ -42,7 +46,7 @@ export function Section({
         </Heading>
         {actions && <div className="row">{actions}</div>}
       </div>
-      {children}
+      <div className="section-body">{children}</div>
     </Card>
   )
   if (as === 'form') {

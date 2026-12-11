@@ -1,0 +1,66 @@
+/*
+ * The account page: the profile panel runs down the left, the other
+ * sections sit in a grid of panels beside it. Below 900px the profile
+ * stacks above the grid. The grid counts columns by its own width (a
+ * container query), not the window's, since the profile takes a share.
+ */
+
+.account-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-top: var(--space-4); }
+.account-layout > .section { margin: 0; }
+.account-panels { container: account-panels / inline-size; min-width: 0; }
+.account-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-items: start; }
+.account-grid > .page-col { gap: var(--space-3); }
+
+@media (min-width: 900px) {
+  .account-layout { grid-template-columns: 300px minmax(0, 1fr); align-items: stretch; }
+  /* The profile panel fills the row, however tall the grid beside it grows. */
+  .account-profile .section-card { height: 100%; }
+}
+@media (min-width: 1440px) {
+  .account-layout { grid-template-columns: 340px minmax(0, 1fr); }
+}
+
+/* Two columns: sign-in methods on the right, everything else stacked on the left. */
+@container account-panels (min-width: 640px) {
+  .account-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr; }
+  .account-grid > .page-col:nth-child(1) { grid-column: 1; grid-row: 1; }
+  .account-grid > .page-col:nth-child(2) { grid-column: 2; grid-row: 1 / span 2; }
+  .account-grid > .page-col:nth-child(3) { grid-column: 1; grid-row: 2; }
+}
+/* Three columns: one track per non-empty column. */
+@container account-panels (min-width: 1040px) {
+  .account-grid { grid-template-columns: none; grid-template-rows: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .account-grid > .page-col:nth-child(n) { grid-column: auto; grid-row: auto; }
+}
+
+/* Profile: picture, name, sign-in address, status and bio, over the account's facts. */
+.profile-identity {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1);
+  padding-bottom: var(--space-4); margin-bottom: var(--space-4); border-bottom: 1px solid var(--color-border);
+}
+.main .profile-identity p { margin: 0; }
+.profile-avatar {
+  width: 96px; height: 96px; margin-bottom: var(--space-3); object-fit: cover;
+  background: var(--color-elevated); border: 1px solid var(--color-panel-border, var(--color-border)); fill: var(--color-text-primary);
+}
+.profile-name { font-size: var(--text-xl); font-weight: var(--font-semibold); line-height: 1.3; overflow-wrap: anywhere; }
+.profile-identifier { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); overflow-wrap: anywhere; }
+.main .profile-identity .profile-status { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--text-xs); color: var(--color-text-secondary); }
+.main .profile-identity .profile-bio { margin-top: var(--space-2); color: var(--color-text-secondary); line-height: 1.5; }
+.main .profile-identity .profile-placeholder { color: var(--color-text-muted); }
+.status-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--color-text-muted); }
+.status-dot.status-active { background: var(--color-accent); }
+.status-dot.status-frozen { background: var(--color-warning); }
+.status-dot.status-disabled, .status-dot.status-deleted { background: var(--color-error); }
+
+/* Down the left the panel is narrow: each fact's label sits above its value. */
+@media (min-width: 900px) {
+  .profile-facts .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .profile-facts .facts dd { margin-bottom: var(--space-3); }
+  .profile-facts .facts dd:last-child { margin-bottom: 0; }
+}
+/* Stacked above the grid on a mid-size screen, the picture sits beside the name. */
+@media (min-width: 561px) and (max-width: 899px) {
+  .profile-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-4); align-content: start; }
+  .profile-avatar { grid-row: 1 / span 4; margin-bottom: 0; }
+}

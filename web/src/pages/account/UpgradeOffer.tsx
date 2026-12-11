@@ -13,7 +13,7 @@ export const VERIFY_EMAIL_REQUIREMENT = 'Verify your email address'
 /**
  * Offers managed accounts the upgrade to self-custody, with any unmet
  * requirements. Shown only once the tier is known to be managed: it is an
- * offer, so a failed load leaves it out (the Account section reports it).
+ * offer, so a failed load leaves it out (the Profile panel reports it).
  */
 export function UpgradeOffer() {
   const { call } = useSession()

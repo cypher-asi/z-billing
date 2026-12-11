@@ -2,13 +2,13 @@ import { useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Alert } from '@/components/Alert'
 import { Layout } from '@/components/Layout'
-import { PageColumn, PageGrid } from '@/components/PageGrid'
+import { PageColumn } from '@/components/PageGrid'
 import { PageTitle } from '@/components/PageTitle'
 import { tokenSubject } from '@/lib/jwt'
 import { loadVault, vaultSummary } from '@/session/storage'
 import { useSession } from '@/session/useSession'
-import { Overview } from './account/Overview'
 import { PasswordCard } from './account/PasswordCard'
+import { ProfilePanel } from './account/ProfilePanel'
 import { SessionCard } from './account/SessionCard'
 import { SignInMethods } from './account/SignInMethods'
 import { ThisDevice } from './account/ThisDevice'
@@ -48,20 +48,24 @@ export function Account() {
           recovery phrases safe.
         </Alert>
       )}
-      <PageGrid>
-        <PageColumn>
-          <Overview />
-          <SessionCard />
-        </PageColumn>
-        <PageColumn>
-          <SignInMethods />
-        </PageColumn>
-        <PageColumn>
-          <PasswordCard />
-          {ownsVault && <ThisDevice summary={summary} />}
-          <UpgradeOffer />
-        </PageColumn>
-      </PageGrid>
+      <div className="account-layout">
+        <ProfilePanel />
+        <div className="account-panels">
+          <div className="account-grid">
+            <PageColumn>
+              <SessionCard />
+            </PageColumn>
+            <PageColumn>
+              <SignInMethods />
+            </PageColumn>
+            <PageColumn>
+              <PasswordCard />
+              {ownsVault && <ThisDevice summary={summary} />}
+              <UpgradeOffer />
+            </PageColumn>
+          </div>
+        </div>
+      </div>
     </Layout>
   )
 }
