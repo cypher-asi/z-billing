@@ -50,9 +50,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # librocksdb-sys (z-billing-store's default rocksdb-backend feature) needs
-      # clang/libclang and a C++ toolchain. The bridge smoke test needs a local
-      # PostgreSQL server reachable through /usr/bin/pg_config, and `ss`.
+      # librocksdb-sys (z-billing-store's opt-in rocksdb-backend feature, tested
+      # below) needs clang/libclang and a C++ toolchain. The bridge smoke test
+      # needs a local PostgreSQL server reachable through /usr/bin/pg_config,
+      # and `ss`.
       - name: Install system packages
         run: |
           sudo apt-get update
@@ -90,6 +91,14 @@ jobs:
 
       - name: Test workspace
         run: cargo test --workspace --locked
+
+      # RocksDB is off by default (a cold librocksdb-sys build takes over ten
+      # minutes and stalls the merge queue). Test the opt-in backend here,
+      # where the Cargo cache keeps it warm.
+      - name: Test RocksDB backend
+        run: >-
+          cargo test --locked -p z-billing-store -p z-billing-service
+          --features z-billing-store/rocksdb-backend,z-billing-service/rocksdb-backend
 
       # Offline: vendored, integrity-checked React; loopback-only fixtures.
       - name: Build and test operator console fixtures

@@ -16,7 +16,7 @@ use tempfile::TempDir;
 
 use z_billing_core::UserId;
 use z_billing_service::{create_router, AppState, ServiceConfig, StripeClient};
-use z_billing_store::RocksStore;
+use z_billing_store::MemoryStore;
 
 /// Test configuration that loads real Stripe credentials.
 struct StripeTestConfig {
@@ -76,7 +76,7 @@ fn create_stripe_test_harness() -> Option<(TestServer, TempDir, UserId, String)>
     let config = StripeTestConfig::load()?;
 
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
-    let store = RocksStore::open(temp_dir.path()).expect("Failed to open store");
+    let store = MemoryStore::new();
 
     let service_api_key = "test-service-key".to_string();
 

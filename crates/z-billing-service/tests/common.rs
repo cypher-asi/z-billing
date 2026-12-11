@@ -11,7 +11,7 @@ use tempfile::TempDir;
 
 use z_billing_core::UserId;
 use z_billing_service::{create_router, AppState, ServiceConfig};
-use z_billing_store::RocksStore;
+use z_billing_store::MemoryStore;
 
 // Exercise the zOS JWT path with a signing secret used only by the test server.
 const TEST_SECRET: &str = "integration-test-signing-secret-only";
@@ -35,8 +35,8 @@ pub struct TestHarness {
     /// The test server for making HTTP requests.
     pub server: TestServer,
     /// The backing store for direct setup and assertions.
-    pub store: Arc<RocksStore>,
-    /// Temporary directory for the database (kept alive for test duration).
+    pub store: Arc<MemoryStore>,
+    /// Temporary directory backing `data_dir` (kept alive for test duration).
     pub _temp_dir: TempDir,
     /// A test user ID for authenticated requests.
     pub test_user_id: UserId,
@@ -50,7 +50,7 @@ impl TestHarness {
     /// Create a new test harness with a fresh database.
     pub fn new() -> Self {
         let temp_dir = TempDir::new().expect("Failed to create temp directory");
-        let store = Arc::new(RocksStore::open(temp_dir.path()).expect("Failed to open store"));
+        let store = Arc::new(MemoryStore::new());
 
         let service_api_key = "test-service-key".to_string();
         let admin_api_key = "test-admin-key".to_string();
