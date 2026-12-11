@@ -2,6 +2,7 @@
 //!
 //! Implements the `Store` trait using sqlx with PostgreSQL.
 
+mod catalog;
 pub mod conn;
 
 use sqlx::PgPool;
@@ -39,6 +40,10 @@ impl PgStore {
 impl Store for PgStore {
     fn payments_pool(&self) -> Option<&PgPool> {
         Some(&self.pool)
+    }
+
+    fn catalog(&self) -> Option<&dyn crate::Catalog> {
+        Some(self)
     }
 
     fn create_account(&self, account: &Account) -> Result<bool> {

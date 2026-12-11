@@ -23,6 +23,15 @@ pub enum StoreError {
         id: String,
     },
 
+    /// The record already exists (a duplicate slug or key).
+    #[error("{entity} already exists: {id}")]
+    Conflict {
+        /// The type of entity that already exists.
+        entity: &'static str,
+        /// The identifier that is taken.
+        id: String,
+    },
+
     /// Insufficient credits for deduction.
     #[error("insufficient credits: balance={balance}, required={required}")]
     InsufficientCredits {
