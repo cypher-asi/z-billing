@@ -363,6 +363,16 @@ html:has(.zid) { scrollbar-gutter: stable; }
 .zid .btn.btn-primary:hover:not(:disabled) { background: var(--color-border-light); border-color: var(--color-overlay-heavy); }
 .zid .btn .zui-spinner { width: 14px; height: 14px; }
 .zid .button-block { width: 100%; }
+.zid a.zui-button.button-block { display: flex; }
+.zid .btn.btn-secondary { background: transparent; color: var(--color-text-secondary); border-color: var(--color-border-light); }
+.zid .btn.btn-secondary:hover:not(:disabled) { background: var(--color-elevated); color: var(--color-text-primary); }
+
+/* zauth's divided section (OAuth "Or continue with"), here above the token form. */
+.zid .divided { border-top: 1px solid var(--color-border); margin: var(--space-6) 0 var(--space-4); padding-top: var(--space-4); }
+.zid .divided > h2:first-child {
+  margin: 0 0 var(--space-3); color: var(--color-text-muted); font-size: var(--text-2xs); font-weight: var(--font-medium);
+  text-transform: uppercase; letter-spacing: 0.06em;
+}
 
 /* ZUI Input in zauth's labelled .field. */
 .zid .zui-input {
