@@ -61,6 +61,10 @@ const API_MAX_CONCURRENT_REQUESTS: usize = 50;
 /// - `DELETE /operator/api/session` - Clear the console cookie
 /// - `GET /operator/api/workflows` - Live workflow catalog
 /// - `POST /operator/api/actions/:id` - Run one live workflow
+///
+/// ## Billing catalog (`docs/billing-catalog.md`)
+/// - `GET /v1/catalog/*` - Public reads of projects, products and product types
+/// - `/operator/api/catalog/*` - Operator-only writes and product links
 pub fn create_router(state: AppState) -> Router {
     // Extract config values before moving state
     let cors_origins = state.config.cors_origins.clone();
@@ -116,6 +120,7 @@ pub fn create_router(state: AppState) -> Router {
         .merge(crate::handlers::operator_session::routes())
         .merge(crate::handlers::operator_sign_in::routes())
         .merge(crate::handlers::operator_console::routes())
+        .merge(crate::handlers::catalog::routes())
         .merge(crate::handlers::stripe_test::routes(&state))
         .merge(crate::compat::orders::routes())
         .merge(crate::compat::scheduler::routes())

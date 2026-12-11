@@ -16,6 +16,8 @@ use z_billing_core::{
 use crate::error::{Result, StoreError};
 use crate::Store;
 
+mod catalog;
+
 type IdBytes = [u8; 16];
 
 /// Everything the store holds. Guarded as a whole by `MemoryStore::state`.
@@ -31,6 +33,8 @@ struct State {
     webhook_events: HashMap<String, String>,
     /// Settled Stripe checkout session ids, global across users.
     checkout_claims: HashMap<String, TransactionId>,
+    /// The billing catalog, seeded like the migration.
+    catalog: catalog::CatalogState,
 }
 
 impl State {
@@ -93,6 +97,10 @@ impl MemoryStore {
 }
 
 impl Store for MemoryStore {
+    fn catalog(&self) -> Option<&dyn crate::Catalog> {
+        Some(self)
+    }
+
     fn create_account(&self, account: &Account) -> Result<bool> {
         let mut state = self.lock()?;
         if state.accounts.contains_key(&account.user_id) {

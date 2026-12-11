@@ -144,6 +144,9 @@ impl From<z_billing_store::StoreError> for ApiError {
             z_billing_store::StoreError::NotFound { entity, id } => {
                 Self::NotFound(format!("{entity} not found: {id}"))
             }
+            z_billing_store::StoreError::Conflict { entity, id } => {
+                Self::Conflict(format!("{entity} already exists: {id}"))
+            }
             z_billing_store::StoreError::InsufficientCredits { balance, required } => {
                 Self::InsufficientCredits { balance, required }
             }

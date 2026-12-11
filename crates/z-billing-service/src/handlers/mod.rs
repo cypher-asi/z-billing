@@ -1,6 +1,7 @@
 //! API handlers.
 
 pub mod accounts;
+pub(crate) mod catalog;
 pub mod checkout_pages;
 pub mod credits;
 pub mod health;

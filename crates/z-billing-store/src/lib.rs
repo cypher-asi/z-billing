@@ -6,16 +6,21 @@
 //! - [`PgStore`]: PostgreSQL, used by the service and the Vercel function.
 //! - [`MemoryStore`]: an in-process test double for the service's HTTP tests.
 //!   Nothing is persisted; it is never selected at runtime.
+//!
+//! Both also implement [`Catalog`], the billing catalog of projects and
+//! products (`docs/billing-catalog.md`), reached through [`Store::catalog`].
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![warn(clippy::all)]
 #![warn(clippy::pedantic)]
 
+pub mod catalog;
 pub mod error;
 pub mod memory;
 pub mod postgres;
 
+pub use catalog::Catalog;
 pub use error::{Result, StoreError};
 pub use memory::MemoryStore;
 pub use postgres::PgStore;
@@ -29,6 +34,12 @@ use z_billing_core::{Account, AccountPatch, CreditTransaction, TransactionId, Us
 pub trait Store: Send + Sync {
     /// PostgreSQL connection for transactional payments compatibility operations.
     fn payments_pool(&self) -> Option<&sqlx::PgPool> {
+        None
+    }
+
+    /// The billing catalog, when this backend keeps one. Test doubles that
+    /// leave it out answer `None`, and the catalog routes refuse with 503.
+    fn catalog(&self) -> Option<&dyn Catalog> {
         None
     }
 

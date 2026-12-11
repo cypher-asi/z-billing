@@ -81,6 +81,7 @@ curl http://localhost:8080/health
 The operator console at `/` and `/operator` works against production for authorized operators: zero sign in plus `OPERATOR_IDENTITY_IDS`. Its live API (`/operator/api/workflows`, `/operator/api/actions/:id`) starts live-mode Stripe Checkout and Customer Portal sessions for the operator's own account; see [the live console](docs/operator-console-live.md) and [how operators are authorized](docs/operator-identity.md). The [operator billing runbook](docs/operator-billing-check.md) covers the staging-only `/operator/billing-check`. An optional, separate Stripe test account (`STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`, `STRIPE_TEST_PRICE_PRO`) powers that test-mode page and keeps its records apart from live billing: see [Live and Stripe test mode](docs/operator-stripe-modes.md). Review the console locally against disposable fixtures with the [console runbook](docs/operator-console-run.md).
 
 See [docs/api.md](docs/api.md) for the full API reference.
+See [docs/billing-catalog.md](docs/billing-catalog.md) for the billing catalog of projects, products and product types.
 See [docs/cost-observability.md](docs/cost-observability.md) for the Mixpanel
 provider-cost and margin metric definitions.
 
