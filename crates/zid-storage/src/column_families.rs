@@ -201,6 +201,15 @@ pub const CF_STORAGE_MIGRATIONS: &str = "storage_migrations";
 /// "last_send" → SendOutcome (status codes and categories, no addresses)
 pub const CF_EMAIL_DELIVERY_STATUS: &str = "email_delivery_status";
 
+/// Profile of each identity: identity_id -> Profile (name, bio, status and
+/// the current avatar's id); absent until the owner first edits it
+pub const CF_PROFILES: &str = "profiles";
+
+/// Uploaded avatar images: avatar_id (random Uuid, new per upload) ->
+/// AvatarImage (owner, sniffed image type, bytes). The row of a replaced or
+/// removed avatar is deleted.
+pub const CF_PROFILE_AVATARS: &str = "profile_avatars";
+
 /// Column families whose keys contain user identifiers (email addresses,
 /// OAuth subject ids, wallet addresses, client IPs).
 ///
@@ -295,6 +304,8 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_IP_RATE_LIMITS,
         CF_STORAGE_MIGRATIONS,
         CF_EMAIL_DELIVERY_STATUS,
+        CF_PROFILES,
+        CF_PROFILE_AVATARS,
     ]
 }
 

@@ -182,6 +182,10 @@ pub enum IdentityCoreError {
     #[error("Machine already revoked: {0}")]
     AlreadyRevoked(Uuid),
 
+    /// A profile change was refused (see [`crate::ProfileError`])
+    #[error("Invalid profile: {0}")]
+    Profile(#[from] crate::profile::ProfileError),
+
     /// Storage error
     #[error("Storage error: {0}")]
     Storage(#[from] zid_storage::StorageError),
