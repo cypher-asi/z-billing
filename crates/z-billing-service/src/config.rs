@@ -12,11 +12,9 @@ pub struct ServiceConfig {
     /// Address to listen on (default: "0.0.0.0:8080").
     pub listen_addr: String,
 
-    /// PostgreSQL connection string (preferred over RocksDB).
+    /// PostgreSQL connection string, from `DATABASE_URL`. Required by the
+    /// service binary; `None` only in tests that supply their own store.
     pub database_url: Option<String>,
-
-    /// Path to `RocksDB` data directory (fallback if DATABASE_URL not set).
-    pub data_dir: String,
 
     /// Auth0 / ZID domain for JWKS RS256 validation.
     pub auth_base_url: String,
@@ -135,7 +133,6 @@ impl ServiceConfig {
         Self {
             listen_addr: std::env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
             database_url: std::env::var("DATABASE_URL").ok().filter(|s| !s.is_empty()),
-            data_dir: std::env::var("DATA_DIR").unwrap_or_else(|_| "/data/z-billing".into()),
             auth_base_url: std::env::var("AUTH_BASE_URL")
                 .unwrap_or_else(|_| "https://zid.zero.tech".into()),
             auth_audience: std::env::var("AUTH_AUDIENCE").unwrap_or_else(|_| "z-billing".into()),
@@ -385,7 +382,6 @@ impl Default for ServiceConfig {
         Self {
             listen_addr: "0.0.0.0:8080".into(),
             database_url: None,
-            data_dir: "/data/z-billing".into(),
             auth_base_url: "https://zid.zero.tech".into(),
             auth_audience: "z-billing".into(),
             auth_issuer: None,

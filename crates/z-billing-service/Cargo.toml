@@ -16,13 +16,11 @@ default = []
 # Enable test-token authentication bypass for integration testing.
 # WARNING: Do not enable this feature in production builds.
 test-auth = []
-# Enable RocksDB storage backend (requires libclang at build time).
-rocksdb-backend = ["z-billing-store/rocksdb-backend"]
 
 [dependencies]
 # Internal crates
 z-billing-core = { path = "../z-billing-core" }
-z-billing-store = { path = "../z-billing-store", default-features = false }
+z-billing-store = { path = "../z-billing-store" }
 
 # Web framework
 axum = { version = "0.7", features = ["macros", "ws"] }
@@ -60,7 +58,6 @@ hmac = "0.12"
 hex = "0.4"
 
 [dev-dependencies]
-tempfile.workspace = true
 wiremock.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 axum-test = "15"
