@@ -148,3 +148,8 @@ harness = true
 name = "identity_status"
 path = "integration/identity_status.rs"
 harness = true
+
+[[test]]
+name = "profile"
+path = "integration/profile.rs"
+harness = true

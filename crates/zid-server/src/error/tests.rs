@@ -387,3 +387,41 @@ async fn namespace_invite_and_race_errors_map_to_client_errors() {
         assert_eq!(answer(map(error)).await.0, expected, "{label}");
     }
 }
+
+/// Profile refusals keep their status and fixed message (field and limit).
+#[tokio::test]
+async fn profile_errors_map_to_their_statuses() {
+    use zid_identity_core::ProfileError as P;
+    let cases = [
+        (
+            P::TooLong {
+                field: "bio",
+                max: 500,
+            },
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+        ),
+        (
+            P::ControlCharacters { field: "name" },
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+        ),
+        (P::EmptyAvatar, StatusCode::BAD_REQUEST, "INVALID_REQUEST"),
+        (
+            P::AvatarTooLarge { max_bytes: 10 },
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+        ),
+        (
+            P::UnsupportedImage,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "UNSUPPORTED_MEDIA_TYPE",
+        ),
+    ];
+    for (error, status, code) in cases {
+        let expected_message = error.to_string();
+        let (got_status, got_code, message) = answer(map(IdentityCoreError::from(error))).await;
+        assert_eq!((got_status, got_code.as_str()), (status, code));
+        assert_eq!(message, expected_message);
+    }
+}

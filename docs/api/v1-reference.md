@@ -12,6 +12,7 @@ Complete endpoint reference for the zid REST API.
 - [OAuth](#oauth)
 - [Sessions](#sessions)
 - [Credentials](#credentials)
+- [Profile](#profile)
 - [Post-Quantum Cryptography](#post-quantum-cryptography)
 - [Integrations](#integrations)
 
@@ -1831,6 +1832,166 @@ Complete linking an OAuth account.
 | `UNAUTHORIZED` | Missing or invalid token |
 | `INVALID_REQUEST` | Invalid state or code |
 | `CONFLICT` | OAuth account already linked to another identity |
+
+---
+
+## Profile
+
+Every identity has a profile: a display name, a bio, a status line and an avatar image. Only the owner reads it through `/v1/profile` and only the owner edits it. The avatar image itself is public through its link (see `GET /v1/avatars/:avatar_id`), so it works in an `<img>` without a token.
+
+Avatar images are stored in zauth's own encrypted storage (Postgres on the hosted deployment) and served by zauth, not by an external object store; see `crates/zid-identity-core/src/service/profile.rs`.
+
+### Profile object
+
+Every profile endpoint answers with this object (200 OK). All fields are always present.
+
+```json
+{
+  "identity_id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Ada Lovelace",
+  "bio": "Mathematician.\nFirst programmer.",
+  "status": "Writing notes on the Analytical Engine",
+  "avatar_url": "https://zauth.zero.tech/v1/avatars/9b2f6c1e-3f0a-4d8e-9a57-0c1d2e3f4a5b",
+  "updated_at": "2025-01-21T12:00:00+00:00"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `identity_id` | string | The caller's identity |
+| `name` | string \| null | Display name, at most 64 characters, one line |
+| `bio` | string \| null | Short free text, at most 500 characters; newlines and tabs allowed |
+| `status` | string \| null | Custom status line (not online presence), at most 100 characters, one line |
+| `avatar_url` | string \| null | Absolute link to the avatar image, on the server's public origin (`APP_BASE_URL`). A new upload gets a new link; the old link then answers 404 |
+| `updated_at` | string \| null | RFC 3339 time of the last change; `null` if the profile was never edited |
+
+Limits count characters, not bytes.
+
+---
+
+### GET /v1/profile
+
+The caller's profile. A profile never edited has every field `null` except `identity_id`.
+
+**Authentication:** Bearer token required
+
+**Response (200 OK):** [Profile object](#profile-object)
+
+**Errors:**
+
+| Code | Description |
+|------|-------------|
+| `UNAUTHORIZED` | Missing or invalid token |
+
+---
+
+### PATCH /v1/profile
+
+Change the text fields of the caller's profile.
+
+**Authentication:** Bearer token required
+
+**Request Body:**
+
+```json
+{
+  "name": "Ada Lovelace",
+  "bio": null
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | string \| null | Optional |
+| `bio` | string \| null | Optional |
+| `status` | string \| null | Optional |
+
+Per field: absent keeps the value, `null` clears it, a string sets it. Strings are trimmed; a string that is empty after trimming clears the field. Bio line endings are stored as `\n`. Any other field (for example `avatar_url`) is refused. `{}` changes nothing.
+
+**Response (200 OK):** the updated [Profile object](#profile-object)
+
+**Errors:**
+
+| Code | Description |
+|------|-------------|
+| `UNAUTHORIZED` | Missing or invalid token |
+| `INVALID_REQUEST` | A field is too long (`"name is too long (max 64 characters)"`), contains control characters (`"status must not contain control characters"`; newlines and tabs are only allowed in `bio`), is not a string or null, or is unknown (`"Invalid JSON at line 1, column N"`) |
+| `FORBIDDEN` | The identity is disabled |
+| `IDENTITY_FROZEN` | The identity is frozen |
+| `CONFLICT` | The profile kept changing during the update; try again |
+
+---
+
+### PUT /v1/profile/avatar
+
+Upload the caller's avatar, replacing (and deleting) any previous one.
+
+**Authentication:** Bearer token required
+
+**Request Body:** the image file itself, not JSON or multipart, at most 2 MiB (2,097,152 bytes). PNG, JPEG, WebP and GIF are accepted. The `Content-Type` header is not trusted: the type is read from the file's bytes, and the image is served with that type. SVG is not accepted.
+
+```js
+await fetch("/v1/profile/avatar", {
+  method: "PUT",
+  headers: { Authorization: `Bearer ${token}` },
+  body: file, // a File or Blob from <input type="file">
+});
+```
+
+**Response (200 OK):** the updated [Profile object](#profile-object), with the new `avatar_url`
+
+**Errors:**
+
+| Code | Description |
+|------|-------------|
+| `UNAUTHORIZED` | Missing or invalid token |
+| `INVALID_REQUEST` | The body is empty |
+| `PAYLOAD_TOO_LARGE` (413) | The image is over 2 MiB |
+| `UNSUPPORTED_MEDIA_TYPE` (415) | The bytes are not a PNG, JPEG, WebP or GIF image |
+| `FORBIDDEN` | The identity is disabled |
+| `IDENTITY_FROZEN` | The identity is frozen |
+| `CONFLICT` | The profile kept changing during the update; try again |
+
+---
+
+### DELETE /v1/profile/avatar
+
+Remove the caller's avatar and delete its image; its link then answers 404. Without an avatar, nothing changes.
+
+**Authentication:** Bearer token required
+
+**Response (200 OK):** the updated [Profile object](#profile-object), with `avatar_url: null`
+
+**Errors:**
+
+| Code | Description |
+|------|-------------|
+| `UNAUTHORIZED` | Missing or invalid token |
+| `FORBIDDEN` | The identity is disabled |
+| `IDENTITY_FROZEN` | The identity is frozen |
+
+---
+
+### GET /v1/avatars/:avatar_id
+
+The avatar image behind an `avatar_url`. Public: no token, so it works in an `<img>` on any origin. The id is random and new per upload, so a link cannot be guessed, its image never changes, and it stops working when the avatar is replaced or removed.
+
+**Authentication:** None
+
+**Response (200 OK):** the image bytes, with headers:
+
+| Header | Value |
+|--------|-------|
+| `Content-Type` | `image/png`, `image/jpeg`, `image/webp` or `image/gif`, from the bytes |
+| `Cache-Control` | `public, max-age=31536000, immutable` |
+| `Cross-Origin-Resource-Policy` | `cross-origin` |
+| `X-Content-Type-Options` | `nosniff` |
+
+**Errors:**
+
+| Code | Description |
+|------|-------------|
+| `NOT_FOUND` | No image under this id (replaced, removed, never existed, or not a UUID) |
 
 ---
 
