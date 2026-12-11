@@ -3,11 +3,14 @@
 // Contract: same-origin fixed paths only, `redirect: 'error'`,
 // `credentials: 'same-origin'`, and no automatic retries of any request.
 // The only request that ever carries an Authorization header is signIn(): one
-// POST of the session with the zero sign in access token the operator pasted.
-// The token is never stored (no localStorage, sessionStorage or cookies from
-// JS); the server answers a good token with an HttpOnly cookie. Every other
-// request is authenticated by that cookie alone. Importable in Node: nothing
-// here touches the DOM or `window` at import time; the caller injects `fetch`.
+// POST of the session with a zero sign in access token, either pasted by the
+// operator or read from zauth's `zid.session` in this origin's localStorage
+// (readZidSession). zpay never writes a token anywhere (no localStorage,
+// sessionStorage or cookies from JS); the server answers a good token with an
+// HttpOnly cookie, and every other request is authenticated by that cookie
+// alone. The only storage write is clearZidSession() on sign-out. Importable
+// in Node: nothing here touches the DOM or `window` at import time; the caller
+// injects `fetch` and the storage.
 
 export const SESSION_PATH = '/operator/api/session';
 export const WORKFLOWS_PATH = '/operator/api/workflows';
@@ -25,6 +28,17 @@ const MAX_URL_LENGTH = 4096;
 export const ACCESS_TOKEN_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 export const MAX_ACCESS_TOKEN_LENGTH = 8192;
 const MAX_SERVER_MESSAGE_LENGTH = 300;
+
+/**
+ * zauth's session in localStorage: the key and JSON shape its web app writes
+ * after a zero sign in (zauth web/src/session/storage.ts at 3330f42):
+ * {accessToken, refreshToken, sessionId, machineId, expiresAt (ms since the
+ * epoch), method, signedInAt?}. zpay reads only `accessToken` and `expiresAt`.
+ */
+export const ZID_SESSION_KEY = 'zid.session';
+const MAX_ZID_SESSION_LENGTH = 32768;
+/** A stored token this close to `expiresAt` counts as expired: the exchange and the catalog load need it to still be valid. */
+export const ZID_EXPIRY_MARGIN_MS = 10_000;
 
 // Every failure is an OperatorApiError carrying the HTTP status (or null when
 // no HTTP response was received or nothing was sent). `serverMessage` is the
@@ -95,6 +109,101 @@ export function normalizeAccessToken(token) {
     return null;
   }
   return value;
+}
+
+/** zauth's isSession check: the four string fields and a numeric expiresAt. */
+export function isZidSession(value) {
+  return (
+    isPlainObject(value) &&
+    typeof own(value, 'accessToken') === 'string' &&
+    typeof own(value, 'refreshToken') === 'string' &&
+    typeof own(value, 'sessionId') === 'string' &&
+    typeof own(value, 'machineId') === 'string' &&
+    typeof own(value, 'expiresAt') === 'number'
+  );
+}
+
+const ZID_ABSENT = Object.freeze({ status: 'absent' });
+const ZID_INVALID = Object.freeze({ status: 'invalid' });
+const ZID_EXPIRED = Object.freeze({ status: 'expired' });
+
+/**
+ * Classify a `zid.session` JSON string: { status: 'present', accessToken,
+ * expiresAt } when it has zauth's shape, a well-formed token and at least
+ * ZID_EXPIRY_MARGIN_MS left; otherwise { status: 'invalid' } or
+ * { status: 'expired' }. The token is checked only locally here; the server
+ * verifies it.
+ */
+export function parseZidSession(raw, now = Date.now()) {
+  if (typeof raw !== 'string' || raw.length > MAX_ZID_SESSION_LENGTH) {
+    return ZID_INVALID;
+  }
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return ZID_INVALID;
+  }
+  if (!isZidSession(value) || !Number.isFinite(value.expiresAt)) {
+    return ZID_INVALID;
+  }
+  if (value.expiresAt - ZID_EXPIRY_MARGIN_MS <= now) {
+    return ZID_EXPIRED;
+  }
+  const accessToken = normalizeAccessToken(value.accessToken);
+  if (accessToken === null) {
+    return ZID_INVALID;
+  }
+  return Object.freeze({ status: 'present', accessToken, expiresAt: value.expiresAt });
+}
+
+/**
+ * Read zauth's `zid.session` from a Storage (this origin's localStorage).
+ * A missing storage, a storage that throws or an empty value is 'absent';
+ * otherwise see parseZidSession. Nothing is written.
+ */
+export function readZidSession(storage, now = Date.now()) {
+  let raw;
+  try {
+    raw = storage ? storage.getItem(ZID_SESSION_KEY) : null;
+  } catch {
+    return ZID_ABSENT;
+  }
+  if (raw === null || raw === undefined || raw === '') {
+    return ZID_ABSENT;
+  }
+  return parseZidSession(raw, now);
+}
+
+/**
+ * Forget zauth's `zid.session` in this origin, as zauth's own sign-out does.
+ * Returns false when the storage refused; the server cookie is cleared
+ * separately, so a refusal leaves at most a token that expires on its own.
+ */
+export function clearZidSession(storage) {
+  try {
+    storage?.removeItem(ZID_SESSION_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The access token in what the operator pasted: a raw access token, or a
+ * whole `zid.session` value (JSON) as zero sign in stores it. Returns the
+ * same shape as parseZidSession ('present', 'invalid' or 'expired').
+ */
+export function accessTokenFromInput(text, now = Date.now()) {
+  if (typeof text !== 'string') {
+    return ZID_INVALID;
+  }
+  const value = text.trim();
+  if (value.startsWith('{')) {
+    return parseZidSession(value, now);
+  }
+  const accessToken = normalizeAccessToken(value);
+  return accessToken === null ? ZID_INVALID : Object.freeze({ status: 'present', accessToken });
 }
 
 /**

@@ -45,7 +45,16 @@ import {
   getCard,
   initialActions,
 } from './src/assets/app.js';
-import { BuildError, ROOT, checkDependencyPins, checkIndexHtml, checkModules, verifyVendor } from './build.mjs';
+import {
+  BuildError,
+  INTER_FONTS,
+  ROOT,
+  checkDependencyPins,
+  checkIndexHtml,
+  checkModules,
+  checkStyles,
+  verifyVendor,
+} from './build.mjs';
 
 const OK_SESSION = { mode: 'fixture', identityVerified: true, operatorAuthorized: true };
 
@@ -482,6 +491,48 @@ test('build: vendored files match provenance, and tampering is detected', () => 
   const unsafe = structuredClone(provenance);
   unsafe.packages.react.files[0].path = 'react/../../package.json';
   assert.throws(() => verifyVendor(path.join(ROOT, 'vendor'), unsafe), /unsafe path/);
+});
+
+test('build: the Inter fonts are vendored with provenance and stay in their directory', () => {
+  const provenance = readJsonFile('vendor/provenance.json');
+  const inter = provenance.packages['@fontsource/inter'];
+  assert.equal(inter.version, '5.3.1');
+  assert.equal(inter.dir, 'fontsource-inter');
+  const verified = verifyVendor(path.join(ROOT, 'vendor'), provenance);
+  for (const name of INTER_FONTS) {
+    assert.ok(verified.has(`fontsource-inter/${name}`), name);
+  }
+  assert.ok(verified.has('fontsource-inter/LICENSE'));
+
+  const escaped = structuredClone(provenance);
+  escaped.packages['@fontsource/inter'].files[0].path = 'react/LICENSE';
+  assert.throws(() => verifyVendor(path.join(ROOT, 'vendor'), escaped), /outside vendor\/fontsource-inter/);
+  const badDir = structuredClone(provenance);
+  badDir.packages['@fontsource/inter'].dir = '../fonts';
+  assert.throws(() => verifyVendor(path.join(ROOT, 'vendor'), badDir), /no safe vendor directory/);
+});
+
+test('build: the CSP must allow fonts only from self', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'src', 'index.html'), 'utf8');
+  assert.match(html, /font-src 'self'/);
+  assert.throws(() => checkIndexHtml(html.replace("font-src 'self'; ", '')), /lacks font-src 'self'/);
+});
+
+test('build: style.css may load only the vendored Inter faces', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'src', 'assets', 'style.css'), 'utf8');
+  checkStyles(css);
+  const bad = {
+    'external url': `${css}\n.x { background: url(https://cdn.example/x.png); }`,
+    'absolute url text': `${css}\n/* see https://example.com */`,
+    import: `@import './other.css';\n${css}`,
+    'unknown asset': `${css}\n.x { background: url(./logo.png); }`,
+    'absolute path': `${css}\n.x { background: url(/operator/assets/inter-latin-400-normal.woff2); }`,
+    'missing face': css.replace('./inter-latin-700-normal.woff2', './inter-latin-600-normal.woff2'),
+  };
+  for (const [name, variant] of Object.entries(bad)) {
+    assert.notEqual(variant, css, name);
+    assert.throws(() => checkStyles(variant), BuildError, name);
+  }
 });
 
 test('build: package pins must equal provenance versions', () => {

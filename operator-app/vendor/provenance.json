@@ -36,6 +36,40 @@
           "sha512": "e9ad75d3bad3940e2062980702a6f02c0b719968a905d24572af32e52fda4e07b7069f95024940066d8b3be2a0e75bce591f49319ab53af8e5e6da65b8da5379"
         }
       ]
+    },
+    "@fontsource/inter": {
+      "dir": "fontsource-inter",
+      "version": "5.3.1",
+      "tarball": "https://registry.npmjs.org/@fontsource/inter/-/inter-5.3.1.tgz",
+      "integrity": "sha512-RaUCOltVCcHt10SO6RK5+93r+TfQkvgqZNetztdxEfEwb/+nLNGrDryDKg3giaDv5w5b9jL3WGFh4PIBUHhRHw==",
+      "license": "OFL-1.1",
+      "files": [
+        {
+          "source": "package/LICENSE",
+          "path": "fontsource-inter/LICENSE",
+          "sha512": "3ec302b1e026f3fd739a60990e14308cd3f3a1613b1bc1c830340179b2c653bec3ba7522f47334911068bd455661496009fe3e3969abf52d0f4b3bef86c41af6"
+        },
+        {
+          "source": "package/files/inter-latin-400-normal.woff2",
+          "path": "fontsource-inter/inter-latin-400-normal.woff2",
+          "sha512": "8f8a1b22d7fedc8a5c0b75a237932fa00b71d25b1c13d1ec6f9c31fbeceba5d7e1a728a06fc3c2abd803337617394f91d2cc08e9798417b73e3587da3b9d882e"
+        },
+        {
+          "source": "package/files/inter-latin-500-normal.woff2",
+          "path": "fontsource-inter/inter-latin-500-normal.woff2",
+          "sha512": "06a0f1bb5df53f0f01a69fcde97dac63e6cf382bdc38ac84cde4021c8f38f8998c525b564c24fc9caa47fa7253a1b8eb1f50093b9d6b858ac59f358d08285ac8"
+        },
+        {
+          "source": "package/files/inter-latin-600-normal.woff2",
+          "path": "fontsource-inter/inter-latin-600-normal.woff2",
+          "sha512": "a30d204efb2a66231f29804b8c1e467d61a741b0252eccb40aea60206bd4d5cdb0a32a76cb01d1ba8ba0c73469d10fc55df1d8e54ea3b55b6b75b17e94afc80b"
+        },
+        {
+          "source": "package/files/inter-latin-700-normal.woff2",
+          "path": "fontsource-inter/inter-latin-700-normal.woff2",
+          "sha512": "90ab60c6717c27109e8b818e17a696f8665b2fa6247dfcd13a8eb22027aad26ab7becf08e3260bffa8ab3e97d7b1e09830f7d59652c28ec6af13cf925a176393"
+        }
+      ]
     }
   }
 }

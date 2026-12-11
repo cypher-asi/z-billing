@@ -5,9 +5,9 @@
     python3 tests/operator_packaging.py            # self-tests only
 
 scripts/build-vercel-prebuilt.sh stages operator-app/dist into
-vercel-static/operator/: index.html plus five allowlisted assets under one
-content-addressed version directory (the SHA-256 of a sha256sum-style
-manifest of the five files, sorted by name). This check reads that tree the
+vercel-static/operator/: index.html plus nine allowlisted assets (five scripts
+and styles, four Inter fonts) under one content-addressed version directory
+(the SHA-256 of a sha256sum-style manifest of the nine files, sorted by name). This check reads that tree the
 way a browser would reach it through the routes in vercel.json:
 
 - /, /operator and /operator/ (GET and HEAD) reach operator/index.html with
@@ -44,9 +44,11 @@ from urllib.parse import urljoin, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "vercel.json"
 
+INTER_FONTS = tuple(f"inter-latin-{weight}-normal.woff2" for weight in (400, 500, 600, 700))
 ASSETS = (
     "api.js",
     "app.js",
+    *INTER_FONTS,
     "react-dom.production.min.js",
     "react.production.min.js",
     "style.css",
@@ -209,7 +211,7 @@ def manifest_version(files):
 
 
 def check_layout(static):
-    """Only .gitkeep and operator/{index.html, assets/<version>/<five>} exist."""
+    """Only .gitkeep and operator/{index.html, assets/<version>/<nine>} exist."""
     if lstat_kind(static) != "dir":
         fail(f"{static} is not a directory")
     top = sorted(os.listdir(static))
@@ -451,7 +453,11 @@ GOOD_FILES = {
     "react-dom.production.min.js": "/** @license React */ var x='https://reactjs.org/docs/error-decoder.html';\n"
                                    "/*! MIT License */\n",
     "react.production.min.js": "/** @license React */ var React={};\n/*! MIT License */\n",
-    "style.css": "body { margin: 0; }\n",
+    "style.css": "body { margin: 0; }\n" + "".join(
+        f"@font-face {{ font-family: 'Inter'; src: url(./{name}) format('woff2'); }}\n"
+        for name in INTER_FONTS
+    ),
+    **{name: f"wOF2 {name}\n" for name in INTER_FONTS},
 }
 
 
@@ -623,6 +629,15 @@ class SyntheticGraphTest(unittest.TestCase):
     def test_css_unknown_asset_rejected(self):
         self.assertRejected("does not route to an allowlisted", files={
             "style.css": "@import './font.css';\n"})
+
+    def test_unlisted_font_rejected(self):
+        self.assertRejected("does not route to an allowlisted", files={
+            "style.css": GOOD_FILES["style.css"]
+            + "@font-face { src: url(./inter-latin-800-normal.woff2); }\n"})
+
+    def test_font_loaded_as_script_rejected(self):
+        self.assertRejected("is loaded as script", index=GOOD_INDEX.replace(
+            "</head>", '<script src="/operator/assets/inter-latin-400-normal.woff2"></script></head>'))
 
     def test_missing_module_entry_rejected(self):
         self.assertRejected("app.js as <script type=\"module\">", index=GOOD_INDEX.replace(

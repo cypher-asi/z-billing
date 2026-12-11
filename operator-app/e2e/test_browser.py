@@ -104,10 +104,13 @@ class ConsoleBrowser(unittest.TestCase):
 
     def test_denied_console_stays_locked(self):
         page = self.open_console(authorized=False)
-        expect(page.get_by_role('heading', name='Console locked')).to_be_visible()
-        expect(page.locator('body')).to_contain_text('zero sign in')
+        expect(page.get_by_role('heading', name='Sign in')).to_be_visible()
+        expect(page.locator('.wordmark-name')).to_have_text('zero sign in')
+        expect(page.get_by_label('Access token')).to_be_visible()
         expect(page.get_by_role('article')).to_have_count(0)
-        expect(page.get_by_role('button')).to_have_count(0)
+        # The only control is the sign-in button, disabled until a token is entered.
+        expect(page.get_by_role('button')).to_have_count(1)
+        expect(page.get_by_role('button', name='Sign in')).to_be_disabled()
         self.assertEqual(self.posts, [], 'a locked console sends no actions')
         self.assertEqual(self.violations, [])
 

@@ -12,7 +12,7 @@
 #
 # The operator console shell is built first with `node build.mjs` in
 # operator-app/ (plain Node, vendored integrity-checked React, no package
-# manager and no install step). Only its page and five allowlisted assets are
+# manager and no install step). Only its page and nine allowlisted assets are
 # staged into vercel-static/operator/, under one content-addressed version
 # directory; vercel.json serves exactly those and routes everything else,
 # /operator/api/* included, to the billing function.
@@ -44,10 +44,11 @@ if ! command -v zig >/dev/null 2>&1 && ! python3 -m ziglang version >/dev/null 2
 fi
 
 # Operator console shell: build it from a clean dist/, then stage only
-# index.html and the five allowlisted assets. Each React LICENSE is appended
+# index.html and the nine allowlisted assets (five scripts and styles, four
+# Inter fonts). Each React LICENSE is appended
 # to its bundle as a preserved /*! */ comment, symlinks are refused, and the
 # set is fingerprinted with one SHA-256 version directory (the SHA-256 of a
-# sha256sum-style manifest of the five files, sorted by name;
+# sha256sum-style manifest of the nine files, sorted by name;
 # tests/operator_packaging.py recomputes it). index.html is rewritten from
 # /operator/assets/<file> to /operator/assets/<version>/<file>. Nothing else
 # from operator-app/ (sources, tests, dev servers) is copied.
@@ -57,7 +58,8 @@ rm -rf vercel-static/operator
 operator_version="$(python3 - operator-app/dist vercel-static/operator <<'PY'
 import hashlib, os, pathlib, re, stat, sys
 dist, dest = map(pathlib.Path, sys.argv[1:3])
-ASSETS = ('api.js', 'app.js', 'react-dom.production.min.js', 'react.production.min.js', 'style.css')
+ASSETS = ('api.js', 'app.js', 'inter-latin-400-normal.woff2', 'inter-latin-500-normal.woff2', 'inter-latin-600-normal.woff2', 'inter-latin-700-normal.woff2',
+          'react-dom.production.min.js', 'react.production.min.js', 'style.css')
 LICENSES = {'react.production.min.js': 'react.LICENSE', 'react-dom.production.min.js': 'react-dom.LICENSE'}
 PREFIX = '/operator/assets/'
 
@@ -204,11 +206,12 @@ if '/api/billing' not in dests:
     fail(f'config.json has no route to /api/billing: {dests}')
 
 # Static output holds only .gitkeep and the staged operator shell: its page
-# and the five fingerprinted assets, so no source or build files are served.
+# and the nine fingerprinted assets, so no source or build files are served.
 static = out / 'static'
 expected = {'operator/index.html'} | {
     f'operator/assets/{operator_version}/{name}'
-    for name in ('api.js', 'app.js', 'react-dom.production.min.js', 'react.production.min.js', 'style.css')
+    for name in ('api.js', 'app.js', 'inter-latin-400-normal.woff2', 'inter-latin-500-normal.woff2', 'inter-latin-600-normal.woff2', 'inter-latin-700-normal.woff2',
+                 'react-dom.production.min.js', 'react.production.min.js', 'style.css')
 }
 found = set()
 if static.exists():
