@@ -30,6 +30,8 @@ mod harness;
 mod invite_records;
 #[path = "stored_types/login_machine_records.rs"]
 mod login_machine_records;
+#[path = "stored_types/profile_records.rs"]
+mod profile_records;
 #[path = "stored_types/samples.rs"]
 mod samples;
 #[path = "stored_types/server_samples.rs"]
@@ -106,6 +108,8 @@ const COVERED: &[&str] = &[
     CF_IP_RATE_LIMITS,
     CF_STORAGE_MIGRATIONS,
     CF_EMAIL_DELIVERY_STATUS,
+    CF_PROFILES,
+    CF_PROFILE_AVATARS,
 ];
 
 #[test]

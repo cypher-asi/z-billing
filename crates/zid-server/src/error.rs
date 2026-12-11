@@ -52,6 +52,14 @@ pub enum ApiError {
     #[error("Conflict: {0}")]
     Conflict(String),
 
+    /// The request body is over the route's size limit
+    #[error("Payload too large: {0}")]
+    PayloadTooLarge(String),
+
+    /// The request body is not of a type the route accepts
+    #[error("Unsupported media type: {0}")]
+    UnsupportedMediaType(String),
+
     /// Too many requests or login attempts; answered with `Retry-After`.
     /// The body never says which limit applied, so a limited login does not
     /// reveal whether an account exists.
@@ -114,6 +122,10 @@ impl ApiError {
             ApiError::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             ApiError::NotFound(_) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "CONFLICT"),
+            ApiError::PayloadTooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE"),
+            ApiError::UnsupportedMediaType(_) => {
+                (StatusCode::UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE")
+            }
             ApiError::RateLimited { .. } | ApiError::RequestLimitExceeded { .. } => {
                 (StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED")
             }
@@ -148,7 +160,9 @@ impl ApiError {
             ApiError::InvalidRequest(message)
             | ApiError::Forbidden(message)
             | ApiError::NotFound(message)
-            | ApiError::Conflict(message) => return message,
+            | ApiError::Conflict(message)
+            | ApiError::PayloadTooLarge(message)
+            | ApiError::UnsupportedMediaType(message) => return message,
             ApiError::Unauthorized => "Missing or invalid credentials",
             ApiError::RateLimited { .. } | ApiError::RequestLimitExceeded { .. } => {
                 "Too many requests"

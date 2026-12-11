@@ -278,6 +278,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             get(api::integrations::poll_events),
         )
         .merge(admin_routes())
+        // Profile and public avatar images
+        .merge(api::profile::routes())
         // Scheduled maintenance (Vercel Cron, see vercel.json)
         .route("/cron/cleanup", get(api::cron::cleanup))
         .route("/cron/webhooks", get(api::cron::webhooks))

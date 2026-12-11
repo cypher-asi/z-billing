@@ -21,6 +21,8 @@ pub enum Write {
     Batch,
     /// `Storage::put_if_absent`
     PutIfAbsent,
+    /// `Storage::compare_and_swap_entry` from absent
+    SwapFromAbsent,
 }
 
 /// `bincode` bytes of a record, used to compare types without `PartialEq`.
@@ -86,7 +88,7 @@ impl Db {
     async fn write<K, V>(&self, cf: &str, key: &K, value: &V, write: Write)
     where
         K: Serialize + Send + Sync,
-        V: Serialize + Send + Sync,
+        V: Serialize + DeserializeOwned + Send + Sync,
     {
         match write {
             Write::Put => self.storage.put(cf, key, value).await.expect("put"),
@@ -100,6 +102,12 @@ impl Db {
                 assert!(first.expect("put_if_absent"), "{cf}: first insert");
                 let second = self.storage.put_if_absent(cf, key, value).await;
                 assert!(!second.expect("put_if_absent"), "{cf}: second insert");
+            }
+            Write::SwapFromAbsent => {
+                let swap = self
+                    .storage
+                    .compare_and_swap_entry(cf, key, None, Some(value));
+                assert!(swap.await.expect("compare_and_swap_entry"), "{cf}: swap");
             }
         }
     }

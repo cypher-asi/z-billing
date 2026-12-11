@@ -8187,6 +8187,7 @@ name = "zid-identity-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bincode",
  "serde",
  "tempfile",
  "thiserror 1.0.69",
