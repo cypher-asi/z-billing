@@ -1108,11 +1108,8 @@ mod tests {
     }
 
     // ----- try_monthly_allowance end-to-end (store-backed) -----
-    // Reproduces the exact double-grant scenario against a real store.
-    // Gated on the rocksdb-backend feature (run: cargo test -p z-billing-service
-    // --features rocksdb-backend).
+    // Reproduces the exact double-grant scenario against the in-memory store.
 
-    #[cfg(feature = "rocksdb-backend")]
     fn crusader_account_open_period(
         now: chrono::DateTime<chrono::Utc>,
         period_end: chrono::DateTime<chrono::Utc>,
@@ -1134,11 +1131,9 @@ mod tests {
         account
     }
 
-    #[cfg(feature = "rocksdb-backend")]
     #[tokio::test]
     async fn try_monthly_allowance_skips_when_open_period_already_granted() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let store = z_billing_store::RocksStore::open(dir.path()).unwrap();
+        let store = z_billing_store::MemoryStore::new();
         let (tx, _rx) = tokio::sync::broadcast::channel::<String>(16);
         let now = chrono::Utc::now();
 
@@ -1169,11 +1164,9 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "rocksdb-backend")]
     #[tokio::test]
     async fn try_monthly_allowance_grants_backstop_when_period_ended() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let store = z_billing_store::RocksStore::open(dir.path()).unwrap();
+        let store = z_billing_store::MemoryStore::new();
         let (tx, _rx) = tokio::sync::broadcast::channel::<String>(16);
         let now = chrono::Utc::now();
 
