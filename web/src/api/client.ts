@@ -57,13 +57,20 @@ async function toApiError(res: Response, hadToken: boolean): Promise<ApiError> {
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
+  /** A file sent as the raw body instead of JSON (`body` is then ignored). */
+  file?: Blob
   token?: string | null
+}
+
+function requestBody(options: RequestOptions): BodyInit | undefined {
+  if (options.file) return options.file
+  return options.body === undefined ? undefined : JSON.stringify(options.body)
 }
 
 /** Send a request; resolves to the parsed JSON body (or null for 204). */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
-  if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+  if (options.body !== undefined && !options.file) headers['Content-Type'] = 'application/json'
   if (options.token) headers.Authorization = `Bearer ${options.token}`
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
@@ -72,7 +79,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     res = await fetch(path, {
       method: options.method ?? 'GET',
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: requestBody(options),
       signal: controller.signal,
       credentials: 'same-origin',
     })

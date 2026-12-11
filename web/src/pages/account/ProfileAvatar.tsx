@@ -1,16 +1,21 @@
+import { useState } from 'react'
 import { IDENTICON_SIZE, identiconCells } from '@/lib/identicon'
 
 interface ProfileAvatarProps {
-  /** The account ID: it seeds the pixel pattern shown until a picture is set. */
+  /** The account ID: it seeds the pixel pattern shown when there is no picture. */
   seed: string
-  /** The profile picture, once accounts can upload one. */
+  /** The profile picture's link, if one is set. */
   src?: string
 }
 
-/** The profile picture, or a pixel pattern unique to the account. */
+/**
+ * The profile picture, or a pixel pattern unique to the account. A picture
+ * that fails to load (removed elsewhere, offline) falls back to the pattern.
+ */
 export function ProfileAvatar({ seed, src }: ProfileAvatarProps) {
-  if (src) {
-    return <img className="profile-avatar" src={src} alt="" />
+  const [failed, setFailed] = useState<string | null>(null)
+  if (src && src !== failed) {
+    return <img className="profile-avatar" src={src} alt="Profile photo" onError={() => setFailed(src)} />
   }
   const cells = identiconCells(seed)
   return (

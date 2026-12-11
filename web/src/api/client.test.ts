@@ -38,3 +38,25 @@ describe('request errors', () => {
     expect(errorCode(new Error('boom'))).toBeNull()
   })
 })
+
+describe('request bodies', () => {
+  it('sends a file as the raw body, without a JSON content type', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const file = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })
+    await request('/v1/profile/avatar', { method: 'PUT', file, token: 't' })
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    expect(init.body).toBe(file)
+    expect(init.headers).not.toHaveProperty('Content-Type')
+    expect(init.headers).toHaveProperty('Authorization', 'Bearer t')
+  })
+
+  it('sends other bodies as JSON', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await request('/v1/profile', { method: 'PATCH', body: { name: 'Ada' } })
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+    expect(init.body).toBe('{"name":"Ada"}')
+    expect(init.headers).toHaveProperty('Content-Type', 'application/json')
+  })
+})

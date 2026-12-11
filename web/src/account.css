@@ -33,21 +33,30 @@
   .account-grid > .page-col:nth-child(n) { grid-column: auto; grid-row: auto; }
 }
 
-/* Profile: picture, name, sign-in address, status and bio, over the account's facts. */
+/* Profile: picture and its actions, then name, own status, sign-in address,
+ * account status and bio (or the form editing them), over the account's facts. */
 .profile-identity {
-  display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1);
+  display: flex; flex-direction: column; gap: var(--space-3);
   padding-bottom: var(--space-4); margin-bottom: var(--space-4); border-bottom: 1px solid var(--color-border);
 }
+.profile-picture { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+.profile-photo-actions { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+.profile-photo-actions .hint { color: var(--color-text-muted); font-size: var(--text-2xs); line-height: 1.45; }
+.profile-photo-actions .alert { align-self: stretch; margin-top: var(--space-1); }
+.profile-text { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); min-width: 0; }
+.profile-text .profile-form { align-self: stretch; }
 .main .profile-identity p { margin: 0; }
 .profile-avatar {
-  width: 96px; height: 96px; margin-bottom: var(--space-3); object-fit: cover;
+  width: 96px; height: 96px; object-fit: cover;
   background: var(--color-elevated); border: 1px solid var(--color-panel-border, var(--color-border)); fill: var(--color-text-primary);
 }
 .profile-name { font-size: var(--text-xl); font-weight: var(--font-semibold); line-height: 1.3; overflow-wrap: anywhere; }
+.main .profile-identity .profile-user-status { color: var(--color-text-primary); overflow-wrap: anywhere; }
 .profile-identifier { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-text-muted); overflow-wrap: anywhere; }
 .main .profile-identity .profile-status { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--text-xs); color: var(--color-text-secondary); }
-.main .profile-identity .profile-bio { margin-top: var(--space-2); color: var(--color-text-secondary); line-height: 1.5; }
+.main .profile-identity .profile-bio { margin-top: var(--space-2); color: var(--color-text-secondary); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .main .profile-identity .profile-placeholder { color: var(--color-text-muted); }
+.profile-edit { margin-top: var(--space-3); }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--color-text-muted); }
 .status-dot.status-active { background: var(--color-accent); }
 .status-dot.status-frozen { background: var(--color-warning); }
@@ -61,6 +70,5 @@
 }
 /* Stacked above the grid on a mid-size screen, the picture sits beside the name. */
 @media (min-width: 561px) and (max-width: 899px) {
-  .profile-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-4); align-content: start; }
-  .profile-avatar { grid-row: 1 / span 4; margin-bottom: 0; }
+  .profile-identity { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-4); align-items: start; }
 }

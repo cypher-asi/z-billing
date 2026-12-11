@@ -45,6 +45,25 @@ export interface CreateIdentityResponse {
   created_at: string
 }
 
+/** GET/PATCH /v1/profile and the avatar calls: the caller's own profile. */
+export interface Profile {
+  identity_id: string
+  name: string | null
+  bio: string | null
+  /** The user's own status line, not the account's status. */
+  status: string | null
+  /** A public link to the avatar image, usable directly in an `<img>`. */
+  avatar_url: string | null
+  updated_at: string | null
+}
+
+/** PATCH /v1/profile: an omitted field is kept, null or a blank string clears it. */
+export interface ProfileChanges {
+  name?: string | null
+  bio?: string | null
+  status?: string | null
+}
+
 export interface Identity {
   identity_id: string
   identity_signing_public_key: string
