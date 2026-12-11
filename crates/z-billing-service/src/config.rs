@@ -135,20 +135,18 @@ impl ServiceConfig {
         let (stripe_api_key, stripe_webhook_secret) = load_stripe_secrets();
         let live_stripe = stripe_api_key.as_deref().is_some_and(is_live_stripe_key);
 
-        let auth_base_url =
-            std::env::var("AUTH_BASE_URL").unwrap_or_else(|_| "https://zid.zero.tech".into());
-
         Self {
             listen_addr: std::env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
             database_url: std::env::var("DATABASE_URL").ok().filter(|s| !s.is_empty()),
             data_dir: std::env::var("DATA_DIR").unwrap_or_else(|_| "/data/z-billing".into()),
-            zero_sign_in_redirect: RedirectSignInConfig::from_env(&auth_base_url),
-            auth_base_url,
+            auth_base_url: std::env::var("AUTH_BASE_URL")
+                .unwrap_or_else(|_| "https://zid.zero.tech".into()),
             auth_audience: std::env::var("AUTH_AUDIENCE").unwrap_or_else(|_| "z-billing".into()),
             auth_issuer: std::env::var("AUTH_ISSUER").ok().filter(|s| !s.is_empty()),
             operator_grants: OperatorGrants::from_env_value(
                 std::env::var("OPERATOR_IDENTITY_IDS").ok().as_deref(),
             ),
+            zero_sign_in_redirect: RedirectSignInConfig::from_env(&auth_base_url_from_env()),
             auth_cookie_secret: std::env::var("AUTH_COOKIE_SECRET")
                 .ok()
                 .filter(|s| !s.is_empty()),
@@ -291,6 +289,11 @@ pub fn is_exact_origin(value: &str) -> bool {
         matches!(url.scheme(), "https" | "http")
             && url.origin().ascii_serialization() == value
     })
+}
+
+/// `AUTH_BASE_URL`, or zauth's default issuer when unset.
+fn auth_base_url_from_env() -> String {
+    std::env::var("AUTH_BASE_URL").unwrap_or_else(|_| "https://zid.zero.tech".into())
 }
 
 /// Return the preferred value, or the fallback when the preferred one is
