@@ -36,11 +36,11 @@ Z-Billing is a credit-based billing system for the Cypher Ecosystem and Zero Tec
 │  ┌─────────────────────────────────────────────────────────────────────┐   │
 │  │                       z-billing-store                                │   │
 │  │                                                                      │   │
-│  │   Store trait  ──────▶  RocksStore (RocksDB)                        │   │
+│  │   Store trait  ──────▶  PgStore (PostgreSQL via sqlx)               │   │
 │  │                                                                      │   │
-│  │   Column Families:                                                   │   │
-│  │   • accounts            • transactions_by_user                       │   │
-│  │   • transactions        • usage_events                               │   │
+│  │   Tables (sqlx migrations, run at service startup):                  │   │
+│  │   • accounts            • credit_transactions                        │   │
+│  │   • usage_events        • processed_webhooks  (+ compat_*)           │   │
 │  └─────────────────────────────────────────────────────────────────────┘   │
 │                                   │                                         │
 │                                   ▼                                         │
@@ -87,7 +87,7 @@ z-billing-lago (standalone - Docker Compose tooling)
 | Crate               | Purpose                                         |
 |---------------------|-------------------------------------------------|
 | `z-billing-core`    | Domain types, no I/O (pure Rust)                |
-| `z-billing-store`   | RocksDB persistence layer, `Store` trait        |
+| `z-billing-store`   | PostgreSQL persistence layer, `Store` trait     |
 | `z-billing-service` | HTTP API server with Axum, integrations         |
 | `z-billing-client`  | HTTP client library for consumers               |
 | `z-billing-lago`    | Lago deployment management via Docker Compose   |
@@ -146,7 +146,7 @@ Usage analytics and subscription management:
 |----------------|-----------------------------------|
 | Language       | Rust 2021 Edition                 |
 | HTTP Framework | Axum                              |
-| Database       | RocksDB                           |
-| Serialization  | serde, serde_json, ciborium       |
+| Database       | PostgreSQL (sqlx)                 |
+| Serialization  | serde, serde_json                 |
 | Async Runtime  | Tokio                             |
 | Authentication | jsonwebtoken (JWT/JWKS)           |

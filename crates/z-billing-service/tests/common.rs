@@ -7,11 +7,10 @@ use std::sync::Arc;
 use axum::Router;
 use axum_test::TestServer;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
-use tempfile::TempDir;
 
 use z_billing_core::UserId;
 use z_billing_service::{create_router, AppState, ServiceConfig};
-use z_billing_store::RocksStore;
+use z_billing_store::MemoryStore;
 
 // Exercise the zOS JWT path with a signing secret used only by the test server.
 const TEST_SECRET: &str = "integration-test-signing-secret-only";
@@ -35,9 +34,7 @@ pub struct TestHarness {
     /// The test server for making HTTP requests.
     pub server: TestServer,
     /// The backing store for direct setup and assertions.
-    pub store: Arc<RocksStore>,
-    /// Temporary directory for the database (kept alive for test duration).
-    pub _temp_dir: TempDir,
+    pub store: Arc<MemoryStore>,
     /// A test user ID for authenticated requests.
     pub test_user_id: UserId,
     /// The service API key for service-to-service requests.
@@ -49,8 +46,7 @@ pub struct TestHarness {
 impl TestHarness {
     /// Create a new test harness with a fresh database.
     pub fn new() -> Self {
-        let temp_dir = TempDir::new().expect("Failed to create temp directory");
-        let store = Arc::new(RocksStore::open(temp_dir.path()).expect("Failed to open store"));
+        let store = Arc::new(MemoryStore::new());
 
         let service_api_key = "test-service-key".to_string();
         let admin_api_key = "test-admin-key".to_string();
@@ -58,7 +54,6 @@ impl TestHarness {
         let config = ServiceConfig {
             listen_addr: "127.0.0.1:0".into(),
             database_url: None,
-            data_dir: temp_dir.path().to_string_lossy().to_string(),
             auth_base_url: "http://localhost".into(),
             auth_audience: "z-billing".into(),
             auth_issuer: None,
@@ -96,7 +91,6 @@ impl TestHarness {
         Self {
             server,
             store,
-            _temp_dir: temp_dir,
             test_user_id,
             service_api_key,
             admin_api_key,

@@ -617,6 +617,7 @@ RUST_NAMES = frozenset((
 STAGES = (
     (r'Starting zpay Service', 'stage: service binary started'),
     (r'database="?postgresql', 'stage: configuration loaded with `DATABASE_URL` set'),
+    # Binaries from before RocksDB was removed logged this when DATABASE_URL was unset.
     (r'database="?rocksdb', 'stage: configuration loaded without `DATABASE_URL`'),
     (r'Connecting to PostgreSQL', 'stage: connecting to PostgreSQL'),
     (r'Running database migrations', 'stage: running migrations at startup'),

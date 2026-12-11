@@ -48,14 +48,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # z-billing-store's tests build its default rocksdb-backend feature,
-      # which needs clang/libclang and a C++ toolchain.
-      - name: Install system packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential clang libclang-dev pkg-config
-
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
 

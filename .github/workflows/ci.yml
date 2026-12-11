@@ -50,14 +50,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # librocksdb-sys (z-billing-store's default rocksdb-backend feature) needs
-      # clang/libclang and a C++ toolchain. The bridge smoke test needs a local
-      # PostgreSQL server reachable through /usr/bin/pg_config, and `ss`.
+      # The bridge smoke test needs a local PostgreSQL server reachable through
+      # /usr/bin/pg_config, and `ss`.
       - name: Install system packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang libclang-dev pkg-config \
+            build-essential pkg-config \
             postgresql libpq-dev iproute2
 
       # scripts/test-vercel-bridge.py resets PATH to /usr/bin:/bin and runs
