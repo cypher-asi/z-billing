@@ -29,7 +29,9 @@ Every answer is `Cache-Control: no-store`. The route is always mounted
 The `Operator` extractor in `src/operator_access.rs` does both checks, and
 **every** operator-facing route takes it, with the same 401/403/503 answers:
 
-- `GET`, `POST` and `DELETE /operator/api/session`
+- `GET`, `POST` and `DELETE /operator/api/session` (the redirect sign-in
+  routes under `/operator/api/sign-in` need no session; their callback runs
+  the same two checks before it sets the cookie)
 - `GET /operator/api/workflows` and `POST /operator/api/actions/:id`, the live
   console ([operator-console-live.md](operator-console-live.md))
 - `/operator/billing-check` and its POSTs, the Stripe test-mode page
@@ -102,6 +104,8 @@ OPERATOR_IDENTITY_IDS=3f1c...-....,9a2b...-....
 | `AUTH_AUDIENCE` | Only if not `z-billing` | `z-billing` | Expected entry in `aud`; must match zauth's `JWT_AUDIENCE`; never `zero-vault` |
 | `OPERATOR_IDENTITY_IDS` | Yes | none (nobody) | Operator grant: zero sign in identity UUIDs |
 | `AUTH_COOKIE_SECRET` | No | none | Not used for operator sessions; only for the existing zOS HS256 routes |
+| `ZERO_SIGN_IN_AUTHORIZE_URL`, `ZERO_SIGN_IN_CLIENT_ID`, `ZERO_SIGN_IN_REDIRECT_URI` | Only for the redirect sign-in | none (off) | zauth's authorize page, `zpay-operator`, and `https://zpay.zero.tech/operator/api/sign-in/callback`; all three turn on "Continue with zero sign in" ([operator-sign-in.md](operator-sign-in.md#cross-site-sign-in-the-redirect-flow)) |
+| `ZERO_SIGN_IN_TOKEN_URL` | No | `AUTH_BASE_URL/v1/oauth/token` | Where the redirect sign-in exchanges its code |
 
 ## What production still needs
 
