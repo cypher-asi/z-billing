@@ -13,6 +13,7 @@ import { App } from './App'
 import { warmUpCrypto } from './crypto/zid'
 import './styles.css'
 import './auth.css'
+import './account.css'
 
 const root = document.getElementById('root')
 if (root) {
