@@ -491,7 +491,7 @@ All errors follow a consistent format:
 └─────────────────────────────────────────────────────────────────────────────┘
 
   ┌──────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
-  │  Client  │    │ z-billing│    │  Stripe  │    │ RocksDB  │
+  │  Client  │    │ z-billing│    │  Stripe  │    │ Postgres │
   └────┬─────┘    └────┬─────┘    └────┬─────┘    └────┬─────┘
        │               │               │               │
        │ POST /v1/credits/purchase     │               │

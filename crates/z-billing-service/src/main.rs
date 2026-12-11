@@ -1,7 +1,7 @@
 //! zpay Service - HTTP API for Z Credits and Billing
 //!
-//! This is the main entry point for the zpay service.
-//! Supports PostgreSQL (preferred) or RocksDB as the storage backend.
+//! This is the main entry point for the zpay service. PostgreSQL is its only
+//! storage backend; `DATABASE_URL` is required.
 
 use std::sync::Arc;
 
@@ -24,42 +24,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Load configuration from environment
     let config = ServiceConfig::from_env();
+    let Some(database_url) = config.database_url.as_deref() else {
+        return Err("DATABASE_URL is required".into());
+    };
 
     tracing::info!(
         listen_addr = %config.listen_addr,
-        database = if config.database_url.is_some() { "postgresql" } else { "rocksdb" },
+        database = "postgresql",
         lago_configured = %config.lago_api_url.is_some(),
         stripe_configured = %config.stripe_api_key.is_some(),
         "Service configuration loaded"
     );
 
-    // Initialize store based on configuration
-    let store: Arc<dyn z_billing_store::Store> = if let Some(ref database_url) = config.database_url
-    {
-        tracing::info!("Connecting to PostgreSQL");
-        let pool = sqlx::postgres::PgPoolOptions::new()
-            .max_connections(20)
-            .connect(database_url)
-            .await?;
+    tracing::info!("Connecting to PostgreSQL");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(20)
+        .connect(database_url)
+        .await?;
 
-        tracing::info!("Running database migrations");
-        sqlx::migrate!("../z-billing-store/migrations")
-            .run(&pool)
-            .await?;
-        tracing::info!("Migrations complete");
+    tracing::info!("Running database migrations");
+    sqlx::migrate!("../z-billing-store/migrations")
+        .run(&pool)
+        .await?;
+    tracing::info!("Migrations complete");
 
-        Arc::new(z_billing_store::PgStore::new(pool))
-    } else {
-        #[cfg(feature = "rocksdb-backend")]
-        {
-            tracing::info!(path = %config.data_dir, "Opening RocksDB store");
-            Arc::new(z_billing_store::RocksStore::open(&config.data_dir)?)
-        }
-        #[cfg(not(feature = "rocksdb-backend"))]
-        {
-            return Err("DATABASE_URL is required (RocksDB backend not compiled)".into());
-        }
-    };
+    let store: Arc<dyn z_billing_store::Store> = Arc::new(z_billing_store::PgStore::new(pool));
 
     // Build app state
     let state = AppState::new(store, config.clone());
