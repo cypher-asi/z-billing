@@ -1,6 +1,29 @@
-//! `RocksDB` storage implementation.
+//! `RocksDB` storage implementation (feature `rocksdb-backend`).
 //!
 //! This module provides the `RocksStore` implementation of the `Store` trait.
+//! It uses these column families:
+//!
+//! - `accounts`: Primary account records, keyed by `user_id`
+//! - `transactions`: Credit transactions, keyed by `transaction_id` (ULID)
+//! - `transactions_by_user`: Index for listing transactions by user
+//! - `usage_events`: Usage events for idempotency checking, keyed by `event_id`
+//!
+//! # Example
+//!
+//! ```no_run
+//! use z_billing_store::{RocksStore, Store};
+//! use z_billing_core::{UserId, Account};
+//!
+//! let store = RocksStore::open("/tmp/z-billing-db").unwrap();
+//!
+//! // Create an account
+//! let user_id = UserId::generate();
+//! let account = Account::new(user_id);
+//! store.create_account(&account).unwrap();
+//!
+//! // Get balance
+//! let retrieved = store.get_account(&user_id).unwrap();
+//! ```
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};

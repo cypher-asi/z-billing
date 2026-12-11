@@ -7,7 +7,10 @@ authors.workspace = true
 description = "Storage layer for zpay (PostgreSQL and RocksDB backends)"
 
 [features]
-default = ["rocksdb-backend"]
+# RocksDB is opt-in: librocksdb-sys compiles RocksDB from C++ source, which
+# takes over ten minutes cold. Every consumer uses PostgreSQL in production.
+default = []
+# Requires clang/libclang and a C++ toolchain at build time.
 rocksdb-backend = ["dep:rocksdb", "dep:ciborium"]
 
 [dependencies]

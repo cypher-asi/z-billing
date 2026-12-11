@@ -1,33 +1,13 @@
-//! `RocksDB` storage layer for zpay.
+//! Storage layer for zpay.
 //!
-//! This crate provides persistent storage for accounts, transactions, and usage events
-//! using `RocksDB` with column families for efficient indexing.
+//! Every backend implements the [`Store`] trait:
 //!
-//! # Architecture
-//!
-//! The storage uses the following column families:
-//!
-//! - `accounts`: Primary account records, keyed by `user_id`
-//! - `transactions`: Credit transactions, keyed by `transaction_id` (ULID)
-//! - `transactions_by_user`: Index for listing transactions by user
-//! - `usage_events`: Usage events for idempotency checking, keyed by `event_id`
-//!
-//! # Example
-//!
-//! ```no_run
-//! use z_billing_store::{RocksStore, Store};
-//! use z_billing_core::{UserId, Account};
-//!
-//! let store = RocksStore::open("/tmp/z-billing-db").unwrap();
-//!
-//! // Create an account
-//! let user_id = UserId::generate();
-//! let account = Account::new(user_id);
-//! store.create_account(&account).unwrap();
-//!
-//! // Get balance
-//! let retrieved = store.get_account(&user_id).unwrap();
-//! ```
+//! - [`PgStore`]: PostgreSQL. What production runs; always compiled.
+//! - `RocksStore`: embedded `RocksDB`, behind the opt-in `rocksdb-backend`
+//!   feature. It builds RocksDB from C++ source (clang/libclang and a C++
+//!   toolchain required, over ten minutes cold), so it is off by default.
+//! - [`MemoryStore`]: in process memory, for tests and local runs. Nothing
+//!   is persisted.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -35,6 +15,7 @@
 #![warn(clippy::pedantic)]
 
 pub mod error;
+pub mod memory;
 pub mod postgres;
 
 #[cfg(feature = "rocksdb-backend")]
@@ -45,6 +26,7 @@ pub mod rocks;
 pub mod schema;
 
 pub use error::{Result, StoreError};
+pub use memory::MemoryStore;
 pub use postgres::PgStore;
 
 #[cfg(feature = "rocksdb-backend")]

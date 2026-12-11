@@ -48,8 +48,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # z-billing-store's tests build its default rocksdb-backend feature,
-      # which needs clang/libclang and a C++ toolchain.
+      # Installed for parity with ci.yml's build environment; the tests here
+      # build z-billing-store without its opt-in rocksdb-backend feature.
       - name: Install system packages
         run: |
           sudo apt-get update
