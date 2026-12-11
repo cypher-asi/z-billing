@@ -11,24 +11,31 @@ interface TextAreaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
 export function TextArea({ label, hint, error, id, ...area }: TextAreaProps) {
   const autoId = useId()
   const areaId = id ?? autoId
+  const hintId = `${areaId}-hint`
+  const errorId = `${areaId}-error`
+  const describedBy = [hint ? hintId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined
   return (
     <div className="field">
       <label htmlFor={areaId}>{label}</label>
       <Textarea
         id={areaId}
         aria-invalid={error ? true : undefined}
-        aria-describedby={hint ? `${areaId}-hint` : undefined}
+        aria-describedby={describedBy}
         spellCheck={false}
         autoCapitalize="off"
         autoComplete="off"
         {...area}
       />
       {hint && (
-        <span id={`${areaId}-hint`} className="hint">
+        <span id={hintId} className="hint">
           {hint}
         </span>
       )}
-      {error && <span className="field-error">{error}</span>}
+      {error && (
+        <span id={errorId} className="field-error">
+          {error}
+        </span>
+      )}
     </div>
   )
 }
