@@ -3,13 +3,18 @@
 // startConsole() is driven with a scripted fake fetch (every request is
 // recorded, running past the script fails) and a fake localStorage holding
 // zauth's `zid.session`, so each case asserts exactly what was sent and
-// which screen the console lands on.
+// which screen the console lands on. The redirect flow itself runs on the
+// server (crates/z-billing-service/tests/operator_sign_in.rs); here only the
+// console's side is covered: the options check and the result notices.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
   SESSION_PATH,
+  SIGN_IN_OPTIONS_PATH,
+  SIGN_IN_RESULTS,
+  SIGN_IN_START_PATH,
   WORKFLOWS_PATH,
   ZID_EXPIRY_MARGIN_MS,
   ZID_SESSION_KEY,
@@ -20,7 +25,14 @@ import {
   parseZidSession,
   readZidSession,
 } from './src/assets/api.js';
-import { DISPLAY_NAME, SIGN_IN_MESSAGES, lockedPhase, startConsole } from './src/assets/app.js';
+import {
+  DISPLAY_NAME,
+  SIGN_IN_MESSAGES,
+  SIGN_IN_RESULT_PARAM,
+  lockedPhase,
+  signInResultNotice,
+  startConsole,
+} from './src/assets/app.js';
 
 const NOW = 1_800_000_000_000;
 const TOKEN = 'eyJhbGciOiJFZERTQSIsImtpZCI6ImtleV9lcG9jaF8xIn0.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
@@ -106,6 +118,10 @@ const reply = (status, body) => () => json(status, body);
 const NOT_SIGNED_IN = reply(401, { error: 'not_signed_in', identityVerified: false, operatorAuthorized: false });
 const NOT_OPERATOR = reply(403, { error: 'not_an_operator', identityVerified: true, operatorAuthorized: false });
 const UNAVAILABLE = reply(503, { error: 'sign_in_unavailable', identityVerified: false, operatorAuthorized: false });
+
+const OPTIONS_OFF = reply(200, { redirect: false });
+const OPTIONS_ON = reply(200, { redirect: true });
+const OPTIONS_GET = `GET ${SIGN_IN_OPTIONS_PATH}`;
 
 const summary = (calls) => calls.map((call) => `${call.method} ${call.path}`);
 const bearerCalls = (calls) => calls.filter((call) => 'Authorization' in call.headers);
@@ -206,64 +222,64 @@ test('token present: signs in with no prompt, one bearer POST, never written bac
 });
 
 test('token absent: the sign-in screen with no notice, nothing posted', async () => {
-  const { api, calls } = fakeFetch(NOT_SIGNED_IN);
+  const { api, calls } = fakeFetch(NOT_SIGNED_IN, OPTIONS_OFF);
   const phase = await start(api, fakeStorage());
   assert.deepEqual(phase, lockedPhase());
-  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`]);
+  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, OPTIONS_GET]);
 });
 
 test('no storage at all (or storage refused): the sign-in screen, nothing posted', async () => {
   for (const storage of [null, throwingStorage]) {
-    const { api, calls } = fakeFetch(NOT_SIGNED_IN);
+    const { api, calls } = fakeFetch(NOT_SIGNED_IN, OPTIONS_OFF);
     assert.deepEqual(await start(api, storage), lockedPhase());
-    assert.equal(calls.length, 1);
+    assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, OPTIONS_GET]);
   }
 });
 
 test('token expired: the sign-in screen says so, nothing posted', async () => {
-  const { api, calls } = fakeFetch(NOT_SIGNED_IN);
+  const { api, calls } = fakeFetch(NOT_SIGNED_IN, OPTIONS_OFF);
   const storage = fakeStorage({ [ZID_SESSION_KEY]: zidSession({ expiresAt: NOW - 1 }) });
   const phase = await start(api, storage);
   assert.equal(phase.name, 'locked');
   assert.deepEqual(phase.notice, { tone: 'warning', text: SIGN_IN_MESSAGES.expired });
-  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`]);
+  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, OPTIONS_GET]);
   assert.deepEqual(storage.log, [['getItem', 'zid.session']], 'an expired session is left for zauth to refresh');
 });
 
 test('token malformed or not zauth shape: the sign-in screen, nothing posted', async () => {
   for (const raw of ['{oops', zidSession({ accessToken: 'nope' }), JSON.stringify({ accessToken: TOKEN })]) {
-    const { api, calls } = fakeFetch(NOT_SIGNED_IN);
+    const { api, calls } = fakeFetch(NOT_SIGNED_IN, OPTIONS_OFF);
     assert.deepEqual(await start(api, fakeStorage({ [ZID_SESSION_KEY]: raw })), lockedPhase(), raw);
-    assert.equal(calls.length, 1, raw);
+    assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, OPTIONS_GET], raw);
   }
 });
 
 test('token rejected by zero sign in (401): the sign-in screen with the reason', async () => {
-  const { api, calls } = fakeFetch(NOT_SIGNED_IN, NOT_SIGNED_IN);
+  const { api, calls } = fakeFetch(NOT_SIGNED_IN, NOT_SIGNED_IN, OPTIONS_OFF);
   const phase = await start(api, fakeStorage({ [ZID_SESSION_KEY]: zidSession() }));
   assert.equal(phase.name, 'locked');
   assert.deepEqual(phase.notice, { tone: 'error', text: SIGN_IN_MESSAGES.unauthorized });
-  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, `POST ${SESSION_PATH}`]);
+  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, `POST ${SESSION_PATH}`, OPTIONS_GET]);
 });
 
 test('signed in but not an operator (403): the sign-in screen says so, no catalog', async () => {
-  const { api, calls } = fakeFetch(NOT_SIGNED_IN, NOT_OPERATOR);
+  const { api, calls } = fakeFetch(NOT_SIGNED_IN, NOT_OPERATOR, OPTIONS_OFF);
   const phase = await start(api, fakeStorage({ [ZID_SESSION_KEY]: zidSession() }));
   assert.equal(phase.name, 'locked');
   assert.deepEqual(phase.notice, { tone: 'error', text: SIGN_IN_MESSAGES.notOperator });
-  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, `POST ${SESSION_PATH}`]);
+  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, `POST ${SESSION_PATH}`, OPTIONS_GET]);
 });
 
 test('zero sign in unavailable (503): the sign-in screen says so, not retried', async () => {
-  const { api, calls } = fakeFetch(NOT_SIGNED_IN, UNAVAILABLE);
+  const { api, calls } = fakeFetch(NOT_SIGNED_IN, UNAVAILABLE, OPTIONS_OFF);
   const phase = await start(api, fakeStorage({ [ZID_SESSION_KEY]: zidSession() }));
   assert.equal(phase.name, 'locked');
   assert.deepEqual(phase.notice, { tone: 'error', text: SIGN_IN_MESSAGES.unavailable });
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 
 test('a cookie session that is not an operator still tries the stored session once', async () => {
-  const { api, calls } = fakeFetch(NOT_OPERATOR, NOT_OPERATOR);
+  const { api, calls } = fakeFetch(NOT_OPERATOR, NOT_OPERATOR, OPTIONS_OFF);
   const phase = await start(api, fakeStorage({ [ZID_SESSION_KEY]: zidSession() }));
   assert.equal(phase.notice.text, SIGN_IN_MESSAGES.notOperator);
   assert.equal(bearerCalls(calls).length, 1);
@@ -281,11 +297,89 @@ test('a network failure locks; the stored session is tried once and nothing is r
   const down = () => {
     throw new TypeError('fetch failed');
   };
-  const { api, calls } = fakeFetch(down, down);
+  const { api, calls } = fakeFetch(down, down, down);
   const phase = await start(api, fakeStorage({ [ZID_SESSION_KEY]: zidSession() }));
-  assert.equal(phase.name, 'locked');
-  assert.deepEqual(phase.notice, { tone: 'error', text: SIGN_IN_MESSAGES.failed });
-  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, `POST ${SESSION_PATH}`]);
+  assert.deepEqual(phase, lockedPhase({ tone: 'error', text: SIGN_IN_MESSAGES.failed }, false));
+  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, `POST ${SESSION_PATH}`, OPTIONS_GET]);
+});
+
+// --- the redirect flow (authorization code with PKCE, run by the server) ----
+
+test('sign-in options: only exactly {"redirect": true} offers the redirect', async () => {
+  const cases = [
+    [reply(200, { redirect: true }), true],
+    [reply(200, { redirect: false }), false],
+    [reply(200, { redirect: 'true' }), false],
+    [reply(200, { redirect: true, extra: 1 }), false],
+    [reply(200, [true]), false],
+    [() => new Response('not json', { status: 200 }), false],
+    [reply(404, { error: 'not_found' }), false],
+    [reply(503, {}), false],
+    [
+      () => {
+        throw new TypeError('fetch failed');
+      },
+      false,
+    ],
+  ];
+  for (const [answer, expected] of cases) {
+    const { api, calls } = fakeFetch(answer);
+    assert.deepEqual(await api.getSignInOptions(), { redirect: expected });
+    assert.deepEqual(summary(calls), [OPTIONS_GET], 'one GET, never retried');
+    assert.deepEqual(bearerCalls(calls), []);
+  }
+  assert.equal(SIGN_IN_OPTIONS_PATH, '/operator/api/sign-in');
+  assert.equal(SIGN_IN_START_PATH, '/operator/api/sign-in/start');
+});
+
+test('locked with the redirect configured: the screen offers it', async () => {
+  const { api, calls } = fakeFetch(NOT_SIGNED_IN, OPTIONS_ON);
+  const phase = await start(api, fakeStorage());
+  assert.deepEqual(phase, lockedPhase(null, true));
+  assert.deepEqual(summary(calls), [`GET ${SESSION_PATH}`, OPTIONS_GET]);
+});
+
+test('a ready console never asks for the sign-in options', async () => {
+  const { api, calls } = fakeFetch(reply(200, LIVE_SESSION), reply(200, CATALOG));
+  const phase = await startConsole(api, { storage: fakeStorage(), now: () => NOW, resultNotice: { tone: 'info', text: 'x' } });
+  assert.equal(phase.name, 'ready');
+  assert.equal(calls.length, 2);
+});
+
+test('redirect results: each callback outcome maps to a notice; unknown ones to none', () => {
+  assert.equal(SIGN_IN_RESULT_PARAM, 'sign_in');
+  const expected = {
+    cancelled: { tone: 'info', text: SIGN_IN_MESSAGES.cancelled },
+    invalid_request: { tone: 'error', text: SIGN_IN_MESSAGES.invalidRequest },
+    not_signed_in: { tone: 'error', text: SIGN_IN_MESSAGES.unauthorized },
+    not_an_operator: { tone: 'error', text: SIGN_IN_MESSAGES.notOperator },
+    unavailable: { tone: 'error', text: SIGN_IN_MESSAGES.unavailable },
+  };
+  assert.deepEqual(Object.keys(expected).sort(), [...SIGN_IN_RESULTS].sort());
+  for (const [value, notice] of Object.entries(expected)) {
+    assert.deepEqual(signInResultNotice(`?sign_in=${value}`), notice, value);
+    assert.deepEqual(signInResultNotice(`?a=1&sign_in=${value}`), notice, value);
+  }
+  for (const search of ['', '?', '?sign_in=', '?sign_in=ok', '?sign_in=__proto__', '?sign_in=toString', '?other=cancelled', undefined]) {
+    assert.equal(signInResultNotice(search), null, String(search));
+  }
+});
+
+test('a redirect result is shown on the sign-in screen, but never over its own notice', async () => {
+  const result = signInResultNotice('?sign_in=not_an_operator');
+  let { api } = fakeFetch(NOT_SIGNED_IN, OPTIONS_ON);
+  let phase = await startConsole(api, { storage: fakeStorage(), now: () => NOW, resultNotice: result });
+  assert.deepEqual(phase, lockedPhase(result, true));
+
+  ({ api } = fakeFetch(NOT_SIGNED_IN, OPTIONS_ON));
+  const expired = fakeStorage({ [ZID_SESSION_KEY]: zidSession({ expiresAt: NOW - 1 }) });
+  phase = await startConsole(api, { storage: expired, now: () => NOW, resultNotice: result });
+  assert.deepEqual(phase.notice, { tone: 'warning', text: SIGN_IN_MESSAGES.expired });
+});
+
+test('the redirect sign-in screen texts', () => {
+  assert.equal(SIGN_IN_MESSAGES.continueWith, 'Continue with zero sign in');
+  assert.equal(SIGN_IN_MESSAGES.orToken, 'Or use an access token');
 });
 
 test('the display name is exactly "zero sign in"', () => {

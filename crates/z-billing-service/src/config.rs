@@ -5,6 +5,7 @@ use std::path::Path;
 use z_billing_core::PricingConfig;
 
 use crate::operator_access::OperatorGrants;
+use crate::sign_in_redirect::RedirectSignInConfig;
 
 /// Service configuration loaded from environment variables.
 #[derive(Debug, Clone)]
@@ -29,6 +30,8 @@ pub struct ServiceConfig {
 
     /// zero sign in identities granted operator access, from `OPERATOR_IDENTITY_IDS`.
     pub operator_grants: OperatorGrants,
+    /// zero sign in redirect flow from `ZERO_SIGN_IN_*`; `None` leaves it off.
+    pub zero_sign_in_redirect: Option<RedirectSignInConfig>,
 
     /// Shared secret for HS256 token validation (same as aura-network/zOS).
     pub auth_cookie_secret: Option<String>,
@@ -132,12 +135,15 @@ impl ServiceConfig {
         let (stripe_api_key, stripe_webhook_secret) = load_stripe_secrets();
         let live_stripe = stripe_api_key.as_deref().is_some_and(is_live_stripe_key);
 
+        let auth_base_url =
+            std::env::var("AUTH_BASE_URL").unwrap_or_else(|_| "https://zid.zero.tech".into());
+
         Self {
             listen_addr: std::env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
             database_url: std::env::var("DATABASE_URL").ok().filter(|s| !s.is_empty()),
             data_dir: std::env::var("DATA_DIR").unwrap_or_else(|_| "/data/z-billing".into()),
-            auth_base_url: std::env::var("AUTH_BASE_URL")
-                .unwrap_or_else(|_| "https://zid.zero.tech".into()),
+            zero_sign_in_redirect: RedirectSignInConfig::from_env(&auth_base_url),
+            auth_base_url,
             auth_audience: std::env::var("AUTH_AUDIENCE").unwrap_or_else(|_| "z-billing".into()),
             auth_issuer: std::env::var("AUTH_ISSUER").ok().filter(|s| !s.is_empty()),
             operator_grants: OperatorGrants::from_env_value(
@@ -390,6 +396,7 @@ impl Default for ServiceConfig {
             auth_audience: "z-billing".into(),
             auth_issuer: None,
             operator_grants: OperatorGrants::default(),
+            zero_sign_in_redirect: None,
             auth_cookie_secret: None,
             service_api_key: None,
             payments_internal_token: None,
