@@ -403,7 +403,7 @@ Log invoice generation:
        │               │ lago_cus_xyz │               │
        │               │               │               │
        │               │ Store account (with both IDs)│
-       │               │──────────────▶ RocksDB       │
+       │               │──────────────▶ PostgreSQL   │
        │               │               │               │
        │◀──────────────│               │               │
        │ Account response             │               │
@@ -418,7 +418,7 @@ Log invoice generation:
 └─────────────────────────────────────────────────────────────────────────────┘
 
   ┌──────────────┐    ┌──────────┐    ┌──────────┐    ┌──────────┐
-  │ aura-runtime │    │ z-billing│    │ RocksDB  │    │   Lago   │
+  │ aura-runtime │    │ z-billing│    │ Postgres │    │   Lago   │
   └──────┬───────┘    └────┬─────┘    └────┬─────┘    └────┬─────┘
          │                 │               │               │
          │ POST /v1/usage  │               │               │
@@ -450,7 +450,7 @@ Log invoice generation:
 └─────────────────────────────────────────────────────────────────────────────┘
 
   ┌──────────┐    ┌──────────┐    ┌──────────┐
-  │   Lago   │    │ z-billing│    │ RocksDB  │
+  │   Lago   │    │ z-billing│    │ Postgres │
   └────┬─────┘    └────┬─────┘    └────┬─────┘
        │               │               │
        │ Billing cycle │               │

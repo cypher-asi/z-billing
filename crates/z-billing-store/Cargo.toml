@@ -4,27 +4,18 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Storage layer for zpay (PostgreSQL and RocksDB backends)"
-
-[features]
-default = ["rocksdb-backend"]
-rocksdb-backend = ["dep:rocksdb", "dep:ciborium"]
+description = "Storage layer for zpay (PostgreSQL)"
 
 [dependencies]
 z-billing-core = { path = "../z-billing-core" }
-rocksdb = { workspace = true, optional = true }
 sqlx = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-ciborium = { workspace = true, optional = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }
-
-[dev-dependencies]
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

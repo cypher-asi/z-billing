@@ -1,33 +1,11 @@
-//! `RocksDB` storage layer for zpay.
+//! Storage layer for zpay.
 //!
-//! This crate provides persistent storage for accounts, transactions, and usage events
-//! using `RocksDB` with column families for efficient indexing.
+//! PostgreSQL is zpay's only database. Every backend implements the
+//! [`Store`] trait:
 //!
-//! # Architecture
-//!
-//! The storage uses the following column families:
-//!
-//! - `accounts`: Primary account records, keyed by `user_id`
-//! - `transactions`: Credit transactions, keyed by `transaction_id` (ULID)
-//! - `transactions_by_user`: Index for listing transactions by user
-//! - `usage_events`: Usage events for idempotency checking, keyed by `event_id`
-//!
-//! # Example
-//!
-//! ```no_run
-//! use z_billing_store::{RocksStore, Store};
-//! use z_billing_core::{UserId, Account};
-//!
-//! let store = RocksStore::open("/tmp/z-billing-db").unwrap();
-//!
-//! // Create an account
-//! let user_id = UserId::generate();
-//! let account = Account::new(user_id);
-//! store.create_account(&account).unwrap();
-//!
-//! // Get balance
-//! let retrieved = store.get_account(&user_id).unwrap();
-//! ```
+//! - [`PgStore`]: PostgreSQL, used by the service and the Vercel function.
+//! - [`MemoryStore`]: an in-process test double for the service's HTTP tests.
+//!   Nothing is persisted; it is never selected at runtime.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -35,27 +13,19 @@
 #![warn(clippy::pedantic)]
 
 pub mod error;
+pub mod memory;
 pub mod postgres;
 
-#[cfg(feature = "rocksdb-backend")]
-pub mod keys;
-#[cfg(feature = "rocksdb-backend")]
-pub mod rocks;
-#[cfg(feature = "rocksdb-backend")]
-pub mod schema;
-
 pub use error::{Result, StoreError};
+pub use memory::MemoryStore;
 pub use postgres::PgStore;
-
-#[cfg(feature = "rocksdb-backend")]
-pub use rocks::RocksStore;
 
 use z_billing_core::{Account, AccountPatch, CreditTransaction, TransactionId, UsageEvent, UserId};
 
 /// The storage trait defining all database operations.
 ///
 /// This trait abstracts the storage layer, allowing for different implementations
-/// (e.g., `RocksDB`, in-memory for testing).
+/// (`PostgreSQL` in production, in-memory for testing).
 pub trait Store: Send + Sync {
     /// PostgreSQL connection for transactional payments compatibility operations.
     fn payments_pool(&self) -> Option<&sqlx::PgPool> {

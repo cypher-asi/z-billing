@@ -211,22 +211,17 @@ pub enum IdError {
 }
 ```
 
-## Storage Key Encoding
+## PostgreSQL Storage
 
-Identifiers are encoded to bytes for use as RocksDB keys:
+Identifiers are stored in PostgreSQL columns, not as encoded key bytes:
 
-| Type            | Key Format         | Example (hex)                          |
-|-----------------|--------------------|----------------------------------------|
-| `UserId`        | 16 bytes (UUID)    | `550e8400e29b41d4a716446655440000`     |
-| `TransactionId` | 16 bytes (ULID)    | `018d5e1f6b2c3d4e5f6a7b8c9d0e1f2a`     |
+| Type            | Column type | Stored as                                             | Columns                                                |
+|-----------------|-------------|-------------------------------------------------------|--------------------------------------------------------|
+| `UserId`        | `UUID`      | the UUID (bound with `UserId::as_uuid`)               | `accounts.user_id`, `credit_transactions.user_id`, `usage_events.user_id` |
+| `AgentId`       | `UUID`      | the UUID, nullable                                    | `usage_events.agent_id`                                |
+| `TransactionId` | `TEXT`      | the canonical 26-character ULID string (`to_string`)  | `credit_transactions.id`                               |
 
-The `AsRef<[u8]>` trait is implemented for use as key bytes:
-
-```rust
-fn account_key(user_id: &UserId) -> Vec<u8> {
-    let mut key = Vec::with_capacity(17);
-    key.push(ACCOUNT_PREFIX);
-    key.extend_from_slice(user_id.as_ref());
-    key
-}
-```
+A `TransactionId` is stored as text and parsed back with `FromStr` when a row
+is read. Because the ULID string sorts by creation time, ids order
+chronologically, but transaction listings order by the `created_at` column
+(see `07-storage.md`).

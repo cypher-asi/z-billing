@@ -304,8 +304,6 @@ Known limits:
 - A backstop that fires during a renewal uses the stored plan. A downgrade at
   renewal can therefore receive the old, higher allowance for that one period,
   never more than once.
-- The optional local RocksDB store has no transactions, so these concurrency
-  guarantees do not apply to it.
 
 ### Account Writes Never Carry a Balance
 
@@ -357,9 +355,6 @@ only after the commit. The webhook guarantees are unchanged: the event claim,
 the grant and the stamps commit in one transaction, and notifications are
 published after the commit. Each billing period still receives its monthly
 allowance exactly once.
-
-The RocksDB store applies patches and inserts under its existing balance
-mutex, so within one process they are serialized with every balance change.
 
 `crates/z-billing-service/tests/account_write_races.rs` covers each path on
 PostgreSQL: a real grant or usage charge holds the row lock uncommitted while

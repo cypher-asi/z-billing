@@ -23,7 +23,7 @@ The user-facing flow is **zero sign in** through [zauth](https://github.com/cyph
 └─────────────────────────────────────────────────────────────────────────────┘
 
   ┌──────────┐       ┌──────────┐       ┌──────────┐       ┌──────────────┐
-  │  Client  │       │   ZID    │       │ z-billing│       │   RocksDB    │
+  │  Client  │       │   ZID    │       │ z-billing│       │  PostgreSQL  │
   │  (App)   │       │          │       │          │       │              │
   └────┬─────┘       └────┬─────┘       └────┬─────┘       └──────┬───────┘
        │                  │                  │                    │

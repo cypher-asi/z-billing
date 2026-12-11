@@ -265,11 +265,7 @@ This allows verification of ledger integrity and debugging of balance discrepanc
 
 ## Storage
 
-Transactions are stored in two column families:
-
-| Column Family          | Key Format                      | Value              |
-|------------------------|---------------------------------|--------------------|
-| `transactions`         | `transaction_id` (16 bytes)     | Transaction (CBOR) |
-| `transactions_by_user` | `user_id` + `transaction_id`    | Empty (index)      |
-
-The `transactions_by_user` index enables efficient queries for a user's transaction history, sorted by time (newest first due to ULID ordering).
+Transactions are stored in the PostgreSQL `credit_transactions` table. `id` is the
+`transaction_id` ULID string (primary key) and `user_id` references `accounts`.
+A composite index on `(user_id, created_at DESC)` serves a user's transaction
+history, listed newest first by `created_at`. See `07-storage.md`.

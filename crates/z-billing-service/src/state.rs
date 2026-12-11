@@ -11,7 +11,7 @@ use crate::stripe::StripeClient;
 /// Application state shared across handlers.
 #[derive(Clone)]
 pub struct AppState {
-    /// The storage backend (RocksDB or PostgreSQL).
+    /// The storage backend (PostgreSQL; an in-memory double in tests).
     pub store: Arc<dyn Store>,
 
     /// Service configuration.
