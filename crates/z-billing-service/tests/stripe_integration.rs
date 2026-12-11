@@ -88,6 +88,7 @@ fn create_stripe_test_harness() -> Option<(TestServer, TempDir, UserId, String)>
         auth_audience: "z-billing".into(),
         auth_issuer: None,
         operator_grants: Default::default(),
+        zero_sign_in_redirect: None,
         auth_cookie_secret: None,
         service_api_key: Some(service_api_key.clone()),
         payments_internal_token: None,
