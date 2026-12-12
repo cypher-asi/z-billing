@@ -216,3 +216,47 @@ async fn unreachable_zauth_answers_503() {
         .await
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 }
+
+async fn introspections(zauth: &wiremock::MockServer) -> usize {
+    zauth
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| request.url.path() == "/v1/auth/introspect")
+        .count()
+}
+
+/// zauth rate-limits introspection per client IP, so a busy service's token
+/// is introspected once and the answer reused (for at most 60 seconds).
+#[tokio::test]
+async fn repeated_calls_with_one_service_token_introspect_once() {
+    let zauth = zauth::zauth().await;
+    let app = server(
+        zauth.uri(),
+        &[gateway(zauth::GATEWAY), gateway(zauth::REVOKED)],
+    );
+    let token = bearer(&zauth::token(&zauth.uri(), zauth::GATEWAY));
+    for _ in 0..5 {
+        check(&app, token.clone()).await.assert_status_ok();
+    }
+    assert_eq!(introspections(&zauth).await, 1);
+
+    // A revoked session is asked about, and refused, every time.
+    let revoked = bearer(&zauth::token(&zauth.uri(), zauth::REVOKED));
+    for _ in 0..3 {
+        check(&app, revoked.clone())
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(introspections(&zauth).await, 4);
+
+    // An identity that is not a service caller is not cached either.
+    let member = bearer(&zauth::token(&zauth.uri(), zauth::MEMBER));
+    for _ in 0..2 {
+        check(&app, member.clone())
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+    }
+    assert_eq!(introspections(&zauth).await, 6);
+}

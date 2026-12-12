@@ -180,12 +180,27 @@ token**, never a shared secret. This section is the contract for its side.
 | Subject | aura-gateway's own zauth identity UUID, the value in `AURA_GATEWAY.identity_id` |
 | Lifetime | At most 900 seconds (`exp - iat`), on an active zauth session |
 
-zpay checks it exactly like an operator console token
+zpay checks it like an operator console token
 ([operator-sign-in.md](operator-sign-in.md), `zero_sign_in.rs`): EdDSA
 signature against zauth's `/.well-known/jwks.json`, issuer, audience, time
 window, every zauth claim present, then `POST /v1/auth/introspect` to confirm
 the session is not revoked. Only then does it compare `sub` with the allowed
 service callers in `settings.rs`.
+
+**Introspection is cached for service callers.** zauth rate-limits each
+client IP to 100 requests a minute on every route, introspection included, so
+introspecting each billing call would turn busy traffic into zauth 429s and
+zpay 503s. For a token whose `sub` is an allowed service caller, zpay
+remembers zauth's positive answer for at most 60 seconds and never past the
+token's `exp` (`introspection_cache.rs`). Every other check (signature,
+issuer, audience, time window) still runs on every call, so an expired token
+is refused at once. A negative answer (inactive, another identity, 401/403)
+and any error (429, 5xx, timeout) are never cached: the next call asks zauth
+again. Operator console tokens and other identities are introspected on every
+call, as before. The cache is in memory, per instance, bounded at 1024
+tokens; on Vercel each instance starts empty, which only costs one
+introspection. Revoking aura-gateway in zauth therefore takes up to 60
+seconds to reach zpay (see [Decisions](#decisions)).
 
 ### Endpoints
 
@@ -249,7 +264,8 @@ is its `docs/integration/service-clients.md`.
    not count registered services against its per-identity request limit
    (1000/hour) on introspection, because zpay introspects on every call.
 6. Revocation: any of the following makes the token inactive at zpay's next
-   check, and refresh and sign-in are refused:
+   introspection (within 60 seconds, because zpay caches positive answers;
+   see above), and refresh and sign-in are refused:
    - setting `"disabled": true` on the entry (the service stays unable to
      sign in as a person)
    - removing the entry
@@ -328,13 +344,25 @@ or change what customers are charged or granted:
   caller (anyone could send any `X-Service-Name`), and leaks with every copy
   of the deployment's environment. It is removed. A service now proves who it
   is to zauth with its own key and presents a short-lived, revocable zauth
-  token for zpay's audience, checked exactly like an operator's. The allowed
+  token for zpay's audience, checked like an operator's. The allowed
   service identities are code in `settings.rs`, reviewed like any change;
   nothing in the environment or the request can add one.
 - **Same audience as the operator console, separate allowlists.** Service
   tokens use zpay's audience `z-billing`. An operator identity is not a
   service caller and a service identity is not an operator unless it is
   listed in both, which nobody should do.
+- **Service-caller introspection is cached for up to 60 seconds.** zauth
+  limits each client IP to 100 requests a minute on all routes, introspection
+  included, and aura-gateway fails closed on zpay's 503, so introspecting
+  every billing call would block aura-gateway's users under heavy traffic.
+  zpay caches zauth's positive introspection answer for service-caller tokens
+  only, for at most 60 seconds and never past the token's `exp`. Negative
+  answers and errors are never cached. The cost: revoking a token or
+  disabling aura-gateway in zauth takes up to 60 seconds to reach zpay (per
+  Vercel instance, each with its own cache). Operator console tokens are
+  still introspected on every request: they are few, and an operator's
+  revocation takes effect at once. The cache is per instance, in memory,
+  bounded at 1024 tokens; nothing is shared between instances or persisted.
 - **aura-router, aura-os and aura-swarm are deprecated.** aura-gateway is the
   only caller; the allowlist holds only `AURA_GATEWAY`.
 - **Compile-time profile, not a runtime switch.** `local-dev` is a Cargo

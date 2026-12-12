@@ -32,6 +32,7 @@ mod console_identity;
 pub mod crypto;
 pub mod error;
 pub mod handlers;
+mod introspection_cache;
 pub mod lago;
 pub mod mixpanel;
 pub mod operator_access;
