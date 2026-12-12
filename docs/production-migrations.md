@@ -175,6 +175,37 @@ make, because only the user can see the database:
   then may the user drop `_sqlx_migrations` by hand after checking it holds
   nothing else; the next release adopts or applies everything.
 
+### What the diagnosis showed (run 48931120079, 2026-12-12)
+
+The release after the diagnosis landed printed:
+
+```text
+_sqlx_migrations: 1 records, 1 of them match no migration file of this build
+  0001 "create zid kv", recorded 2026-12-09 02:08Z, its SQL ran; checksum matches no file of this build
+tables this build's migrations create: 0 of 19 present
+other tables in schema public: 1 (not named here)
+```
+
+So the database `DATABASE_URL` names holds another application's data: one
+migration, "create zid kv", applied on 2026-12-09, and its one table. No zpay
+table and no zpay record are there. It is the first case above.
+
+**Decision: zpay does not share that database and the release does not touch
+it.** zpay records its migrations in `public._sqlx_migrations`, the same table
+sqlx uses for every application, so the two histories would collide on
+version 1 and each application's migrator would refuse the other's records.
+
+**The user's one-time action:** set the environment secret `DATABASE_URL` on
+`zpay-vercel-production-env` to the direct (unpooled) connection string of a
+database that holds no other application's tables, normally the real
+`zpay_production_db` (Neon console → the database → Connect, the database
+selector set to `zpay_production_db`). If the string that was copied already
+names `zpay_production_db`, then that database is the one in use by the "zid
+kv" application. In that case create a new empty Neon database for zpay, use
+its string here, and point Vercel's `DATABASE_URL` at the same database. Then
+re-run the latest CI run on `main` (or merge anything). The release applies all 16 migrations (through 0018) to the empty database,
+records them and deploys. Nobody runs SQL by hand, and the "zid kv" database stays as it is.
+
 ## Adding a migration
 
 1. Add `crates/z-billing-store/migrations/NNNN_short_name.sql`, numbered after
