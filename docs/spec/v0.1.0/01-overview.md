@@ -24,7 +24,7 @@ Z-Billing is a credit-based billing system for the Cypher Ecosystem and Zero Tec
 │  │   │ handlers │  │   auth   │  │  routes  │  │   integrations   │   │   │
 │  │   │          │  │          │  │          │  │                  │   │   │
 │  │   │ accounts │  │ ZID JWT  │  │   HTTP   │  │  ┌────────────┐  │   │   │
-│  │   │ credits  │  │ API Key  │  │   API    │  │  │   Stripe   │  │   │   │
+│  │   │ credits  │  │ zauth    │  │   API    │  │  │   Stripe   │  │   │   │
 │  │   │ usage    │  │          │  │          │  │  └────────────┘  │   │   │
 │  │   │ webhooks │  │          │  │          │  │  ┌────────────┐  │   │   │
 │  │   │          │  │          │  │          │  │  │    Lago    │  │   │   │
