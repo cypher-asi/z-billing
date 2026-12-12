@@ -20,7 +20,7 @@ bindings and router-returning functions in `compat/*` and
 
 It prints `<workflows> workflows; <declared> declared ingress method+paths;
 <cataloged> cataloged` and exits nonzero on any mismatch. At this revision:
-27 workflows and 61 declared method+paths, all cataloged.
+30 workflows and 78 declared method+paths, all cataloged.
 
 ## Scope and exclusions
 
@@ -34,6 +34,11 @@ It prints `<workflows> workflows; <declared> declared ingress method+paths;
   mounted; the fixture catalog lists them as the `live-console-api` protocol
   entry, because the live catalog itself is served by the billing service
   ([operator-console-live.md](operator-console-live.md)).
+- **The billing catalog counts.** `GET /v1/catalog/*` (public reads) and
+  `/operator/api/catalog/*` (operator-only writes, `handlers/catalog.rs`) are
+  always mounted; the fixture catalog lists them as the `billing-catalog-read`
+  and `billing-catalog-admin` protocol entries
+  ([billing-catalog.md](billing-catalog.md)).
 - **Test-only routes do not count.** Routers built only in `#[cfg(test)]`
   modules are never mounted.
 - **Outbound calls are not routes.** The zOS entitlement callback and other
