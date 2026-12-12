@@ -66,7 +66,7 @@ Vercel.
 | Pro | `pro` | `Pro` | USD 20.00 a month | Yes | Tagged by the user |
 | Crusader | `crusader` | `Crusader` | USD 60.00 a month | Yes | Tagged by the user |
 | Sage | `sage` | `Z Sage` | USD 200.00 a month | Yes | Tagged by the user (Z Sage) |
-| Legacy Pro | `legacy_pro` | `Legacy Pro` | an earlier Pro price | No: it only maps existing subscriptions to Pro | Untagged; optional |
+| OG Pro | `og_pro` | `OG Pro` | an earlier Pro price | No: it only maps existing subscriptions to Pro | Untagged; optional |
 
 ### How a plan is found
 
@@ -94,9 +94,9 @@ up after 10 seconds. Nothing is looked up at startup.
 - **Log:** every lookup writes one info line,
   `Stripe plan products resolved`, with `stripe_account` (`live` or `test`)
   and a `mapping` field such as
-  `pro -> prod_... "Pro" (by metadata), price price_...; crusader -> ...; sage -> prod_... "Z Sage" (by metadata), price price_...; legacy_pro -> no product (optional; maps existing subscriptions only)`.
+  `pro -> prod_... "Pro" (by metadata), price price_...; crusader -> ...; sage -> prod_... "Z Sage" (by metadata), price price_...; og_pro -> no product (optional; maps existing subscriptions only)`.
   A plan checkout cannot sell is also logged as an error,
-  `Plan checkout is off: <reason>`. A missing `legacy_pro` is only a debug
+  `Plan checkout is off: <reason>`. A missing `og_pro` is only a debug
   line.
 - **Operator console:** the `live-readiness` read ("Check live billing
   settings") shows the same mapping under `Live plan products`, and lists
@@ -130,7 +130,7 @@ subscribers still pay, maps to that plan. An event that names no product is
 matched by price id against the plans' current default prices. A product
 that belongs to no plan reads as Mortal, as an unknown price did before.
 If subscribers still pay for Pro on a product that isn't tagged `pro`, tag
-that product `legacy_pro` (or name it `Legacy Pro`). Otherwise their next
+that product `og_pro` (or name it `OG Pro`). Otherwise their next
 subscription update reads as Mortal.
 
 ## Secret environment variables
@@ -184,7 +184,7 @@ or change what customers are charged or granted:
 - **Stripe plans are found in Stripe, not copied into code.** Code keeps a
   key and a name per plan (`STRIPE_PLANS`). The service lists the account's
   active products and takes the one whose metadata `zpay_plan` equals the
-  key: `pro`, `crusader`, `sage`, `legacy_pro`. The values are lowercase and
+  key: `pro`, `crusader`, `sage`, `og_pro`. The values are lowercase and
   compared exactly after trimming spaces. Only when no product carries the
   metadata does it fall back to the product name, ignoring case. It then uses
   that product's active default price. Two matches or none refuse that plan's
@@ -193,10 +193,17 @@ or change what customers are charged or granted:
   products in the dashboard.
 - **The plans on sale are Pro, Crusader and Sage.** The user tagged the live
   products `pro` (USD 20 a month), `crusader` (USD 60) and `sage` (Z Sage, USD
-  200). `legacy_pro` is not sold. It is kept, untagged, only so that
-  subscriptions on an earlier Pro product (tagged `legacy_pro` or named
-  `Legacy Pro`) keep mapping to Pro. When it is missing, nothing is blocked
+  200). `og_pro` is not sold. It is kept, untagged, only so that
+  subscriptions on an earlier Pro product (tagged `og_pro` or named
+  `OG Pro`) keep mapping to Pro. When it is missing, nothing is blocked
   and only a debug line is logged.
+- **The earlier Pro plan is OG Pro (`og_pro`).** At the user's request its
+  `zpay_plan` value was renamed from `legacy_pro` to `og_pro`, and its
+  fallback product name from `Legacy Pro` to `OG Pro`, so the value and the
+  name read the same in logs and in the console's live-settings check. No
+  live product was tagged or named for this plan, so the rename unmaps no
+  subscriber. An earlier Pro product must now be tagged `og_pro` (or named
+  `OG Pro`); `legacy_pro` is reported as an unrecognized value.
 - **Refresh on demand, not on a timer.** The mapping is refreshed by the first
   request that needs it once it is 5 minutes old. zpay runs as a Vercel
   function, where a background timer doesn't run between requests, and this

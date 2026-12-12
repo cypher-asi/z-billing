@@ -94,13 +94,13 @@ pub const PLAN_METADATA_KEY: &str = "zpay_plan";
 
 /// The plans zpay sells, agreed with the user (docs/configuration.md, "Stripe
 /// plans"). The live products are tagged `pro` (USD 20 a month), `crusader`
-/// (USD 60) and `sage` (USD 200). `legacy_pro` is untagged and optional: it
+/// (USD 60) and `sage` (USD 200). `og_pro` is untagged and optional: it
 /// only maps subscriptions on an earlier Pro product, if one exists, to Pro.
 pub const STRIPE_PLANS: &[StripePlan] = &[
     StripePlan { key: "pro", name: "Pro", plan: Plan::Pro, checkout: true },
     StripePlan { key: "crusader", name: "Crusader", plan: Plan::Crusader, checkout: true },
     StripePlan { key: "sage", name: "Z Sage", plan: Plan::Sage, checkout: true },
-    StripePlan { key: "legacy_pro", name: "Legacy Pro", plan: Plan::Pro, checkout: false },
+    StripePlan { key: "og_pro", name: "OG Pro", plan: Plan::Pro, checkout: false },
 ];
 
 /// Nothing set: the redirect sign-in is off.
@@ -227,7 +227,7 @@ mod tests {
                 ("pro", "Pro", Plan::Pro, true),
                 ("crusader", "Crusader", Plan::Crusader, true),
                 ("sage", "Z Sage", Plan::Sage, true),
-                ("legacy_pro", "Legacy Pro", Plan::Pro, false),
+                ("og_pro", "OG Pro", Plan::Pro, false),
             ]
         );
         assert_eq!(PRODUCTION.stripe_plans, STRIPE_PLANS);
