@@ -10,7 +10,7 @@ use super::{index_keys, sha256, SessionService};
 /// Refuse an identity that may not hold sessions: only an active one may.
 /// Verifiers that only check JWKS would accept any token issued, so a
 /// disabled, frozen or deleted identity must get none.
-fn ensure_identity_active(identity: &zid_identity_core::Identity) -> Result<()> {
+pub(super) fn ensure_identity_active(identity: &zid_identity_core::Identity) -> Result<()> {
     match identity.status {
         zid_identity_core::IdentityStatus::Active => Ok(()),
         zid_identity_core::IdentityStatus::Frozen => Err(SessionError::IdentityFrozen),
@@ -19,7 +19,9 @@ fn ensure_identity_active(identity: &zid_identity_core::Identity) -> Result<()> 
 }
 
 impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
-    /// Create a new session for an authenticated identity
+    /// Create a new session for an authenticated identity. A registered
+    /// service identity gets none: it signs in only for its audience
+    /// ([`SessionService::create_service_session`]).
     pub(crate) async fn create_session_internal(
         &self,
         identity_id: Uuid,
@@ -28,6 +30,40 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         capabilities: Vec<String>,
         scope: Vec<String>,
     ) -> Result<SessionTokens> {
+        if self.is_service_identity(identity_id) {
+            return Err(SessionError::ServiceIdentity);
+        }
+        let session = self
+            .open_session(identity_id, machine_id, namespace_id)
+            .await?;
+
+        // Generate tokens
+        let access_token = self
+            .issue_access_token(&session, capabilities, scope)
+            .await?;
+
+        let refresh_token = self
+            .generate_refresh_token(session.session_id, machine_id, session.token_family_id, 1)
+            .await?;
+
+        Ok(SessionTokens {
+            access_token,
+            refresh_token,
+            session_id: session.session_id,
+            expires_in: self.access_token_ttl,
+            token_type: "Bearer".to_string(),
+        })
+    }
+
+    /// Store a new live session of `identity_id` on `machine_id`, after
+    /// checking the identity is active and the machine is its own and not
+    /// revoked. Issues no token.
+    pub(super) async fn open_session(
+        &self,
+        identity_id: Uuid,
+        machine_id: Uuid,
+        namespace_id: Uuid,
+    ) -> Result<Session> {
         let identity = self.identity_core.get_identity(identity_id).await?;
         ensure_identity_active(&identity)?;
 
@@ -78,22 +114,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             .put(CF_SESSIONS_BY_IDENTITY, &identity_index_key, &empty_value)
             .await?;
 
-        // Generate tokens
-        let access_token = self
-            .issue_access_token(&session, capabilities, scope)
-            .await?;
-
-        let refresh_token = self
-            .generate_refresh_token(session_id, machine_id, token_family_id, 1)
-            .await?;
-
-        Ok(SessionTokens {
-            access_token,
-            refresh_token,
-            session_id,
-            expires_in: self.access_token_ttl,
-            token_type: "Bearer".to_string(),
-        })
+        Ok(session)
     }
 
     /// Refresh a session using a refresh token
@@ -146,7 +167,11 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             return Err(SessionError::MachineRevoked);
         }
 
-        self.build_refreshed_tokens(&session, &machine, &token_record)
+        // A service session keeps its audience, while its identity is still
+        // registered for it; a service identity never refreshes into a
+        // token of the default audience.
+        let audience = self.refresh_audience(&session).await?;
+        self.build_refreshed_tokens(&session, &machine, &token_record, audience.as_deref())
             .await
     }
 
@@ -219,16 +244,25 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         session: &Session,
         machine: &zid_identity_core::MachineKey,
         token_record: &RefreshTokenRecord,
+        service_audience: Option<&str>,
     ) -> Result<SessionTokens> {
-        let capabilities = machine.capabilities.to_string_vec();
-        let scope = vec![
-            format!("namespace:{}:*", machine.namespace_id),
-            "session:refresh".to_string(),
-        ];
-
-        let new_access_token = self
-            .issue_access_token(session, capabilities, scope)
-            .await?;
+        let (new_access_token, expires_in) = match service_audience {
+            Some(audience) => {
+                let ttl = self.service_token_ttl();
+                (self.issue_client_token(session, audience, ttl).await?, ttl)
+            }
+            None => {
+                let capabilities = machine.capabilities.to_string_vec();
+                let scope = vec![
+                    format!("namespace:{}:*", machine.namespace_id),
+                    "session:refresh".to_string(),
+                ];
+                let token = self
+                    .issue_access_token(session, capabilities, scope)
+                    .await?;
+                (token, self.access_token_ttl)
+            }
+        };
 
         let new_refresh_token = self
             .generate_refresh_token(
@@ -243,7 +277,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             access_token: new_access_token,
             refresh_token: new_refresh_token,
             session_id: session.session_id,
-            expires_in: self.access_token_ttl,
+            expires_in,
             token_type: "Bearer".to_string(),
         })
     }

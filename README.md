@@ -611,6 +611,7 @@ The server starts on `http://127.0.0.1:9999` by default.
 | `CORS_ALLOWED_ORIGINS` | No | `http://localhost:3000` | Allowed CORS origins (comma-separated) |
 | `TRUSTED_PROXIES` | No | (empty) | Trusted proxy addresses for X-Forwarded-For |
 | `OAUTH_CLIENTS` | No | `zpay-operator` | Apps that may sign users in through `/oauth/authorize` (authorization code + PKCE S256). Unset registers zpay's operator console (audience `z-billing`, redirect URI `https://zpay.zero.tech/operator/api/sign-in/callback`); `none` registers none; otherwise a JSON array. See [docs/integration/oauth-clients.md](docs/integration/oauth-clients.md) |
+| `SERVICE_CLIENTS` | No | none | Services that sign in with their machine key for another service's audience (`POST /v1/auth/login/machine` with `audience`), e.g. aura-gateway for `z-billing`. JSON array of `{client_id, identity_id, audience[, disabled]}`; unset or `none` registers none. See [docs/integration/service-clients.md](docs/integration/service-clients.md) |
 
 ### Using the CLI Client
 

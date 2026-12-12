@@ -8210,6 +8210,7 @@ dependencies = [
  "bincode",
  "chrono",
  "hex",
+ "jsonwebtoken",
  "k256",
  "opaque-ke",
  "rand 0.8.8",

@@ -12,7 +12,10 @@ use zid_methods::{
     OAuthCompleteRequest as AuthOAuthCompleteRequest,
 };
 
-use super::helpers::{create_login_session, format_timestamp_rfc3339, parse_oauth_provider};
+use super::helpers::{
+    create_login_session, create_service_login_session, format_timestamp_rfc3339,
+    parse_oauth_provider,
+};
 use crate::validation::{validate_login_email, validate_oauth_callback};
 use crate::{
     error::{map_service_error, ApiError, MapServiceErr},
@@ -40,6 +43,11 @@ pub struct MachineLoginRequest {
     pub challenge_id: Uuid,
     pub machine_id: Uuid,
     pub signature: String,
+    /// A registered service client's audience (`SERVICE_CLIENTS`, e.g.
+    /// `z-billing`): the session's tokens carry it alone. Absent (or
+    /// `JWT_AUDIENCE`) is a normal sign-in.
+    #[serde(default)]
+    pub audience: Option<String>,
 }
 
 /// OPAQUE login step 1 request (JSON)
@@ -168,7 +176,12 @@ pub async fn login_machine(
             map_service_error(anyhow::anyhow!(e))
         })?;
 
-    Ok(Json(create_login_session(&state, &auth_result).await?))
+    match req.audience.as_deref() {
+        Some(audience) if audience != state.config.jwt_audience => Ok(Json(
+            create_service_login_session(&state, &auth_result, audience).await?,
+        )),
+        _ => Ok(Json(create_login_session(&state, &auth_result).await?)),
+    }
 }
 
 /// POST /v1/auth/login/email/init — OPAQUE step 1

@@ -153,7 +153,8 @@ impl AppState {
                 config.access_token_expiry,
                 config.refresh_token_expiry,
             )
-            .with_client_audiences(config.oauth_clients.audiences()),
+            .with_client_audiences(config.oauth_clients.audiences())
+            .with_service_clients(config.service_clients.grants()),
         );
         session_service.initialize().await?;
 

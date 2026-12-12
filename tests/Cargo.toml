@@ -45,6 +45,9 @@ rand = "0.8"
 # OPAQUE client side of email sign-up and login
 opaque-ke = { version = "4", features = ["argon2", "serde", "ristretto255"] }
 
+# zpay's offline check of service tokens
+jsonwebtoken = { workspace = true }
+
 # Wallet keys for the wallet sign-in tests
 k256 = { version = "0.13", features = ["ecdsa"] }
 
@@ -161,4 +164,9 @@ harness = true
 [[test]]
 name = "oauth_authorize"
 path = "integration/oauth_authorize.rs"
+harness = true
+
+[[test]]
+name = "service_tokens"
+path = "integration/service_tokens.rs"
 harness = true

@@ -95,7 +95,7 @@ impl FromRequestParts<Arc<AppState>> for AuthenticatedUser {
             .session_service
             .introspect_token(token.to_string(), None)
             .await;
-        authenticated(state, introspection).await
+        authenticated(state, introspection, IdentityLimit::Always).await
     }
 }
 
@@ -121,7 +121,9 @@ impl FromRequestParts<Arc<AppState>> for IntrospectionCaller {
             .session_service
             .introspect_token_any_audience(token.to_string())
             .await;
-        let user = authenticated(state, introspection).await?;
+        // zpay introspects a service's token on every billing call, far
+        // past the per-identity limit; registered services are exempt here.
+        let user = authenticated(state, introspection, IdentityLimit::ExceptServices).await?;
         Ok(IntrospectionCaller {
             claims: user.claims,
         })
@@ -138,10 +140,20 @@ fn bearer_token(parts: &Parts) -> Result<&str, ApiError> {
         .ok_or(ApiError::Unauthorized)
 }
 
+/// Whether a request counts against its identity's request limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IdentityLimit {
+    /// Every identity's requests count.
+    Always,
+    /// Registered service clients (`SERVICE_CLIENTS`) are not counted.
+    ExceptServices,
+}
+
 /// The caller of an introspected bearer token, if it is active.
 async fn authenticated(
     state: &AppState,
     introspection: zid_sessions::Result<zid_sessions::TokenIntrospection>,
+    limit: IdentityLimit,
 ) -> Result<AuthenticatedUser, ApiError> {
     let introspection = introspection.map_err(|e| {
         tracing::warn!("Token introspection failed: {}", e);
@@ -162,7 +174,15 @@ async fn authenticated(
         session_id: introspection.session_id,
     };
 
-    check_identity_limit(state, introspection.identity_id).await?;
+    let exempt = limit == IdentityLimit::ExceptServices
+        && state
+            .config
+            .service_clients
+            .for_identity(introspection.identity_id)
+            .is_some();
+    if !exempt {
+        check_identity_limit(state, introspection.identity_id).await?;
+    }
     Ok(AuthenticatedUser { claims })
 }
 

@@ -13,6 +13,8 @@
  *   cargo run -p client -- login
  *   cargo run -p client -- validate-token <token>
  *   cargo run -p client -- refresh-token
+ *   cargo run -p zid-client -- create-service-identity --name aura-gateway --out aura-gateway.credential
+ *   cargo run -p zid-client -- service-token --audience z-billing --credential-file aura-gateway.credential
  */
 
 mod commands;
@@ -116,6 +118,33 @@ enum Commands {
         #[arg(short, long, default_value = "Manual revocation")]
         reason: String,
     },
+    /// Operator: create a service identity (not a person) with one machine
+    /// key, and write the service's credential to a new 0600 file
+    CreateServiceIdentity {
+        /// Service name, [a-z0-9-] (its SERVICE_CLIENTS client_id)
+        #[arg(short, long)]
+        name: String,
+
+        /// The audience it will sign in for
+        #[arg(short, long, default_value = "z-billing")]
+        audience: String,
+
+        /// New file the credential is written to (never overwritten)
+        #[arg(short, long)]
+        out: std::path::PathBuf,
+    },
+    /// Sign in with a service credential for its audience and print the
+    /// access token (what the service itself does)
+    ServiceToken {
+        /// The audience to sign in for
+        #[arg(short, long, default_value = "z-billing")]
+        audience: String,
+
+        /// Env file written by `create-service-identity`; without it, read
+        /// ZAUTH_IDENTITY_ID, ZAUTH_MACHINE_ID and ZAUTH_MACHINE_KEY
+        #[arg(long)]
+        credential_file: Option<std::path::PathBuf>,
+    },
     /// Recover an identity onto this device from Neural Shards (no login needed)
     Recover {
         /// Identity to recover (it keeps this ID)
@@ -188,6 +217,22 @@ async fn main() -> Result<()> {
 
         Commands::RevokeMachine { machine_id, reason } => {
             commands::machines::revoke_machine(&cli.server, &machine_id, &reason).await?
+        }
+
+        Commands::CreateServiceIdentity {
+            name,
+            audience,
+            out,
+        } => {
+            commands::service::create_service_identity(&cli.server, &name, &audience, &out).await?
+        }
+
+        Commands::ServiceToken {
+            audience,
+            credential_file,
+        } => {
+            commands::service::service_token(&cli.server, credential_file.as_deref(), &audience)
+                .await?
         }
 
         Commands::Recover {

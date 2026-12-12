@@ -2,6 +2,7 @@ pub mod config;
 pub mod deployment;
 pub mod email;
 pub mod oauth_clients;
+pub mod service_clients;
 pub mod state;
 pub mod web_app;
 
@@ -439,6 +440,7 @@ pub fn embedded_config(
         wallet_auth: zid_methods::WalletAuthConfig::default(),
         email: email::EmailConfig::log(),
         oauth_clients: oauth_clients::OAuthClients::zero_tech_defaults(),
+        service_clients: service_clients::ServiceClients::default(),
     }
 }
 

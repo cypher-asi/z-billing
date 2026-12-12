@@ -131,6 +131,33 @@ pub struct CodeExchange<'a> {
     pub code_verifier: &'a str,
 }
 
+/// A service identity allowed to sign in for one audience: an entry of the
+/// deployment's `SERVICE_CLIENTS` (e.g. aura-gateway for `z-billing`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceClientGrant {
+    /// The service's zauth identity.
+    pub identity_id: Uuid,
+    /// The only audience its tokens carry.
+    pub audience: String,
+    /// A disabled service gets no tokens and its sessions are inactive,
+    /// but it stays a service identity: no person session either.
+    pub disabled: bool,
+}
+
+/// Marks a session as a registered service's: stored under the session id
+/// in `service_sessions`. Its tokens carry `audience` alone, at sign-in and
+/// on every refresh.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceSessionRecord {
+    /// The service identity the session belongs to.
+    pub identity_id: Uuid,
+    /// The audience of every token of the session.
+    pub audience: String,
+    pub created_at: u64,
+    /// Same as the session's; the row is swept after it.
+    pub expires_at: u64,
+}
+
 /// An access token issued to a registered client: no refresh token.
 #[derive(Debug, Clone)]
 pub struct ClientAccessToken {

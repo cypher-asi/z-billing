@@ -20,13 +20,14 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             .await
     }
 
-    /// Introspect a token of the default audience or of any registered
+    /// Introspect a token of the default audience, of any registered
     /// client audience (a `z-billing` token issued through
-    /// `/v1/oauth/token`). Only for callers that need nothing but the
-    /// session's status, such as `/v1/auth/introspect`.
+    /// `/v1/oauth/token`) or of a registered service's audience (a
+    /// `z-billing` token of aura-gateway's service session). Only for
+    /// callers that need nothing but the session's status, such as
+    /// `/v1/auth/introspect`.
     pub async fn introspect_token_any_audience(&self, token: String) -> Result<TokenIntrospection> {
-        let mut audiences = self.default_audience.clone();
-        audiences.extend(self.client_audiences.iter().cloned());
+        let audiences = self.accepted_audiences();
         self.introspect_for_audiences(token, None, &audiences).await
     }
 
@@ -111,6 +112,11 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         if claims.revocation_epoch < machine.epoch {
             return Err(SessionError::InvalidToken);
         }
+
+        // A service session's tokens are active only with its registered
+        // audience, while the service is still registered.
+        self.check_session_audience(session_id, identity_id, &claims.aud)
+            .await?;
 
         Ok(TokenContext {
             identity_id,

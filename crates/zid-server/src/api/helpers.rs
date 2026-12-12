@@ -163,10 +163,25 @@ pub fn require_self_sovereign(identity: &Identity, operation: &str) -> Result<()
 /// 1. Get machine key to extract capabilities
 /// 2. Create session with machine capabilities
 /// 3. Format the login response
+///
+/// A registered service identity (`SERVICE_CLIENTS`) is refused with 403
+/// on every sign-in method: it may only get tokens of its own audience
+/// ([`create_service_login_session`]), never a person's session.
 pub async fn create_login_session(
     state: &Arc<AppState>,
     auth_result: &AuthResult,
 ) -> Result<LoginResponse, ApiError> {
+    if let Some(client) = state
+        .config
+        .service_clients
+        .for_identity(auth_result.identity_id)
+    {
+        tracing::warn!(
+            client_id = %client.client_id,
+            "Service identity refused a sign-in without its audience"
+        );
+        return Err(ApiError::Forbidden(SERVICE_IDENTITY_SIGN_IN.to_string()));
+    }
     // Get machine key to extract capabilities
     let machine = state
         .identity_service
@@ -190,7 +205,61 @@ pub async fn create_login_session(
         .await
         .map_svc_err()?;
 
-    // Format expires_at timestamp
+    login_response(session, auth_result)
+}
+
+/// Why a service identity cannot sign in without its audience.
+const SERVICE_IDENTITY_SIGN_IN: &str =
+    "Service identities sign in only with their registered audience";
+
+/// Open a session for a registered service client that proved its machine
+/// key (`POST /v1/auth/login/machine` with `audience`). Its tokens carry
+/// `audience` alone, no capabilities, at most 900 s; refresh keeps it.
+/// 403 unless the identity is registered for exactly that audience.
+pub async fn create_service_login_session(
+    state: &Arc<AppState>,
+    auth_result: &AuthResult,
+    audience: &str,
+) -> Result<LoginResponse, ApiError> {
+    let Some(client) = state
+        .config
+        .service_clients
+        .for_identity(auth_result.identity_id)
+        .filter(|client| client.audience == audience && !client.disabled)
+    else {
+        tracing::warn!(
+            identity_id = %auth_result.identity_id,
+            audience,
+            "Machine sign-in for an audience the identity is not registered for"
+        );
+        return Err(ApiError::Forbidden(
+            "This identity may not sign in for that audience".to_string(),
+        ));
+    };
+    let session = state
+        .session_service
+        .create_service_session(
+            auth_result.identity_id,
+            auth_result.machine_id,
+            auth_result.namespace_id,
+            audience,
+        )
+        .await
+        .map_svc_err()?;
+    tracing::info!(
+        client_id = %client.client_id,
+        session_id = %session.session_id,
+        audience,
+        "Service session opened"
+    );
+    login_response(session, auth_result)
+}
+
+/// The sign-in answer for new session tokens.
+fn login_response(
+    session: zid_sessions::SessionTokens,
+    auth_result: &AuthResult,
+) -> Result<LoginResponse, ApiError> {
     let now = chrono::Utc::now().timestamp();
     let expires_in = session.expires_in as i64;
     let expires_at = now

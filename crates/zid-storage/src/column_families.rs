@@ -126,6 +126,12 @@ pub const CF_REFRESH_TOKENS_BY_FAMILY: &str = "refresh_tokens_by_family";
 /// The code itself is never stored.
 pub const CF_OAUTH_AUTHORIZATION_CODES: &str = "oauth_authorization_codes";
 
+/// Sessions of registered service identities (`SERVICE_CLIENTS`, e.g.
+/// aura-gateway for `z-billing`): session_id → ServiceSessionRecord. A
+/// session is a service session exactly when it has a row here. Swept when
+/// the session expires.
+pub const CF_SERVICE_SESSIONS: &str = "service_sessions";
+
 /// JWT signing keys: key_id → JwtSigningKey
 pub const CF_SIGNING_KEYS: &str = "signing_keys";
 
@@ -312,6 +318,7 @@ pub fn all_column_families() -> Vec<&'static str> {
         CF_PROFILES,
         CF_PROFILE_AVATARS,
         CF_OAUTH_AUTHORIZATION_CODES,
+        CF_SERVICE_SESSIONS,
     ]
 }
 

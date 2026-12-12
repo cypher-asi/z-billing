@@ -302,6 +302,10 @@ fn session(error: &SessionError) -> Option<ApiError> {
         E::MachineNotOwned { .. } => not_found("Machine not found"),
         E::IdentityNotActive => forbidden("Identity is not active"),
         E::RefreshTokenReuse { .. } => forbidden(REFRESH_REUSE),
+        E::NotServiceClient => forbidden("Not a service client for this audience"),
+        E::ServiceIdentity => {
+            forbidden("Service identities sign in only with their registered audience")
+        }
         E::SessionExpired { .. }
         | E::SessionRevoked { .. }
         | E::TokenExpired

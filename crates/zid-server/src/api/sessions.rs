@@ -149,8 +149,11 @@ pub async fn revoke_all_sessions(
 /// expired or revoked token is answered like an unreadable one.
 ///
 /// Both the caller's token and the token asked about may be a registered
-/// OAuth client's (a `z-billing` token from `/v1/oauth/token`): that is how
-/// zpay checks its operator's zauth session is still active.
+/// OAuth client's (a `z-billing` token from `/v1/oauth/token`) or a
+/// registered service's (aura-gateway's `z-billing` token from
+/// `/v1/auth/login/machine` with `audience`): that is how zpay checks the
+/// operator's or the service's zauth session is still active. Registered
+/// services are not counted against the per-identity request limit here.
 pub async fn introspect_token(
     State(state): State<Arc<AppState>>,
     auth: IntrospectionCaller,

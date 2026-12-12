@@ -9,6 +9,7 @@ mod keys;
 mod lifecycle;
 mod pkce;
 mod revocation;
+mod service_sessions;
 mod tokens;
 
 use crate::{errors::*, traits::*, types::*, EventPublisher, NoOpEventPublisher};
@@ -39,6 +40,10 @@ pub struct SessionService<S: Storage, I: IdentityCore, E: EventPublisher> {
     /// ([`SessionService::introspect_token_any_audience`]), never by the
     /// default verification behind the account API.
     pub(super) client_audiences: Vec<String>,
+    /// Registered service identities and their one audience each
+    /// (`SERVICE_CLIENTS`). Like client audiences, their tokens are
+    /// accepted only where a caller asks for any audience.
+    pub(super) service_clients: Vec<ServiceClientGrant>,
     pub(super) access_token_ttl: u64,  // seconds
     pub(super) refresh_token_ttl: u64, // seconds
     /// Snapshot of the stored signing keys, reloaded so that rotations made
@@ -97,6 +102,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
             issuer,
             default_audience,
             client_audiences: Vec::new(),
+            service_clients: Vec::new(),
             access_token_ttl,
             refresh_token_ttl,
             key_ring: Arc::new(RwLock::new(KeyRing::from_rows(Vec::new(), Instant::now()))),
@@ -111,6 +117,19 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
         self.client_audiences = audiences
             .into_iter()
             .filter(|audience| !self.default_audience.contains(audience))
+            .collect();
+        self
+    }
+
+    /// Let these service identities sign in for their audience
+    /// ([`SessionService::create_service_session`]). A grant for the
+    /// default audience is dropped: a service token must never double as a
+    /// full zauth token.
+    #[must_use]
+    pub fn with_service_clients(mut self, grants: Vec<ServiceClientGrant>) -> Self {
+        self.service_clients = grants
+            .into_iter()
+            .filter(|grant| !self.default_audience.contains(&grant.audience))
             .collect();
         self
     }

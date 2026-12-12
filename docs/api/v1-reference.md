@@ -1034,6 +1034,7 @@ Authenticate using a machine key by responding to a challenge.
 | `challenge_id` | UUID | Yes | Challenge ID from `/v1/auth/challenge` |
 | `machine_id` | UUID | Yes | Machine performing authentication |
 | `signature` | string | Yes | Hybrid signature of challenge (Ed25519 + ML-DSA-65, hex-encoded) |
+| `audience` | string | No | Only for a registered service client (`SERVICE_CLIENTS`): its audience, e.g. `z-billing`. The tokens of the session (and of its refreshes) then carry that audience alone, no capabilities, and live at most 900 s. 403 `FORBIDDEN` if the identity is not registered for it, and for a registered service that omits it. See [service-clients.md](../integration/service-clients.md) |
 
 **Response (200 OK):**
 
@@ -1365,6 +1366,8 @@ Refresh an access token using a refresh token.
 | `access_token` | string | New JWT access token |
 | `refresh_token` | string | New refresh token (old one is invalidated) |
 | `expires_at` | string | Access token expiration (RFC 3339) |
+
+On a service client's session (signed in with `audience`), the new access token carries that audience again; if the service is no longer registered, or is disabled, the answer is 403 `FORBIDDEN`.
 
 **Errors:**
 

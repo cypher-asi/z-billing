@@ -11,6 +11,7 @@ pub mod enrollment;
 pub mod identity;
 pub mod machines;
 pub mod recovery;
+pub mod service;
 pub mod show;
 pub mod tokens;
 

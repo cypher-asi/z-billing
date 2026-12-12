@@ -8,5 +8,6 @@ mod key_separation;
 mod machine_binding;
 mod revocation;
 mod rotation_cleanup;
+mod service_sessions;
 mod sessions;
 mod types;
