@@ -51,33 +51,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # The bridge smoke test needs a local PostgreSQL server reachable through
-      # /usr/bin/pg_config, and `ss`.
+      # Build tools and `ss`. The PostgreSQL server binaries the bridge smoke
+      # test needs are installed by scripts/ci-check.sh when missing.
       - name: Install system packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config \
-            postgresql libpq-dev iproute2
-
-      # scripts/test-vercel-bridge.py resets PATH to /usr/bin:/bin and runs
-      # initdb, postgres and psql from `/usr/bin/pg_config --bindir`.
-      - name: Point pg_config at the PostgreSQL server binaries
-        run: |
-          bindir="$(/usr/bin/pg_config --bindir)"
-          if [ ! -x "$bindir/initdb" ]; then
-            major="$(ls /usr/lib/postgresql | sort -V | tail -n 1)"
-            echo "pg_config --bindir is $bindir; installing postgresql-server-dev-$major"
-            sudo apt-get install -y --no-install-recommends "postgresql-server-dev-$major"
-            bindir="$(/usr/bin/pg_config --bindir)"
-          fi
-          for tool in initdb postgres psql; do
-            if [ ! -x "$bindir/$tool" ]; then
-              echo "::error::$tool not found in pg_config --bindir ($bindir)"
-              exit 1
-            fi
-          done
-          echo "PostgreSQL server binaries: $bindir"
+            build-essential pkg-config iproute2
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
@@ -85,31 +65,17 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # The checks themselves live in scripts/ci-check.sh, which the merge
+      # queue runs too (.aura/merge-queue.toml), so the queue and this job
+      # can't drift apart. Add a check there, not here. `build` is the
+      # workspace build; `test` is the workspace tests, the operator console
+      # build, node tests and route coverage, the billing bridge build and
+      # its smoke test against a throwaway PostgreSQL cluster.
       - name: Build workspace
-        run: cargo build --workspace --all-targets --locked
+        run: scripts/ci-check.sh build
 
-      - name: Test workspace
-        run: cargo test --workspace --locked
-
-      # Offline: vendored, integrity-checked React; loopback-only fixtures.
-      - name: Build and test operator console fixtures
-        run: |
-          node operator-app/build.mjs
-          node --test operator-app/test.mjs operator-app/signin.test.mjs operator-app/fixture-access.mjs \
-            operator-app/billing-scenarios.test.mjs operator-app/operations-scenarios.test.mjs \
-            operator-app/fixture-server.mjs
-          python3 operator-app/check-coverage.py
-
-      # The workspace build unifies features across members. Rebuild the
-      # bridge on its own so target/debug/billing is the per-package binary
-      # the smoke test documents.
-      - name: Build billing bridge
-        run: cargo build --locked -p z-billing-vercel --bin billing
-
-      # Uses a throwaway PostgreSQL cluster on a private Unix socket and
-      # synthetic credentials; the script clears its own environment.
-      - name: Bridge smoke test
-        run: scripts/test-vercel-bridge.py
+      - name: Test workspace, operator console and billing bridge
+        run: scripts/ci-check.sh test
 
       # Production output, built the way deploy-production ships it. `vercel
       # build --prod` runs @vercel/rust, which cross-compiles with

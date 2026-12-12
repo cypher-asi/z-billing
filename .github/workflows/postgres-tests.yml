@@ -54,8 +54,9 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Show the selected test targets
-        run: scripts/test-postgres.py --list
-
+      # The same step the merge queue runs (scripts/ci-check.sh, called from
+      # .aura/merge-queue.toml); here DATABASE_URL names the service above,
+      # in the queue a throwaway local cluster. It lists the selected test
+      # targets first.
       - name: Run ignored PostgreSQL tests
-        run: scripts/test-postgres.py
+        run: scripts/ci-check.sh postgres
