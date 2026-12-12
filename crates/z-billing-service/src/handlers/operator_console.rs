@@ -488,7 +488,7 @@ async fn checkout(state: &AppState, id: &UserId, subscription: bool) -> Result<R
 
 async fn portal(state: &AppState, id: &UserId) -> Result<Response, Fail> {
     let stripe = live_stripe(state)?;
-    let return_url = format!("{}/settings", return_base(state)?);
+    let return_url = super::checkout_pages::portal_return_url(return_base(state)?);
     let account = load_account(state, id)?;
     if account.as_ref().and_then(|a| a.stripe_customer_id.as_ref()).is_none() {
         return Err(fail(

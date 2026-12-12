@@ -272,7 +272,7 @@ pub async fn portal(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
 ) -> Result<Json<CheckoutResponse>, ApiError> {
-    let return_url = format!("{}/settings", return_base(&state)?);
+    let return_url = super::checkout_pages::portal_return_url(return_base(&state)?);
     portal_for(&state, &auth, &return_url).await
 }
 

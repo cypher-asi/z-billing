@@ -33,7 +33,7 @@ operator console's readiness check still use them.
 | `AUTH_AUDIENCE` | `auth_audience` | `z-billing` | zpay's token audience (docs/operator-identity.md). |
 | `OPERATOR_IDENTITY_IDS` | `operator_identity_ids` | **PLACEHOLDER** `[]`: nobody is an operator | Only the user knows who operates billing. |
 | `ZERO_SIGN_IN_*` | `zero_sign_in_redirect` | Off | zauth does not serve `/oauth/authorize` yet. The agreed values are ready in `ZAUTH_REDIRECT_SIGN_IN` (`https://zauth.zero.tech/oauth/authorize`, `zpay-operator`, `https://zpay.zero.tech/operator/api/sign-in/callback`); switch it on when zauth ships the flow. |
-| `FRONTEND_URL` | `frontend_url` | `https://zpay.zero.tech` | zpay's public URL; zpay serves the Checkout return pages `/checkout/success` and `/checkout/cancelled` itself. |
+| `FRONTEND_URL` | `frontend_url` | `https://zpay.zero.tech` | zpay's public URL; zpay serves the Checkout return pages `/checkout/success` and `/checkout/cancelled` and the Customer Portal return page `/portal/returned` itself. |
 | `CORS_ORIGINS` | `cors_origins` | `[]`: no cross-origin access | The operator console is same-origin. Production answered no origin before this change either (preflights from zero.tech, zos, aura and wilderworld origins got no `Access-Control-Allow-Origin`). |
 | `STRIPE_PRICE_PRO` | `stripe_prices.pro` | **PLACEHOLDER** `None` | A live price id charges money; only the user can give it. |
 | `STRIPE_PRICE_PRO_LEGACY`, `STRIPE_PRICE_CRUSADER`, `STRIPE_PRICE_SAGE` | `stripe_prices.*` | **PLACEHOLDER** `None` | As above, if those plans are still billed. |
@@ -113,3 +113,13 @@ or change what customers are charged or granted:
 - **Setting names are kept.** Messages and the catalog's `stripe_price_env`
   links keep naming `STRIPE_PRICE_PRO` and friends; they now name settings.
 - **Compatibility settings wait for their values** (above).
+- **The Customer Portal returns to `/portal/returned`.** It used to return to
+  `FRONTEND_URL` + `/settings`, which zpay does not serve, so people leaving
+  the portal on zpay.zero.tech saw a 404. No other zpay page fits: the
+  operator console needs a sign-in and the billing check is not mounted in
+  production. The new page matches the Checkout return pages: static, no
+  links, neutral copy (it does not claim anything changed, since a redirect is
+  no evidence) and "you can close this tab". Both portal routes,
+  `POST /v1/subscriptions/portal` and the console's `live-billing-portal`,
+  build the address with `checkout_pages::portal_return_url`, and
+  `tests/portal_return.rs` requests the sent `return_url` from the router.

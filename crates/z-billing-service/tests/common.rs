@@ -13,10 +13,10 @@ use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::MemoryStore;
 
 // Exercise the zOS JWT path with a signing secret used only by the test server.
-const TEST_SECRET: &str = "integration-test-signing-secret-only";
+pub const TEST_SECRET: &str = "integration-test-signing-secret-only";
 const ZOS_KID: &str = "jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP";
 
-fn signed_user_header(user_id: &UserId) -> String {
+pub fn signed_user_header(user_id: &UserId) -> String {
     let mut header = Header::new(Algorithm::HS256);
     header.kid = Some(ZOS_KID.into());
     let claims = serde_json::json!({"id": user_id.to_string()});

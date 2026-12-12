@@ -36,6 +36,10 @@ const API_MAX_CONCURRENT_REQUESTS: usize = 50;
 /// ## Public
 /// - `GET /health` - Health check
 ///
+/// ## Stripe return pages (public, static HTML)
+/// - `GET /checkout/success`, `GET /checkout/cancelled` - Checkout returns
+/// - `GET /portal/returned` - Customer Portal return
+///
 /// ## Accounts (ZID JWT auth)
 /// - `POST /v1/accounts` - Create/register account
 /// - `GET /v1/accounts/me` - Get current user's account
@@ -129,9 +133,10 @@ pub fn create_router(state: AppState) -> Router {
         .merge(crate::compat::credits::routes())
         .route("/internal/billing/top-og-candidates", crate::compat::top_og_candidates::get_report("SELECT zero_user_id, type, status, current_period_end, first_subscribed_at FROM compat_subscriptions"))
         .route("/internal/billing/subscription-payments", get(crate::compat::subscription_payments::report))
-        // Checkout result pages (public, served as static HTML)
+        // Checkout and Customer Portal return pages (public, served as static HTML)
         .route("/checkout/success", get(checkout_pages::success))
         .route("/checkout/cancelled", get(checkout_pages::cancelled))
+        .route(checkout_pages::PORTAL_RETURN_PATH, get(checkout_pages::portal_returned))
         // Health (public, no rate limit)
         .route("/health", get(health::health))
         // WebSocket (JWT auth via query param)

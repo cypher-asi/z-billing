@@ -580,7 +580,7 @@ async fn live_actions_open_stripe_hosted_pages_for_the_operators_account() {
     Mock::given(method("POST"))
         .and(path("/billing_portal/sessions"))
         .and(body_string_contains("customer=cus_new"))
-        .and(body_string_contains("return_url=https%3A%2F%2Fapp.example.test%2Fsettings"))
+        .and(body_string_contains("return_url=https%3A%2F%2Fapp.example.test%2Fportal%2Freturned"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "object": "billing_portal.session", "livemode": true, "customer": "cus_new",
             "url": "https://billing.stripe.com/p/session/live_fixture"
