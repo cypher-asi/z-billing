@@ -21,6 +21,8 @@ pub const AUDIENCE: &str = "z-billing";
 pub const OPERATOR: &str = "33333333-3333-4333-8333-333333333333";
 /// Signed in, never granted.
 pub const MEMBER: &str = "44444444-4444-4444-8444-444444444444";
+/// aura-gateway's identity in the tests that let it call the service endpoints.
+pub const GATEWAY: &str = "66666666-6666-4666-8666-666666666666";
 /// Signed in once, session now inactive.
 pub const REVOKED: &str = "55555555-5555-4555-8555-555555555555";
 /// An address where nothing listens: zauth unreachable.
@@ -40,13 +42,19 @@ pub fn issued_at() -> u64 {
 
 /// A zauth-shaped access token for `identity`, issued by `issuer`.
 pub fn token(issuer: &str, identity: &str) -> String {
+    token_with(issuer, identity, json!({}))
+}
+
+/// [`token`] with some claims replaced, such as an `exp` in the past or
+/// another `aud`. zauth's introspection does not know these tokens.
+pub fn token_with(issuer: &str, identity: &str, overrides: serde_json::Value) -> String {
     let mut der = vec![
         0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04,
         0x20,
     ];
     der.extend(hex::decode(TEST1_SECRET).unwrap());
     let iat = issued_at();
-    let claims = json!({
+    let mut claims = json!({
         "iss": issuer,
         "sub": identity,
         "aud": [AUDIENCE],
@@ -61,12 +69,15 @@ pub fn token(issuer: &str, identity: &str) -> String {
         "scope": ["billing:operate"],
         "revocation_epoch": 0
     });
+    if let (Some(claims), Some(overrides)) = (claims.as_object_mut(), overrides.as_object()) {
+        claims.extend(overrides.clone());
+    }
     let mut header = Header::new(Algorithm::EdDSA);
     header.kid = Some(KID.into());
     encode(&header, &claims, &EncodingKey::from_ed_der(&der)).unwrap()
 }
 
-/// A stand-in zauth that knows three identities; `REVOKED`'s session is inactive.
+/// A stand-in zauth that knows four identities; `REVOKED`'s session is inactive.
 pub async fn zauth() -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -76,7 +87,12 @@ pub async fn zauth() -> MockServer {
         ]})))
         .mount(&server)
         .await;
-    for (identity, active) in [(OPERATOR, true), (MEMBER, true), (REVOKED, false)] {
+    for (identity, active) in [
+        (OPERATOR, true),
+        (MEMBER, true),
+        (GATEWAY, true),
+        (REVOKED, false),
+    ] {
         Mock::given(method("POST"))
             .and(path("/v1/auth/introspect"))
             .and(body_partial_json(

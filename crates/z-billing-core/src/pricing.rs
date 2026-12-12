@@ -296,7 +296,7 @@ impl Default for PricingConfig {
         );
 
         // xAI Grok chat models at vendor/base rates. Cache-aware usage can be
-        // reported with precomputed cost_cents by aura-router; these base rates
+        // reported with precomputed cost_cents by aura-gateway; these base rates
         // cover quotes, reserves, and fallback usage calculation.
         let grok_4_7_pricing = LlmPricing {
             input_credits_per_million: 200,
@@ -347,7 +347,7 @@ impl Default for PricingConfig {
         // Google Gemini chat models at vendor/base rates (credits = USD/1M
         // tokens x 100; 1 Z = $0.01). Pro tiers use the flat (<=200k prompt)
         // rate. Each model is registered under both its branded `aura-gemini-*`
-        // alias (what aura-router sends) and the raw upstream model name (what
+        // alias (what aura-gateway sends) and the raw upstream model name (what
         // the streaming path may report).
         let gemini_pricing: [(&str, &str, LlmPricing); 7] = [
             (
@@ -415,7 +415,7 @@ impl Default for PricingConfig {
         // DeepSeek direct API models at cache-miss/base input rates. Callers can
         // send cost_cents when DeepSeek returns cache hit/miss token details.
         // The direct Pro input rate is $0.435/M; the integer Z-credit fallback
-        // rounds that to 44 cents. aura-router reports exact cache-aware cost.
+        // rounds that to 44 cents. aura-gateway reports exact cache-aware cost.
         let deepseek_v4_pro_direct_pricing = LlmPricing {
             input_credits_per_million: 44,
             output_credits_per_million: 87,
@@ -495,7 +495,7 @@ impl Default for PricingConfig {
         );
 
         // Moonshot Kimi K3 direct API pricing. Cache-aware requests carry an
-        // explicit cost override from aura-router; these base rates cover
+        // explicit cost override from aura-gateway; these base rates cover
         // balance checks, reserves, and non-cached fallback calculation.
         let kimi_k3_pricing = LlmPricing {
             input_credits_per_million: 300,
@@ -965,10 +965,9 @@ pub struct LlmPricing {
 /// it is served.
 ///
 /// The display strings returned by [`Maker::display_name`] are the
-/// canonical company labels and MUST stay in sync with aura-os
-/// `MODEL_VENDOR_LABELS` (`interface/src/constants/models.ts`) and the
-/// aura-router `Maker` enum. These three repos share no code, so the set
-/// is duplicated and kept aligned by hand.
+/// canonical company labels and MUST stay in sync with the aura-gateway
+/// `Maker` enum (`crates/domain/proxy/src/providers.rs`). The two repos
+/// share no code, so the set is duplicated and kept aligned by hand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Maker {
     /// Anthropic (Claude).

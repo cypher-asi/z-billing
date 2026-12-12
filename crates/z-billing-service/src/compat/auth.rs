@@ -286,7 +286,6 @@ mod tests {
             .unwrap();
         let config = crate::config::ServiceConfig {
             auth_cookie_secret: Some("fixture-secret".into()),
-            service_api_key: Some("unrelated-service-key".into()),
             payments_internal_token: Some("internal-secret".into()),
             ..Default::default()
         };

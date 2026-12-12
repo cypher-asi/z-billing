@@ -106,7 +106,7 @@ macro_rules! uuid_id_type {
 
 // Define UUID-based identifier types using the macro
 uuid_id_type!(UserId, "A user identifier (UUID format from Zero-ID).\n\nUser IDs are provided by Zero-ID and extracted from JWT `sub` claims.");
-uuid_id_type!(AgentId, "An agent identifier (UUID format).\n\nAgent IDs reference agents in aura-swarm or other services.");
+uuid_id_type!(AgentId, "An agent identifier (UUID format).\n\nAgent IDs reference agents in the services that report usage.");
 
 /// A transaction identifier using ULID for time-ordering.
 ///

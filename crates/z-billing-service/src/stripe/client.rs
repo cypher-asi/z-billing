@@ -193,7 +193,7 @@ impl StripeClient {
                 currency: "usd".to_string(),
                 product_data: ProductData {
                     name: "Z Credits".to_string(),
-                    description: Some(format!("{credits_amount} Z Credits for Aura Swarm")),
+                    description: Some(format!("{credits_amount} Z Credits for AURA")),
                 },
                 unit_amount: amount_cents,
             },
@@ -214,7 +214,7 @@ impl StripeClient {
             ),
             (
                 "line_items[0][price_data][product_data][description]",
-                format!("{credits_amount} Z Credits for Aura Swarm"),
+                format!("{credits_amount} Z Credits for AURA"),
             ),
             (
                 "line_items[0][price_data][unit_amount]",

@@ -10,12 +10,15 @@ use axum_test::TestServer;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use z_billing_core::{Account, AccountPatch, CreditTransaction, TransactionId, UsageEvent, UserId};
+use z_billing_service::service_access::{ServiceCaller, ServiceCallers};
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::{Result, Store, StoreError};
 
+#[path = "support/zauth.rs"]
+mod zauth;
+
 const ACCOUNT: &str = "00000000-0000-4000-8000-0000000000c1";
 const ADMIN_KEY: &str = "console-workflow-admin-key";
-const SERVICE_KEY: &str = "console-workflow-service-key";
 
 #[derive(Default)]
 struct Ledger {
@@ -116,12 +119,17 @@ impl Store for MemoryStore {
     }
 }
 
-fn server(store: Arc<MemoryStore>) -> TestServer {
+/// The router, with aura-gateway's token from the stand-in `zauth` let in
+/// to the service endpoints.
+fn server(store: Arc<MemoryStore>, zauth: &wiremock::MockServer) -> TestServer {
     let config = ServiceConfig {
         admin_api_key: Some(ADMIN_KEY.into()),
-        service_api_key: Some(SERVICE_KEY.into()),
-        // Unroutable: any JWKS fetch fails instead of reaching the network.
-        auth_base_url: "http://127.0.0.1:1".into(),
+        auth_base_url: zauth.uri(),
+        service_callers: ServiceCallers::parse(&[ServiceCaller {
+            name: "aura-gateway",
+            identity_id: Some(zauth::GATEWAY),
+        }])
+        .unwrap(),
         ..Default::default()
     };
     TestServer::new(create_router(AppState::new(store, config))).unwrap()
@@ -145,7 +153,9 @@ fn usage(event_id: &str) -> Value {
 #[tokio::test]
 async fn native_grant_quote_debit_replay_workflow() {
     let store = Arc::new(MemoryStore::default());
-    let app = server(Arc::clone(&store));
+    let zauth = zauth::zauth().await;
+    let app = server(Arc::clone(&store), &zauth);
+    let gateway = format!("Bearer {}", zauth::token(&zauth.uri(), zauth::GATEWAY));
     let bearer = format!("Bearer test-token:{ACCOUNT}");
 
     let me = app.get("/v1/accounts/me").add_header("authorization", bearer.clone()).await;
@@ -167,7 +177,6 @@ async fn native_grant_quote_debit_replay_workflow() {
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
     grant("wrong-admin-key", 100).await.assert_status(StatusCode::UNAUTHORIZED);
-    grant(SERVICE_KEY, 100).await.assert_status(StatusCode::UNAUTHORIZED);
     grant(ADMIN_KEY, 0).await.assert_status(StatusCode::BAD_REQUEST);
     assert_eq!(ledger(&store), (0, vec![]));
 
@@ -177,8 +186,7 @@ async fn native_grant_quote_debit_replay_workflow() {
 
     let service = |path: &str, body: Value| {
         app.post(path)
-            .add_header("x-api-key", SERVICE_KEY)
-            .add_header("x-service-name", "console-workflow")
+            .add_header("authorization", gateway.clone())
             .json(&body)
     };
 
@@ -199,7 +207,7 @@ async fn native_grant_quote_debit_replay_workflow() {
 
     // Unauthorized usage and grants after the fact change nothing either.
     app.post("/v1/usage")
-        .add_header("x-api-key", "wrong-service-key")
+        .add_header("x-api-key", "any-shared-secret")
         .json(&usage("console-workflow-2"))
         .await
         .assert_status(StatusCode::UNAUTHORIZED);

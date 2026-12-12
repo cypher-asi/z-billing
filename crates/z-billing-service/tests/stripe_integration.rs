@@ -71,12 +71,10 @@ impl StripeTestConfig {
 }
 
 /// Create a test harness with real Stripe integration.
-fn create_stripe_test_harness() -> Option<(TestServer, UserId, String)> {
+fn create_stripe_test_harness() -> Option<(TestServer, UserId)> {
     let config = StripeTestConfig::load()?;
 
     let store = MemoryStore::new();
-
-    let service_api_key = "test-service-key".to_string();
 
     let app_config = ServiceConfig {
         listen_addr: "127.0.0.1:0".into(),
@@ -87,7 +85,7 @@ fn create_stripe_test_harness() -> Option<(TestServer, UserId, String)> {
         operator_grants: Default::default(),
         zero_sign_in_redirect: None,
         auth_cookie_secret: None,
-        service_api_key: Some(service_api_key.clone()),
+        service_callers: Default::default(),
         payments_internal_token: None,
         admin_api_key: Some("test-admin-key".to_string()),
         lago_api_url: None,
@@ -117,7 +115,7 @@ fn create_stripe_test_harness() -> Option<(TestServer, UserId, String)> {
     let server = TestServer::new(router).expect("Failed to create test server");
     let test_user_id = UserId::generate();
 
-    Some((server, test_user_id, service_api_key))
+    Some((server, test_user_id))
 }
 
 /// Get auth header for a user.
@@ -312,7 +310,7 @@ fn compute_test_signature(secret: &str, message: &str) -> String {
 #[tokio::test]
 #[ignore = "requires Stripe API credentials"]
 async fn test_full_account_creation_with_stripe() {
-    let (server, user_id, _service_key) = match create_stripe_test_harness() {
+    let (server, user_id) = match create_stripe_test_harness() {
         Some(h) => h,
         None => {
             println!("Skipping test - Stripe credentials not found");
@@ -347,7 +345,7 @@ async fn test_full_account_creation_with_stripe() {
 #[tokio::test]
 #[ignore = "requires Stripe API credentials"]
 async fn test_full_purchase_credits_flow() {
-    let (server, user_id, _service_key) = match create_stripe_test_harness() {
+    let (server, user_id) = match create_stripe_test_harness() {
         Some(h) => h,
         None => {
             println!("Skipping test - Stripe credentials not found");
@@ -414,7 +412,7 @@ async fn test_full_purchase_credits_flow() {
 #[tokio::test]
 #[ignore = "requires Stripe API credentials"]
 async fn test_full_payment_flow() {
-    let (server, user_id, _service_key) = match create_stripe_test_harness() {
+    let (server, user_id) = match create_stripe_test_harness() {
         Some(h) => h,
         None => {
             println!("Skipping test - Stripe credentials not found");
