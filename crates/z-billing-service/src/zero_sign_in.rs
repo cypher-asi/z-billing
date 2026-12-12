@@ -22,6 +22,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::config::ServiceConfig;
+use crate::introspection_cache::IntrospectionCache;
 
 /// Longest access-token lifetime accepted, in seconds (zauth's default TTL).
 pub const MAX_TOKEN_LIFETIME_SECS: u64 = 900;
@@ -118,6 +119,7 @@ pub struct ZeroSignIn {
     audience: String,
     client: reqwest::Client,
     keys: Mutex<KeyCache>,
+    introspections: IntrospectionCache,
 }
 
 impl ZeroSignIn {
@@ -138,6 +140,7 @@ impl ZeroSignIn {
             audience: config.auth_audience.clone(),
             client: reqwest::Client::new(),
             keys: Mutex::default(),
+            introspections: IntrospectionCache::default(),
         }
     }
 
@@ -145,6 +148,34 @@ impl ZeroSignIn {
     pub async fn verify(&self, token: &str, now: u64) -> Result<SignedIn, VerifyError> {
         let signed_in = self.verify_offline(token, now).await?;
         self.confirm_active(token, signed_in.identity_id).await?;
+        Ok(signed_in)
+    }
+
+    /// [`Self::verify`] for the service endpoints: when the token's identity
+    /// is a service caller (`is_service_caller`), zauth's positive
+    /// introspection answer is remembered for up to 60 seconds and never
+    /// past the token's `exp`, so a busy service does not hit zauth's rate
+    /// limit. Every other check runs on every call. Negative answers and
+    /// errors are never remembered, and other identities are introspected
+    /// every time.
+    pub async fn verify_service(
+        &self,
+        token: &str,
+        now: u64,
+        is_service_caller: impl Fn(Uuid) -> bool,
+    ) -> Result<SignedIn, VerifyError> {
+        let signed_in = self.verify_offline(token, now).await?;
+        let identity_id = signed_in.identity_id;
+        if !is_service_caller(identity_id) {
+            self.confirm_active(token, identity_id).await?;
+            return Ok(signed_in);
+        }
+        if self.introspections.is_active(token, identity_id, now) {
+            return Ok(signed_in);
+        }
+        self.confirm_active(token, identity_id).await?;
+        self.introspections
+            .remember_active(token, identity_id, now, signed_in.expires_at);
         Ok(signed_in)
     }
 
@@ -601,6 +632,182 @@ mod tests {
             let mut entry = good.clone();
             entry[field] = value;
             assert!(ed25519_key(jwk(entry)).is_none(), "{field}");
+        }
+    }
+
+    /// `verify_service` against a stand-in zauth, with an explicit clock.
+    mod service_introspection {
+        use super::*;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const OTHER: &str = "44444444-4444-4444-8444-444444444444";
+        /// The latest `exp` the test tokens may have (`iat` + 900).
+        const LAST_EXP: u64 = NOW - 60 + MAX_TOKEN_LIFETIME_SECS;
+
+        fn introspection(status: u16, body: &Value) -> Mock {
+            Mock::given(method("POST"))
+                .and(path("/v1/auth/introspect"))
+                .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        }
+
+        fn active(identity: &str) -> Value {
+            json!({"active": true, "identity_id": identity})
+        }
+
+        async fn zauth(status: u16, body: &Value) -> MockServer {
+            let server = MockServer::start().await;
+            introspection(status, body).mount(&server).await;
+            server
+        }
+
+        fn verifier_at(server: &MockServer) -> ZeroSignIn {
+            verifier_for(&ServiceConfig {
+                auth_base_url: server.uri(),
+                ..config()
+            })
+        }
+
+        fn token_for(server: &MockServer, identity: &str, exp: u64) -> String {
+            let mut claims = with("iss", json!(server.uri()));
+            claims["sub"] = json!(identity);
+            claims["exp"] = json!(exp);
+            sign(&claims)
+        }
+
+        /// Keys are preloaded, so every request zauth saw is an introspection.
+        async fn introspections(server: &MockServer) -> usize {
+            server.received_requests().await.unwrap_or_default().len()
+        }
+
+        fn is_gateway(identity_id: Uuid) -> bool {
+            identity_id.to_string() == IDENTITY
+        }
+
+        #[tokio::test]
+        async fn same_token_is_introspected_once_within_the_ttl() {
+            let zauth = zauth(200, &active(IDENTITY)).await;
+            let verifier = verifier_at(&zauth);
+            let token = token_for(&zauth, IDENTITY, LAST_EXP);
+            for (at, expected_introspections) in [
+                (NOW, 1),
+                (NOW + 1, 1),
+                (NOW + 59, 1),
+                (NOW + 60, 2), // cached answer expired: asked again
+                (NOW + 119, 2),
+                (NOW + 120, 3),
+            ] {
+                let signed_in = verifier.verify_service(&token, at, is_gateway).await;
+                assert_eq!(
+                    signed_in.map(|s| s.identity_id.to_string()),
+                    Ok(IDENTITY.into())
+                );
+                assert_eq!(
+                    introspections(&zauth).await,
+                    expected_introspections,
+                    "{at}"
+                );
+            }
+
+            // Another token of the same identity is asked about on its own.
+            let other_token = token_for(&zauth, IDENTITY, LAST_EXP - 1);
+            assert!(verifier
+                .verify_service(&other_token, NOW + 120, is_gateway)
+                .await
+                .is_ok());
+            assert_eq!(introspections(&zauth).await, 4);
+        }
+
+        #[tokio::test]
+        async fn cached_answer_never_outlives_the_token() {
+            let zauth = zauth(200, &active(IDENTITY)).await;
+            let verifier = verifier_at(&zauth);
+            let token = token_for(&zauth, IDENTITY, NOW + 20);
+            assert!(verifier
+                .verify_service(&token, NOW, is_gateway)
+                .await
+                .is_ok());
+            assert!(verifier
+                .verify_service(&token, NOW + 19, is_gateway)
+                .await
+                .is_ok());
+            assert_eq!(
+                verifier.verify_service(&token, NOW + 20, is_gateway).await,
+                Err(VerifyError::NotSignedIn)
+            );
+            assert_eq!(introspections(&zauth).await, 1);
+        }
+
+        #[tokio::test]
+        async fn negative_answers_and_errors_are_never_cached() {
+            let cases = [
+                (200, json!({"active": false}), VerifyError::NotSignedIn),
+                (200, active(OTHER), VerifyError::NotSignedIn),
+                (401, json!({}), VerifyError::NotSignedIn),
+                (429, json!({}), VerifyError::Unavailable),
+                (503, json!({}), VerifyError::Unavailable),
+            ];
+            for (status, body, error) in cases {
+                let zauth = zauth(status, &body).await;
+                let verifier = verifier_at(&zauth);
+                let token = token_for(&zauth, IDENTITY, LAST_EXP);
+                for at in [NOW, NOW + 1] {
+                    assert_eq!(
+                        verifier.verify_service(&token, at, is_gateway).await,
+                        Err(error),
+                        "{status} {body}"
+                    );
+                }
+                assert_eq!(introspections(&zauth).await, 2, "{status} {body}");
+            }
+        }
+
+        #[tokio::test]
+        async fn revocation_reaches_zpay_within_the_ttl() {
+            let zauth = MockServer::start().await;
+            introspection(200, &active(IDENTITY))
+                .up_to_n_times(1)
+                .with_priority(1)
+                .mount(&zauth)
+                .await;
+            introspection(200, &json!({"active": false}))
+                .mount(&zauth)
+                .await;
+            let verifier = verifier_at(&zauth);
+            let token = token_for(&zauth, IDENTITY, LAST_EXP);
+
+            assert!(verifier
+                .verify_service(&token, NOW, is_gateway)
+                .await
+                .is_ok());
+            // Revoked in zauth now; the cached answer still holds.
+            assert!(verifier
+                .verify_service(&token, NOW + 59, is_gateway)
+                .await
+                .is_ok());
+            for at in [NOW + 60, NOW + 61] {
+                assert_eq!(
+                    verifier.verify_service(&token, at, is_gateway).await,
+                    Err(VerifyError::NotSignedIn),
+                    "{at}"
+                );
+            }
+            assert_eq!(introspections(&zauth).await, 3);
+        }
+
+        #[tokio::test]
+        async fn other_identities_and_operator_checks_are_never_cached() {
+            let zauth = zauth(200, &active(OTHER)).await;
+            let verifier = verifier_at(&zauth);
+            let token = token_for(&zauth, OTHER, LAST_EXP);
+            for at in [NOW, NOW + 1] {
+                assert!(verifier
+                    .verify_service(&token, at, is_gateway)
+                    .await
+                    .is_ok());
+                assert!(verifier.verify(&token, at).await.is_ok());
+            }
+            assert_eq!(introspections(&zauth).await, 4);
         }
     }
 }

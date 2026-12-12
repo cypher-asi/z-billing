@@ -1,10 +1,11 @@
 //! Service access: which services may call zpay's service endpoints.
 //!
 //! A service gets in with a zauth (zero sign in) access token for zpay's
-//! audience, checked exactly like an operator console token
-//! ([`crate::zero_sign_in::ZeroSignIn::verify`]), whose identity is an
-//! allowed service caller in [`crate::settings`]. There is no shared secret:
-//! an `X-API-Key` header grants nothing. See docs/configuration.md.
+//! audience, checked like an operator console token
+//! ([`crate::zero_sign_in::ZeroSignIn::verify_service`]; zauth's positive
+//! introspection answer is remembered for up to 60 seconds), whose identity
+//! is an allowed service caller in [`crate::settings`]. There is no shared
+//! secret: an `X-API-Key` header grants nothing. See docs/configuration.md.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -106,9 +107,12 @@ impl FromRequestParts<Arc<AppState>> for ServiceAuth {
         state: &Arc<AppState>,
     ) -> Result<Self, ApiError> {
         let token = bearer_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
+        let callers = &state.config.service_callers;
         let signed_in = state
             .zero_sign_in
-            .verify(token, unix_now())
+            .verify_service(token, unix_now(), |identity_id| {
+                callers.name_of(identity_id).is_some()
+            })
             .await
             .map_err(|error| match error {
                 VerifyError::NotSignedIn => ApiError::Unauthorized,
@@ -116,7 +120,7 @@ impl FromRequestParts<Arc<AppState>> for ServiceAuth {
                     ApiError::Unavailable("zero sign in could not be checked".into())
                 }
             })?;
-        let Some(name) = state.config.service_callers.name_of(signed_in.identity_id) else {
+        let Some(name) = callers.name_of(signed_in.identity_id) else {
             tracing::warn!(identity_id = %signed_in.identity_id, "zauth token from an identity that is not an allowed service caller");
             return Err(ApiError::Forbidden);
         };
