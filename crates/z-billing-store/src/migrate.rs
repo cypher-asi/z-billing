@@ -21,6 +21,7 @@
 
 mod catalog;
 pub mod diagnosis;
+pub mod inspect;
 pub mod plan;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +34,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use catalog::quote_ident;
 pub use catalog::{snapshot, Fact};
 use diagnosis::{ChecksumMatch, Diagnosis, RecordSummary};
+pub use inspect::inspect;
 use plan::{decide, fingerprint, is_ddl_only, level, Decision, Record, Refusal, Step};
 
 /// The migrations of this crate, embedded at build time.

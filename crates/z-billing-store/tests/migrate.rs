@@ -9,8 +9,8 @@ use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgConnection, PgPool};
 use z_billing_store::migrate::{
-    self, diagnosis::ChecksumMatch, plan::Refusal, snapshot, Action, Fact, RecordState, Report,
-    UpgradeError, MIGRATOR,
+    self, diagnosis::ChecksumMatch, inspect::Records, plan::Refusal, snapshot, Action, Fact,
+    RecordState, Report, UpgradeError, MIGRATOR,
 };
 
 const STRIPE_TEST_MODE: i64 = 17;
@@ -599,4 +599,179 @@ async fn status_reads_records_without_changing_anything() {
         .unwrap()
         .is_current());
     db.finish().await;
+}
+
+/// Another app's first migration, recorded by sqlx under version 1, as a
+/// database that belongs to something else would have it.
+fn another_apps_history() -> Vec<Migration> {
+    vec![Migration::new(
+        1,
+        Cow::Borrowed("create users"),
+        MigrationType::Simple,
+        Cow::Borrowed("CREATE TABLE users (id BIGINT PRIMARY KEY, email TEXT NOT NULL);"),
+        false,
+    )]
+}
+
+/// Every `_sqlx_migrations` row, as text.
+async fn record_rows(db: &TestDb) -> Vec<String> {
+    sqlx::query_scalar("SELECT t::text FROM _sqlx_migrations t ORDER BY version")
+        .fetch_all(&db.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable PostgreSQL (DATABASE_URL)"]
+async fn inspecting_another_apps_database_after_a_refusal_changes_nothing() {
+    let db = TestDb::new().await;
+    db.run_with_sqlx(another_apps_history()).await;
+    let facts = db.facts().await;
+    let records = record_rows(&db).await;
+
+    let mut conn = db.connect().await;
+    let error = migrate::upgrade(&mut conn, false).await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            UpgradeError::Refused {
+                version: 1,
+                refusal: Refusal::StaleUnconfirmed,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    // On the connection the failed upgrade used, as the binary does.
+    let inspected = migrate::inspect(&mut conn).await.unwrap();
+    assert_eq!(inspected.database, db.name);
+    assert_eq!(inspected.schema.as_deref(), Some("public"));
+    assert_eq!(inspected.tables, ["_sqlx_migrations", "users"]);
+    assert!(inspected
+        .schemas
+        .iter()
+        .any(|s| s.name == "public" && s.tables == 2));
+    let Records::Rows(rows) = &inspected.records else {
+        panic!("rows: {inspected:?}");
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].version, rows[0].description.as_str()),
+        (1, "create users")
+    );
+    let text = inspected.to_string();
+    assert!(
+        text.contains("0001 create users, success true, checksum "),
+        "{text}"
+    );
+    assert!(
+        text.contains("this build expects 0001 create accounts, checksum "),
+        "{text}"
+    );
+    assert!(text.contains("(differs)"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "this build's migrations with no row ({}): 0002, 0003, ",
+            MIGRATOR.iter().count() - 1
+        )),
+        "{text}"
+    );
+
+    assert_eq!(db.facts().await, facts, "diagnostics change nothing");
+    assert_eq!(record_rows(&db).await, records);
+    drop(conn);
+    db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable PostgreSQL (DATABASE_URL)"]
+async fn inspecting_a_database_without_a_record_table_changes_nothing() {
+    let db = TestDb::new().await;
+    let inspected = migrate::inspect(&mut db.connect().await).await.unwrap();
+    assert_eq!(inspected.records, Records::Absent);
+    assert_eq!(inspected.tables, Vec::<String>::new());
+    assert!(!db.has_record_table().await);
+    db.finish().await;
+}
+
+/// The test server's URL with the database replaced by `name`.
+fn url_for(name: &str) -> String {
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let (base, query) = url
+        .split_once('?')
+        .map_or((url.as_str(), None), |(b, q)| (b, Some(q)));
+    let (server, _) = base.rsplit_once('/').unwrap();
+    match query {
+        Some(query) => format!("{server}/{name}?{query}"),
+        None => format!("{server}/{name}"),
+    }
+}
+
+/// The password in a URL, if it has one.
+fn url_password(url: &str) -> Option<String> {
+    let authority = url.split_once("://")?.1.split(['/', '?']).next()?;
+    let (userinfo, _) = authority.rsplit_once('@')?;
+    userinfo
+        .split_once(':')
+        .map(|(_, password)| password.to_owned())
+}
+
+fn run_binary(url: &str) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_zpay-migrate"))
+        .arg("apply")
+        .env("DATABASE_URL", url)
+        .env("GITHUB_ACTIONS", "true")
+        .output()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable PostgreSQL (DATABASE_URL)"]
+async fn the_binary_prints_diagnostics_on_refusal_and_no_secrets() {
+    let db = TestDb::new().await;
+    db.run_with_sqlx(another_apps_history()).await;
+    let url = url_for(&db.name);
+
+    let output = run_binary(&url);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert!(
+        lines[0].starts_with(
+            "zpay-migrate: migration 0001 (create accounts): recorded with a checksum"
+        ),
+        "{stderr}"
+    );
+    // The refusal's own description, then the read-only facts.
+    let header = lines
+        .iter()
+        .position(|line| line.starts_with("database this run reached (read-only diagnostics"))
+        .expect("the diagnostics header");
+    assert_eq!(
+        lines[header - 1],
+        "nothing was changed (the upgrade runs in one transaction)"
+    );
+    assert!(lines[header + 1].starts_with("  host "), "{stderr}");
+    assert!(
+        lines[header + 2].starts_with(&format!("  database {}, user ", db.name)),
+        "{stderr}"
+    );
+    assert!(stderr.contains("  tables in public (2): _sqlx_migrations, users"));
+    assert!(stderr.contains("this build expects 0001 create accounts"));
+    assert!(!stderr.contains(&url), "the URL is never printed");
+    if let Some(password) = url_password(&url).filter(|p| p.len() >= 3) {
+        assert!(!stderr.contains(&password), "the password is never printed");
+    }
+    assert!(lines.iter().all(|line| !line.starts_with("::")));
+    assert_eq!(db.facts().await.len(), 4, "users: table, two columns, key");
+    db.finish().await;
+
+    // A run that succeeds prints no diagnostics.
+    let fresh = TestDb::new().await;
+    let output = run_binary(&url_for(&fresh.name));
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(!stdout.contains("diagnostics"), "{stdout}");
+    fresh.finish().await;
 }
