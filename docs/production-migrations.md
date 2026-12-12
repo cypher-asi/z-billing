@@ -114,6 +114,67 @@ next release fails at the migrate step and nothing is deployed.
 - **By hand**, with the URL in your environment and never in a file:
   `DATABASE_URL=... cargo run -p z-billing-store --bin zpay-migrate -- status`.
 
+## When the upgrade refuses
+
+A refusal names the migration and the reason, then prints what the schema
+held, read in the same transaction (`migrate/diagnosis.rs`):
+
+- every row of `_sqlx_migrations`: version, recorded description, date,
+  whether its SQL ran, and which file of this build its checksum equals (the
+  same version, another version, or none). Checksum bytes are not printed.
+- which of the tables this build's migrations create are present, and which
+  are missing.
+- how many other tables the schema has. They are counted, not named: the
+  repository and its logs are public, and those tables are not zpay's.
+
+Nothing in this output is a secret, and nothing extra is queried for it.
+
+### The first production release (run 48925194119, 2026-12-12)
+
+The first release with `DATABASE_URL` set stopped at "Migrate production
+database" with:
+
+```text
+migration 0001 (create accounts): recorded with another checksum (an earlier
+version of the file), and its schema cannot confirm the current version
+nothing was changed (the upgrade runs in one transaction)
+```
+
+What that means: `zpay_production_db` already has a `_sqlx_migrations` table
+with a successful record for version 1, its checksum is not the checksum of
+`0001_create_accounts.sql`, and none of what 0001 creates (`accounts`,
+`credit_transactions`, `usage_events`, their columns and index) is in the
+connection's schema. `0001_create_accounts.sql` has never changed since it was
+committed (`acd5b22`), so "an earlier version of the file" cannot be the
+explanation. The record was written by something else: most likely another
+application's sqlx migrations in the same database, or a schema other than
+the one zpay's tables are in.
+
+**Decision: the guard stays as it is.** Re-recording version 1, or applying
+zpay's migrations next to a ledger that describes another schema, would mix
+two migration histories in one table and could leave zpay's later
+migrations "recorded" without having run. The upgrade refuses instead and
+changes nothing, which is what happened. This change only adds the
+diagnosis above to the refusal, so the next release log shows what the
+database holds. The tool's decisions are unchanged and every existing test
+still holds; `a_ledger_from_another_application_is_refused_and_described`
+covers this state.
+
+The one-time fix depends on what the diagnosis shows, and is the user's to
+make, because only the user can see the database:
+
+- **Another application's tables and records** (zpay's tables missing, other
+  tables counted, records that match no file): `DATABASE_URL` points at the
+  wrong database, or zpay must share it. Point the secret at an empty
+  database (or schema) for zpay, such as a new Neon database
+  `zpay_production_db` on the same branch, then re-run the release. The
+  upgrade creates everything there. Do not delete the other records.
+- **zpay's tables present in another schema**: set the role's `search_path`
+  (or `?options=-csearch_path%3D<schema>` in the URL) to that schema.
+- **A ledger left by an abandoned zpay attempt, with no zpay data**: only
+  then may the user drop `_sqlx_migrations` by hand after checking it holds
+  nothing else; the next release adopts or applies everything.
+
 ## Adding a migration
 
 1. Add `crates/z-billing-store/migrations/NNNN_short_name.sql`, numbered after
@@ -150,6 +211,7 @@ disposable server (`#[ignore = "requires disposable PostgreSQL ..."]`, run by
 - a migration half applied by hand (refused, nothing changes)
 - a recorded migration whose tables are gone (refused)
 - a failed record (refused)
+- a ledger written by another application (refused, with the diagnosis)
 - a dry run
 - a new migration arriving
 - an unknown record from a newer release
