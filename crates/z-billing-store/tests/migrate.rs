@@ -9,8 +9,8 @@ use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgConnection, PgPool};
 use z_billing_store::migrate::{
-    self, diagnose::Records, plan::Refusal, snapshot, Action, Fact, RecordState, Report,
-    UpgradeError, MIGRATOR,
+    self, diagnosis::ChecksumMatch, inspect::Records, plan::Refusal, snapshot, Action, Fact,
+    RecordState, Report, UpgradeError, MIGRATOR,
 };
 
 const STRIPE_TEST_MODE: i64 = 17;
@@ -423,6 +423,65 @@ async fn a_recorded_migration_whose_tables_are_gone_is_refused() {
     db.finish().await;
 }
 
+/// The state the first production release found (run 48925194119): a record
+/// for version 1 whose checksum is not 0001's, and none of 0001's tables.
+/// The upgrade refuses, changes nothing, and says what the schema holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable PostgreSQL (DATABASE_URL)"]
+async fn a_ledger_from_another_application_is_refused_and_described() {
+    let db = TestDb::new().await;
+    db.execute(
+        "CREATE TABLE _sqlx_migrations (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMPTZ NOT NULL DEFAULT now(),
+            success BOOLEAN NOT NULL,
+            checksum BYTEA NOT NULL,
+            execution_time BIGINT NOT NULL
+        );
+        INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time)
+        VALUES (1, 'init users', '2026-11-02T10:00:00Z', true, '\\x00ff', 2500000);
+        CREATE TABLE app_users (id BIGINT PRIMARY KEY, secret_name TEXT);
+        INSERT INTO app_users VALUES (1, 'row data');",
+    )
+    .await;
+    let before = db.facts().await;
+
+    let error = db.upgrade().await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            UpgradeError::Refused {
+                version: 1,
+                refusal: Refusal::StaleUnconfirmed,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    let diagnosis = error.diagnosis().expect("a refusal carries a diagnosis");
+    assert_eq!(diagnosis.schema, "public");
+    assert_eq!(diagnosis.records.len(), 1);
+    assert_eq!(diagnosis.records[0].checksum, ChecksumMatch::NoFile);
+    assert!(diagnosis.tables_present.is_empty(), "{diagnosis}");
+    assert!(diagnosis.tables_missing.contains(&"accounts".to_owned()));
+    assert_eq!(diagnosis.other_tables, 1);
+    let text = diagnosis.to_string();
+    assert!(
+        text.contains(
+            "0001 \"init users\", recorded 2026-11-02 10:00Z, its SQL ran; checksum matches no file of this build (this build's 0001 is \"create accounts\")"
+        ),
+        "{text}"
+    );
+    assert!(
+        !text.contains("app_users") && !text.contains("row data"),
+        "{text}"
+    );
+    assert_eq!(db.facts().await, before, "nothing changed");
+    assert_eq!(db.recorded_versions().await, vec![1]);
+    db.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable PostgreSQL (DATABASE_URL)"]
 async fn a_failed_record_is_refused() {
@@ -564,7 +623,7 @@ async fn record_rows(db: &TestDb) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable PostgreSQL (DATABASE_URL)"]
-async fn another_apps_database_is_refused_and_diagnosed_without_changes() {
+async fn inspecting_another_apps_database_after_a_refusal_changes_nothing() {
     let db = TestDb::new().await;
     db.run_with_sqlx(another_apps_history()).await;
     let facts = db.facts().await;
@@ -584,23 +643,23 @@ async fn another_apps_database_is_refused_and_diagnosed_without_changes() {
         "{error}"
     );
     // On the connection the failed upgrade used, as the binary does.
-    let diagnosis = migrate::diagnose(&mut conn).await.unwrap();
-    assert_eq!(diagnosis.database, db.name);
-    assert_eq!(diagnosis.schema.as_deref(), Some("public"));
-    assert_eq!(diagnosis.tables, ["_sqlx_migrations", "users"]);
-    assert!(diagnosis
+    let inspected = migrate::inspect(&mut conn).await.unwrap();
+    assert_eq!(inspected.database, db.name);
+    assert_eq!(inspected.schema.as_deref(), Some("public"));
+    assert_eq!(inspected.tables, ["_sqlx_migrations", "users"]);
+    assert!(inspected
         .schemas
         .iter()
         .any(|s| s.name == "public" && s.tables == 2));
-    let Records::Rows(rows) = &diagnosis.records else {
-        panic!("rows: {diagnosis:?}");
+    let Records::Rows(rows) = &inspected.records else {
+        panic!("rows: {inspected:?}");
     };
     assert_eq!(rows.len(), 1);
     assert_eq!(
         (rows[0].version, rows[0].description.as_str()),
         (1, "create users")
     );
-    let text = diagnosis.to_string();
+    let text = inspected.to_string();
     assert!(
         text.contains("0001 create users, success true, checksum "),
         "{text}"
@@ -611,7 +670,10 @@ async fn another_apps_database_is_refused_and_diagnosed_without_changes() {
     );
     assert!(text.contains("(differs)"), "{text}");
     assert!(
-        text.contains("this build's migrations with no row: 0002 create processed webhooks"),
+        text.contains(&format!(
+            "this build's migrations with no row ({}): 0002, 0003, ",
+            MIGRATOR.iter().count() - 1
+        )),
         "{text}"
     );
 
@@ -623,11 +685,11 @@ async fn another_apps_database_is_refused_and_diagnosed_without_changes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable PostgreSQL (DATABASE_URL)"]
-async fn diagnostics_without_a_record_table_change_nothing() {
+async fn inspecting_a_database_without_a_record_table_changes_nothing() {
     let db = TestDb::new().await;
-    let diagnosis = migrate::diagnose(&mut db.connect().await).await.unwrap();
-    assert_eq!(diagnosis.records, Records::Absent);
-    assert_eq!(diagnosis.tables, Vec::<String>::new());
+    let inspected = migrate::inspect(&mut db.connect().await).await.unwrap();
+    assert_eq!(inspected.records, Records::Absent);
+    assert_eq!(inspected.tables, Vec::<String>::new());
     assert!(!db.has_record_table().await);
     db.finish().await;
 }
@@ -676,21 +738,22 @@ async fn the_binary_prints_diagnostics_on_refusal_and_no_secrets() {
     let lines: Vec<&str> = stderr.lines().collect();
     assert!(
         lines[0].starts_with(
-            "zpay-migrate: migration 0001 (create accounts): recorded with another checksum"
+            "zpay-migrate: migration 0001 (create accounts): recorded with a checksum"
         ),
         "{stderr}"
     );
+    // The refusal's own description, then the read-only facts.
+    let header = lines
+        .iter()
+        .position(|line| line.starts_with("database this run reached (read-only diagnostics"))
+        .expect("the diagnostics header");
     assert_eq!(
-        lines[1],
+        lines[header - 1],
         "nothing was changed (the upgrade runs in one transaction)"
     );
-    assert_eq!(
-        lines[2],
-        "database this run reached (read-only diagnostics; the password and URL are never printed):"
-    );
-    assert!(lines[3].starts_with("  host "), "{stderr}");
+    assert!(lines[header + 1].starts_with("  host "), "{stderr}");
     assert!(
-        lines[4].starts_with(&format!("  database {}, user ", db.name)),
+        lines[header + 2].starts_with(&format!("  database {}, user ", db.name)),
         "{stderr}"
     );
     assert!(stderr.contains("  tables in public (2): _sqlx_migrations, users"));

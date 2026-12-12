@@ -1,7 +1,7 @@
 //! Read-only facts about the database a failed run reached, so a deploy log
 //! shows which database `DATABASE_URL` named and what it holds.
 //!
-//! [`diagnose`] reads in its own `READ ONLY` transaction and rolls it back.
+//! [`inspect`] reads in its own `READ ONLY` transaction and rolls it back.
 //! It reports the database, user and server version; the current schema and
 //! `search_path`; the schemas and their tables; and every `_sqlx_migrations`
 //! row next to what this build expects for that version.
@@ -88,7 +88,7 @@ impl From<&Migration> for Expected {
 
 /// Facts about the database a connection reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Diagnosis {
+pub struct DatabaseFacts {
     /// `current_database()`.
     pub database: String,
     /// `current_user`, in full; [`Display`](fmt::Display) shortens it.
@@ -109,7 +109,7 @@ pub struct Diagnosis {
     pub expected: Vec<Expected>,
 }
 
-/// Read what [`Diagnosis`] reports, in a read-only transaction that is
+/// Read what [`DatabaseFacts`] holds, in a read-only transaction that is
 /// rolled back. Changes nothing.
 ///
 /// # Errors
@@ -117,7 +117,7 @@ pub struct Diagnosis {
 /// Returns an error when the transaction cannot start or an identity or
 /// catalog query fails. A `_sqlx_migrations` that cannot be read is reported
 /// as [`Records::Unreadable`] instead.
-pub async fn diagnose(conn: &mut PgConnection) -> Result<Diagnosis, UpgradeError> {
+pub async fn inspect(conn: &mut PgConnection) -> Result<DatabaseFacts, UpgradeError> {
     let mut tx = conn
         .begin()
         .await
@@ -159,7 +159,7 @@ pub async fn diagnose(conn: &mut PgConnection) -> Result<Diagnosis, UpgradeError
     tx.rollback()
         .await
         .map_err(database("end the diagnostics transaction"))?;
-    Ok(Diagnosis {
+    Ok(DatabaseFacts {
         database: database_name,
         user,
         server_version,
@@ -307,7 +307,7 @@ fn joined(items: &[String], shown: usize) -> String {
     text
 }
 
-impl Diagnosis {
+impl DatabaseFacts {
     fn write_records(&self, f: &mut fmt::Formatter<'_>, schema: &str) -> fmt::Result {
         let rows = match &self.records {
             Records::NoSchema => return Ok(()),
@@ -354,12 +354,13 @@ impl Diagnosis {
             .expected
             .iter()
             .filter(|e| !rows.iter().any(|r| r.version == e.version))
-            .map(|e| format!("{:04} {}", e.version, e.description))
+            .map(|e| format!("{:04}", e.version))
             .collect();
         if !unrecorded.is_empty() {
             writeln!(
                 f,
-                "  this build's migrations with no row: {}",
+                "  this build's migrations with no row ({}): {}",
+                unrecorded.len(),
                 joined(&unrecorded, usize::MAX)
             )?;
         }
@@ -367,7 +368,7 @@ impl Diagnosis {
     }
 }
 
-impl fmt::Display for Diagnosis {
+impl fmt::Display for DatabaseFacts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             f,
@@ -455,8 +456,8 @@ mod tests {
         );
     }
 
-    fn diagnosis(records: Records) -> Diagnosis {
-        Diagnosis {
+    fn diagnosis(records: Records) -> DatabaseFacts {
+        DatabaseFacts {
             database: "zpay_production_db".into(),
             user: "zpay_production_db_owner".into(),
             server_version: "16.4".into(),
@@ -508,7 +509,7 @@ mod tests {
             "  _sqlx_migrations in public: 2 rows",
             "    0001 create users, success true, checksum 121212121212; this build expects 0001 create accounts, checksum aaaaaaaaaaaa (differs)",
             "    20240101 add\\nsessions, success false, checksum 343434343434; unknown to this build",
-            "  this build's migrations with no row: 0002 create processed webhooks",
+            "  this build's migrations with no row (1): 0002",
         ];
         assert_eq!(text.lines().collect::<Vec<_>>(), expected);
         assert!(!text.contains("zpay_production_db_owner"));

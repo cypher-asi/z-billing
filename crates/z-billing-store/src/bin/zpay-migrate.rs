@@ -12,7 +12,7 @@
 //! one of them.
 //!
 //! When a run fails it prints, on stderr after the error, read-only facts
-//! about the database it reached (`migrate::diagnose`): the shortened host
+//! about the database it reached (`migrate::inspect`): the shortened host
 //! and port, database, shortened user, schema, tables and every
 //! `_sqlx_migrations` row next to this build's checksums. The exit status is
 //! the same with or without them. See docs/production-migrations.md.
@@ -21,7 +21,7 @@ use std::process::ExitCode;
 
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions, Connection, PgConnection};
-use z_billing_store::migrate::{self, diagnose};
+use z_billing_store::migrate::{self, inspect};
 
 const USAGE: &str =
     "usage: zpay-migrate apply [--dry-run] | zpay-migrate status (reads DATABASE_URL)";
@@ -99,7 +99,8 @@ async fn run(command: Command, url: &str) -> Result<String, String> {
     let output = match output {
         Ok(output) => Ok(output),
         Err(error) => Err(format!(
-            "{error}\nnothing was changed (the upgrade runs in one transaction)\n{}",
+            "{}\n{}",
+            failure_message(&error),
             diagnostics(&mut conn, &options).await
         )),
     };
@@ -117,16 +118,16 @@ const DIAGNOSTICS_HEADER: &str =
 /// Read-only facts about the database `conn` reached, for a failed run.
 /// They never change the outcome: if they cannot be read, they say so.
 async fn diagnostics(conn: &mut PgConnection, options: &PgConnectOptions) -> String {
-    let facts = match migrate::diagnose(conn).await {
-        Ok(diagnosis) => diagnosis.to_string(),
+    let facts = match migrate::inspect(conn).await {
+        Ok(facts) => facts.to_string(),
         Err(error) => format!(
             "  diagnostics unavailable: {}\n",
-            diagnose::escape(&error.to_string())
+            inspect::escape(&error.to_string())
         ),
     };
     format!(
         "{DIAGNOSTICS_HEADER}\n  host {}, port {} (from DATABASE_URL, host shortened)\n{}",
-        diagnose::shorten_host(options.get_host()),
+        inspect::shorten_host(options.get_host()),
         options.get_port(),
         facts.trim_end()
     )
@@ -136,13 +137,25 @@ async fn diagnostics(conn: &mut PgConnection, options: &PgConnectOptions) -> Str
 fn url_target(options: &PgConnectOptions) -> String {
     format!(
         "  host {}, port {}, database {}, user {} (host and user shortened)",
-        diagnose::shorten_host(options.get_host()),
+        inspect::shorten_host(options.get_host()),
         options.get_port(),
         options
             .get_database()
-            .map_or_else(|| "(not set)".to_owned(), diagnose::escape),
-        diagnose::shorten(options.get_username())
+            .map_or_else(|| "(not set)".to_owned(), inspect::escape),
+        inspect::shorten(options.get_username())
     )
+}
+
+/// The error, what the database held if the upgrade refused, and the
+/// reassurance that nothing changed.
+fn failure_message(error: &migrate::UpgradeError) -> String {
+    let mut message = error.to_string();
+    if let Some(diagnosis) = error.diagnosis() {
+        message.push('\n');
+        message.push_str(&diagnosis.to_string());
+    }
+    message.push_str("\nnothing was changed (the upgrade runs in one transaction)");
+    message
 }
 
 /// The parts of a PostgreSQL URL worth masking: host, user and password,
