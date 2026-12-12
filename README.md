@@ -125,6 +125,14 @@ when every ignored test in it names PostgreSQL in its ignore reason; targets
 that need live Stripe keys or a running API (`stripe_integration`, `credits`,
 `live_api`) are left out.
 
+### All CI checks in one command
+
+`scripts/ci-check.sh build test postgres` runs what GitHub CI's "Build and
+test" and "PostgreSQL tests" jobs run, except the Vercel prebuilt steps, with
+throwaway PostgreSQL clusters (`scripts/with-throwaway-postgres.py`) and no
+secrets. CI and the merge queue (`.aura/merge-queue.toml`) both call it, so a
+new check goes in the script. `scripts/ci-check.sh --list` shows the steps.
+
 ---
 
 ## License
