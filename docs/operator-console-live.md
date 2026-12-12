@@ -62,7 +62,7 @@ showing a link. Refusals are `{"error":"<code>","message":"<text>"}`:
 | 503 | `live_stripe_unavailable` | `STRIPE_API_KEY` missing or not a live-mode key |
 | 503 | `webhook_unavailable` | `STRIPE_WEBHOOK_SECRET` missing, so a payment could not settle |
 | 503 | `frontend_url_unavailable` | `FRONTEND_URL` missing or invalid |
-| 503 | `price_unavailable` | `STRIPE_PRICE_PRO` missing (Pro only) |
+| 503 | `price_unavailable` | No single active live product tagged `zpay_plan=pro` (or named "Pro") with an active default price, or Stripe could not be asked (Pro only; [configuration.md](configuration.md#stripe-plans)) |
 | 503 | `store_unavailable` | The billing database could not be read |
 
 Every refusal is logged with the operator identity, workflow and code, and
@@ -77,9 +77,9 @@ the operator's zero sign in identity UUID.
 |---|---|---|
 | `live-account` | read | Plan, balance, subscription, whether a Stripe customer is linked. Reads the store directly, so no due grants are applied. |
 | `live-transactions` | read | The 10 newest ledger entries of this account. |
-| `live-readiness` | read | Which live settings are present, by name only. |
+| `live-readiness` | read | Which live settings are present, by name only, and the plan-to-product mapping zpay found in live Stripe. |
 | `live-credit-purchase` | write | Live Checkout: USD 5.00 once for 500 credit cents. |
-| `live-pro-subscription` | write | Live Checkout: Pro, USD 20.00 today and monthly until cancelled, on `STRIPE_PRICE_PRO`. |
+| `live-pro-subscription` | write | Live Checkout: Pro, USD 20.00 today and monthly until cancelled, on the default price of the live product tagged `zpay_plan=pro`. |
 | `live-billing-portal` | write | Live Customer Portal for this account's customer (invoices, card, cancel at period end). |
 
 How a write runs (`src/handlers/operator_console.rs`,
@@ -97,8 +97,9 @@ How a write runs (`src/handlers/operator_console.rs`,
    An account with none gets a new live customer (`metadata[user_id]`, an
    idempotency key per account) that is saved to the account, the same way
    the zOS Pro flow saves customers.
-4. For Pro, `STRIPE_PRICE_PRO` is fetched and must be an active **live** USD
-   20.00 monthly per-unit price.
+4. For Pro, the default price of the live product tagged `zpay_plan=pro` is
+   looked up ([configuration.md](configuration.md#stripe-plans)), fetched,
+   and must be an active **live** USD 20.00 monthly per-unit price.
 5. The Checkout session uses fixed terms (amount, currency, card only, no
    promotion codes, one-hour expiry, an idempotency key per click). It must
    come back `livemode: true` with the same customer, mode, account and amount,
@@ -161,7 +162,7 @@ has the production values.
 | `ZERO_SIGN_IN_AUTHORIZE_URL`, `ZERO_SIGN_IN_CLIENT_ID`, `ZERO_SIGN_IN_REDIRECT_URI` (`ZERO_SIGN_IN_TOKEN_URL` optional) | The redirect sign-in | Off: the token form only |
 | `STRIPE_API_KEY` (live key) | All live writes | 503 `live_stripe_unavailable` |
 | `STRIPE_WEBHOOK_SECRET` | All live writes (settlement) | 503 `webhook_unavailable` |
-| `STRIPE_PRICE_PRO` (live USD 20 monthly) | `live-pro-subscription` | 503 `price_unavailable` |
+| A live product tagged `zpay_plan=pro` whose default price is USD 20 monthly | `live-pro-subscription` | 503 `price_unavailable` |
 | `FRONTEND_URL` (production: `https://zpay.zero.tech`) | All live writes, and every user checkout and portal route | 503, logged as `FRONTEND_URL` |
 | `CORS_ORIGINS` | Only for browser apps on other origins | No cross-origin access (the console is same-origin) |
 

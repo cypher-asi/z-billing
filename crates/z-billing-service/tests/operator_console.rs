@@ -18,13 +18,14 @@ use z_billing_core::{
     Account, AccountPatch, CreditTransaction, Plan, Subscription, SubscriptionStatus,
     TransactionId, UsageEvent, UserId,
 };
-use z_billing_service::config::StripePrices;
 use z_billing_service::operator_access::OperatorGrants;
 use z_billing_service::{create_router, AppState, ServiceConfig, StripeClient};
 use z_billing_store::{Result, Store};
 
 #[path = "support/zauth.rs"]
 mod zauth;
+#[path = "support/stripe_plans.rs"]
+mod stripe_plans;
 use zauth::{token, MEMBER, OPERATOR, REVOKED, UNREACHABLE};
 
 const WORKFLOWS: &str = "/operator/api/workflows";
@@ -132,8 +133,9 @@ struct Setup<'a> {
     /// Where every Stripe client in the router sends its requests.
     stripe: &'a str,
     cors: &'a [&'a str],
-    /// The `STRIPE_PRICE_PRO` setting.
-    pro_price: Option<&'a str>,
+    /// The plan products the live Stripe account lists, without asking
+    /// Stripe. `None` looks them up at the `stripe` stand-in instead.
+    plan_products: Option<Vec<Value>>,
 }
 
 impl<'a> Setup<'a> {
@@ -147,7 +149,7 @@ impl<'a> Setup<'a> {
             frontend: Some(FRONTEND),
             stripe,
             cors: &[],
-            pro_price: None,
+            plan_products: Some(Vec::new()),
         }
     }
 
@@ -162,7 +164,6 @@ impl<'a> Setup<'a> {
             stripe_test_webhook_secret: self.test_key.map(|_| "whsec_test_fixture".into()),
             frontend_url: self.frontend.map(Into::into),
             cors_origins: self.cors.iter().map(|s| (*s).to_owned()).collect(),
-            stripe_prices: StripePrices { pro: self.pro_price.map(Into::into), ..StripePrices::default() },
             ..ServiceConfig::default()
         };
         let mut state = AppState::new(store, config);
@@ -180,6 +181,9 @@ impl<'a> Setup<'a> {
                     .with_base_url_for_tests(self.stripe),
             )
         });
+        if let Some(products) = &self.plan_products {
+            state.plans = stripe_plans::fixed(products);
+        }
         TestServer::new(create_router(state)).unwrap()
     }
 }
@@ -370,7 +374,7 @@ async fn reads_show_only_the_operators_own_account() {
     assert!(!evidence.contains("999"), "{evidence}");
 
     let body: Value = as_operator(act(&app, "live-readiness", false), &z, OPERATOR).await.json();
-    assert_eq!(body["status"], "Not ready: STRIPE_PRICE_PRO");
+    assert_eq!(body["status"], "Not ready: Pro price (live product zpay_plan=pro)");
     let evidence = body["evidence"].as_str().unwrap();
     assert!(!evidence.contains(LIVE_KEY) && !evidence.contains(LIVE_WHSEC) && !evidence.contains(FRONTEND));
 }
@@ -515,11 +519,33 @@ async fn live_actions_open_stripe_hosted_pages_for_the_operators_account() {
     stripe.verify().await;
     stripe.reset().await;
 
-    // Pro: no price configured -> 503 naming it; then a verified live price.
+    // Pro: Stripe lists no Pro product -> 503 naming the metadata; then the
+    // Pro product's default price, looked up in Stripe and verified live.
     let response = as_operator(act(&app, "live-pro-subscription", true), &z, OPERATOR).await;
     response.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert!(response.json::<Value>()["message"].as_str().unwrap().contains("STRIPE_PRICE_PRO"));
-    let app = Setup { pro_price: Some("price_pro"), ..Setup::new(&z, &stripe.uri()) }.build(store.clone());
+    let body: Value = response.json();
+    assert_eq!(body["error"], "price_unavailable");
+    assert!(body["message"].as_str().unwrap().contains("zpay_plan=pro"), "{body}");
+    let app = Setup { plan_products: None, ..Setup::new(&z, &stripe.uri()) }.build(store.clone());
+    let mut products = stripe_plans::live_products();
+    products[0] = stripe_plans::product("prod_pro", "Pro", Some("pro"), "price_pro", 2000);
+    Mock::given(method("GET"))
+        .and(path("/products"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(stripe_plans::products_page(&products)))
+        .mount(&stripe)
+        .await;
+    // Readiness shows the mapping zpay resolved.
+    let body: Value = as_operator(act(&app, "live-readiness", false), &z, OPERATOR).await.json();
+    assert_eq!(body["status"], "Live actions ready", "{body}");
+    let evidence = body["evidence"].as_str().unwrap();
+    for mapped in [
+        "pro -> prod_pro \"Pro\" (by metadata), price price_pro",
+        "crusader -> prod_crusader \"Crusader\" (by metadata), price price_crusader_60",
+        "sage -> prod_UOyJaHPI7slHWV \"Z Sage\" (by metadata), price price_sage_200",
+        "og_pro -> no product (optional",
+    ] {
+        assert!(evidence.contains(mapped), "{mapped} not in {evidence}");
+    }
     Mock::given(method("GET"))
         .and(path("/customers/cus_new"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({

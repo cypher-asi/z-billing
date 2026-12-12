@@ -12,11 +12,11 @@
 
 use serde::Deserialize;
 use std::path::Path;
-use z_billing_core::{Plan, PricingConfig};
+use z_billing_core::PricingConfig;
 
 use crate::operator_access::OperatorGrants;
 use crate::service_access::ServiceCallers;
-use crate::settings::{Settings, StripePriceIds};
+use crate::settings::{Settings, StripePlan};
 use crate::sign_in_redirect::RedirectSignInConfig;
 
 /// Service configuration: settings from code, secrets from the environment.
@@ -89,11 +89,9 @@ pub struct ServiceConfig {
     /// (the default) allows no cross-origin access.
     pub cors_origins: Vec<String>,
 
-    /// Live Stripe price ids of the subscription plans (`STRIPE_PRICE_*`).
-    pub stripe_prices: StripePrices,
-
-    /// Pro price of the separate Stripe test account (`STRIPE_TEST_PRICE_PRO`).
-    pub stripe_test_price_pro: Option<String>,
+    /// The subscription plans whose Stripe products and prices are looked up
+    /// in Stripe ([`crate::settings::STRIPE_PLANS`]).
+    pub stripe_plans: &'static [StripePlan],
 
     /// Canonical HTTPS origin of `/operator/billing-check`; `None` leaves the
     /// page unmounted (`BILLING_CHECK_ENABLED` / `BILLING_CHECK_ORIGIN`).
@@ -198,8 +196,7 @@ impl ServiceConfig {
             ),
             frontend_url: validate_frontend_url(settings.frontend_url, live_stripe),
             cors_origins: cors_origins_from_list(settings.cors_origins),
-            stripe_prices: StripePrices::from(&settings.stripe_prices),
-            stripe_test_price_pro: settings.stripe_test_price_pro.map(str::to_owned),
+            stripe_plans: settings.stripe_plans,
             billing_check_origin: settings.billing_check_origin.map(str::to_owned),
             max_body_bytes: settings.max_body_bytes,
             request_timeout_seconds: settings.request_timeout_seconds,
@@ -212,56 +209,6 @@ impl ServiceConfig {
 /// A secret from the environment; empty counts as unset.
 fn secret(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
-}
-
-/// Live Stripe price ids of the subscription plans. `None` is "not
-/// configured".
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct StripePrices {
-    /// `STRIPE_PRICE_PRO`.
-    pub pro: Option<String>,
-    /// `STRIPE_PRICE_PRO_LEGACY`.
-    pub pro_legacy: Option<String>,
-    /// `STRIPE_PRICE_CRUSADER`.
-    pub crusader: Option<String>,
-    /// `STRIPE_PRICE_SAGE`.
-    pub sage: Option<String>,
-}
-
-impl From<&StripePriceIds> for StripePrices {
-    fn from(ids: &StripePriceIds) -> Self {
-        let owned = |id: Option<&str>| id.map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned);
-        Self {
-            pro: owned(ids.pro),
-            pro_legacy: owned(ids.pro_legacy),
-            crusader: owned(ids.crusader),
-            sage: owned(ids.sage),
-        }
-    }
-}
-
-impl StripePrices {
-    /// The plan a subscription on `price_id` is for. An unknown price is
-    /// `Mortal`. `None` when no plan price is configured at all: then no
-    /// price can be told apart, and callers must not change anyone's plan.
-    #[must_use]
-    pub fn plan_for(&self, price_id: &str) -> Option<Plan> {
-        let configured = [&self.pro, &self.pro_legacy, &self.crusader, &self.sage];
-        if configured.iter().all(|price| price.is_none()) {
-            return None;
-        }
-        let is = |price: &Option<String>| price.as_deref() == Some(price_id);
-        Some(if is(&self.pro) || is(&self.pro_legacy) {
-            Plan::Pro
-        } else if is(&self.crusader) {
-            Plan::Crusader
-        } else if is(&self.sage) {
-            Plan::Sage
-        } else {
-            tracing::warn!(price_id = %price_id, "Unknown Stripe price ID, defaulting to Mortal");
-            Plan::Mortal
-        })
-    }
 }
 
 impl ServiceConfig {
@@ -464,8 +411,7 @@ impl Default for ServiceConfig {
             stripe_test_webhook_secret: None,
             frontend_url: None,
             cors_origins: Vec::new(),
-            stripe_prices: StripePrices::default(),
-            stripe_test_price_pro: None,
+            stripe_plans: crate::settings::STRIPE_PLANS,
             billing_check_origin: None,
             max_body_bytes: 1024 * 1024,
             request_timeout_seconds: 30,
@@ -480,8 +426,7 @@ impl Default for ServiceConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{cors_origins_from_list, validate_frontend_url, StripePrices};
-    use z_billing_core::Plan;
+    use super::{cors_origins_from_list, validate_frontend_url};
 
     #[test]
     fn frontend_url_has_no_fallback_and_never_localhost_with_a_live_key() {
@@ -522,29 +467,5 @@ mod tests {
             cors_origins_from_list(&[" https://a.zero.tech", "*", "https://b.zero.tech/", "http://localhost:3000 ", "bad"]),
             vec!["https://a.zero.tech".to_owned(), "http://localhost:3000".to_owned()]
         );
-    }
-
-    #[test]
-    fn plan_prices_resolve_and_unconfigured_prices_change_no_plan() {
-        let none = StripePrices::default();
-        assert_eq!(none.plan_for("price_pro"), None);
-        assert_eq!(none.plan_for(""), None);
-
-        let prices = StripePrices {
-            pro: Some("price_pro".into()),
-            pro_legacy: Some("price_old".into()),
-            crusader: Some("price_crusader".into()),
-            sage: None,
-        };
-        let cases = [
-            ("price_pro", Plan::Pro),
-            ("price_old", Plan::Pro),
-            ("price_crusader", Plan::Crusader),
-            ("price_other", Plan::Mortal),
-            ("", Plan::Mortal),
-        ];
-        for (price, plan) in cases {
-            assert_eq!(prices.plan_for(price), Some(plan), "{price}");
-        }
     }
 }

@@ -152,6 +152,48 @@ impl StripeClient {
         self.handle_response(response).await
     }
 
+    /// Every active product of the account, each with its `default_price`
+    /// expanded, following Stripe's pagination.
+    pub(crate) async fn list_active_products(&self) -> Result<Vec<serde_json::Value>, StripeError> {
+        // 20 pages of 100 is far beyond any plan catalog; stop rather than loop.
+        const MAX_PAGES: usize = 20;
+        let mut products = Vec::new();
+        let mut starting_after: Option<String> = None;
+        for _ in 0..MAX_PAGES {
+            let mut query = vec![
+                ("active", "true".to_owned()),
+                ("limit", "100".to_owned()),
+                ("expand[]", "data.default_price".to_owned()),
+            ];
+            if let Some(after) = starting_after.take() {
+                query.push(("starting_after", after));
+            }
+            let response = self
+                .client
+                .get(format!("{}/products", self.base_url))
+                .basic_auth(&self.api_key, Option::<&str>::None)
+                .query(&query)
+                .send()
+                .await?;
+            let page: StripeList<serde_json::Value> = self.handle_response(response).await?;
+            starting_after = page
+                .data
+                .last()
+                .and_then(|product| product["id"].as_str())
+                .map(str::to_owned);
+            products.extend(page.data);
+            if !page.has_more {
+                return Ok(products);
+            }
+            if starting_after.is_none() {
+                break;
+            }
+        }
+        Err(StripeError::Configuration(
+            "Stripe kept answering more product pages than expected".into(),
+        ))
+    }
+
     /// Get a customer by ID.
     pub async fn get_customer(&self, customer_id: &str) -> Result<Option<Customer>, StripeError> {
         let response = self

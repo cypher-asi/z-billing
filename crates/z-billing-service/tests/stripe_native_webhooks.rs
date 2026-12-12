@@ -4,26 +4,24 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::sync::Arc;
 use z_billing_core::Plan;
-use z_billing_service::config::StripePrices;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::PgStore;
+#[path = "support/stripe_plans.rs"]
+mod stripe_plans;
 
 fn server(db: &PgPool) -> TestServer {
-    let prices = StripePrices { pro: Some("price_fixture_pro".into()), ..StripePrices::default() };
-    server_with(db, prices)
+    server_with(db, &stripe_plans::pro_only("price_fixture_pro"))
 }
-fn server_with(db: &PgPool, stripe_prices: StripePrices) -> TestServer {
+/// The router with Stripe listing `products` as its plan products.
+fn server_with(db: &PgPool, products: &[Value]) -> TestServer {
     let config = ServiceConfig {
-        stripe_prices,
         stripe_api_key: Some("fixture".into()),
         stripe_webhook_secret: Some("fixture-signature".into()),
         ..Default::default()
     };
-    TestServer::new(create_router(AppState::new(
-        Arc::new(PgStore::new(db.clone())),
-        config,
-    )))
-    .unwrap()
+    let mut state = AppState::new(Arc::new(PgStore::new(db.clone())), config);
+    state.plans = stripe_plans::fixed(products);
+    TestServer::new(create_router(state)).unwrap()
 }
 async fn deliver(app: &TestServer, event: &Value) -> TestResponse {
     let bytes = event.to_string();
@@ -98,7 +96,8 @@ async fn subscription_events_change_no_plan_without_configured_prices(db: PgPool
     let user = seed(&db).await;
     let pro = json!({"plan":"pro","status":"active"});
     sqlx::query("UPDATE accounts SET subscription = $1").bind(&pro).execute(&db).await.unwrap();
-    let app = server_with(&db, StripePrices::default());
+    // Stripe lists no product tagged or named for any plan.
+    let app = server_with(&db, &[]);
     let now = chrono::Utc::now().timestamp();
     let update = json!({"id":"evt_sub","type":"customer.subscription.updated","data":{"object":{"id":"sub_native","customer":"cus_native","status":"active","metadata":{"user_id":user},"current_period_start":now,"current_period_end":now + 86_400,"items":{"data":[{"price":{"id":"price_live_pro"}}]}}}});
     deliver(&app, &update).await.assert_status_ok();

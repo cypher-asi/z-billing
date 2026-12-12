@@ -13,8 +13,14 @@
 //!
 //! Each field names the setting it replaces (the former environment variable);
 //! logs and error messages still use those names. A value marked
-//! `PLACEHOLDER` is unknown: it keeps its feature off (no operator, no price)
-//! until someone with the real value fills it in.
+//! `PLACEHOLDER` is unknown: it keeps its feature off (no operator) until
+//! someone with the real value fills it in.
+//!
+//! No Stripe id is kept here: [`STRIPE_PLANS`] names each plan, and the
+//! service finds the plan's product and price in Stripe itself
+//! ([`crate::stripe::plans`]).
+
+use z_billing_core::Plan;
 
 use crate::service_access::ServiceCaller;
 use crate::sign_in_redirect::RawRedirectSignIn;
@@ -57,11 +63,9 @@ pub struct Settings {
     /// `CORS_ORIGINS`: exact origins allowed cross-origin access. Empty allows
     /// none.
     pub cors_origins: &'static [&'static str],
-    /// Live Stripe price ids of the subscription plans.
-    pub stripe_prices: StripePriceIds,
-    /// `STRIPE_TEST_PRICE_PRO`: the Pro price in the separate Stripe test
-    /// account (docs/operator-stripe-modes.md).
-    pub stripe_test_price_pro: Option<&'static str>,
+    /// The subscription plans and how their Stripe products are found, in
+    /// the live account and in the separate test account alike.
+    pub stripe_plans: &'static [StripePlan],
     /// `BILLING_CHECK_ENABLED` + `BILLING_CHECK_ORIGIN`: the canonical HTTPS
     /// origin of the Stripe test-mode page `/operator/billing-check`. `None`
     /// keeps the page unmounted.
@@ -71,18 +75,38 @@ pub struct Settings {
     pub zos_api_url: Option<&'static str>,
 }
 
-/// Stripe price ids of the subscription plans. `None` is "not configured".
-#[derive(Debug, Clone, Copy, Default)]
-pub struct StripePriceIds {
-    /// `STRIPE_PRICE_PRO`: USD 20.00 monthly Pro.
-    pub pro: Option<&'static str>,
-    /// `STRIPE_PRICE_PRO_LEGACY`: an earlier Pro price still billed.
-    pub pro_legacy: Option<&'static str>,
-    /// `STRIPE_PRICE_CRUSADER`.
-    pub crusader: Option<&'static str>,
-    /// `STRIPE_PRICE_SAGE`.
-    pub sage: Option<&'static str>,
+/// One subscription plan and how zpay finds its product in Stripe.
+///
+/// The product is the active one whose metadata `zpay_plan` is exactly
+/// [`key`](Self::key) (after trimming spaces). When no product carries that
+/// metadata, it is the untagged active product named [`name`](Self::name),
+/// ignoring case. Its price is the product's default price.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StripePlan {
+    /// Value of the product metadata `zpay_plan`; also the plan name callers
+    /// send to `POST /v1/subscriptions/checkout`.
+    pub key: &'static str,
+    /// Product name matched (ignoring case) when no product is tagged.
+    pub name: &'static str,
+    /// The zpay plan a subscription to this product grants.
+    pub plan: Plan,
+    /// Whether checkout offers it. `false` only maps existing subscriptions.
+    pub checkout: bool,
 }
+
+/// The metadata key on a Stripe product that names its zpay plan.
+pub const PLAN_METADATA_KEY: &str = "zpay_plan";
+
+/// The plans zpay sells, agreed with the user (docs/configuration.md, "Stripe
+/// plans"). The live products are tagged `pro` (USD 20 a month), `crusader`
+/// (USD 60) and `sage` (USD 200). `og_pro` is untagged and optional: it
+/// only maps subscriptions on an earlier Pro product, if one exists, to Pro.
+pub const STRIPE_PLANS: &[StripePlan] = &[
+    StripePlan { key: "pro", name: "Pro", plan: Plan::Pro, checkout: true },
+    StripePlan { key: "crusader", name: "Crusader", plan: Plan::Crusader, checkout: true },
+    StripePlan { key: "sage", name: "Z Sage", plan: Plan::Sage, checkout: true },
+    StripePlan { key: "og_pro", name: "OG Pro", plan: Plan::Pro, checkout: false },
+];
 
 /// Nothing set: the redirect sign-in is off.
 const REDIRECT_SIGN_IN_OFF: RawRedirectSignIn<'static> = RawRedirectSignIn {
@@ -133,16 +157,8 @@ pub const PRODUCTION: Settings = Settings {
     // The operator console is same-origin; no browser app on another origin
     // is allowed.
     cors_origins: &[],
-    // PLACEHOLDER: the live Stripe price ids. With none set, subscription
-    // checkout answers an error and subscription webhooks change no plan.
-    stripe_prices: StripePriceIds {
-        pro: None,
-        pro_legacy: None,
-        crusader: None,
-        sage: None,
-    },
-    // PLACEHOLDER: the Pro price of the separate Stripe test account.
-    stripe_test_price_pro: None,
+    // Products and prices are looked up in Stripe; see `STRIPE_PLANS`.
+    stripe_plans: STRIPE_PLANS,
     // The test-mode billing check is not offered in production.
     billing_check_origin: None,
     zos_api_url: Some("https://zosapi.zero.tech"),
@@ -169,7 +185,8 @@ pub const fn active() -> &'static Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, AURA_GATEWAY, LOCAL, PRODUCTION, ZAUTH_REDIRECT_SIGN_IN};
+    use super::{Settings, AURA_GATEWAY, LOCAL, PRODUCTION, STRIPE_PLANS, ZAUTH_REDIRECT_SIGN_IN};
+    use z_billing_core::Plan;
     use crate::config::{is_exact_origin, ServiceConfig};
     use crate::operator_access::OperatorGrants;
     use crate::service_access::ServiceCallers;
@@ -215,6 +232,26 @@ mod tests {
             settings.cors_origins.len(),
             "{name}: cors_origins"
         );
+    }
+
+    /// The metadata values the user set on the live products. Changing one
+    /// silently unmaps a plan, so it is pinned here.
+    #[test]
+    fn stripe_plans_match_the_agreed_metadata() {
+        let plans: Vec<_> = STRIPE_PLANS
+            .iter()
+            .map(|p| (p.key, p.name, p.plan.clone(), p.checkout))
+            .collect();
+        assert_eq!(
+            plans,
+            [
+                ("pro", "Pro", Plan::Pro, true),
+                ("crusader", "Crusader", Plan::Crusader, true),
+                ("sage", "Z Sage", Plan::Sage, true),
+                ("og_pro", "OG Pro", Plan::Pro, false),
+            ]
+        );
+        assert_eq!(PRODUCTION.stripe_plans, STRIPE_PLANS);
     }
 
     #[test]

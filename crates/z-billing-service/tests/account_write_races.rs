@@ -25,10 +25,11 @@ use tower::Service;
 use z_billing_core::{Account, CreditTransaction, UsageEvent, UsageMetric, UsageSource, UserId};
 use z_billing_service::handlers::credits::{try_daily_grant, try_monthly_allowance};
 use z_billing_service::handlers::subscriptions::save_stripe_customer;
-use z_billing_service::config::StripePrices;
 use z_billing_service::service_access::{ServiceCaller, ServiceCallers};
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::{postgres::conn, PgStore};
+#[path = "support/stripe_plans.rs"]
+mod stripe_plans;
 
 #[path = "support/zauth.rs"]
 mod zauth;
@@ -269,10 +270,11 @@ fn server_with(db: &PgPool, with_stripe: bool, base: ServiceConfig) -> Router {
         auth_cookie_secret: Some(JWT_SECRET.into()),
         stripe_api_key: with_stripe.then(|| "fixture".into()),
         stripe_webhook_secret: with_stripe.then(|| WEBHOOK_SECRET.into()),
-        stripe_prices: StripePrices { pro: Some("price_fixture_pro".into()), ..StripePrices::default() },
         ..base
     };
-    create_router(AppState::new(Arc::new(PgStore::new(db.clone())), config))
+    let mut state = AppState::new(Arc::new(PgStore::new(db.clone())), config);
+    state.plans = stripe_plans::fixed(&stripe_plans::pro_only("price_fixture_pro"));
+    create_router(state)
 }
 
 /// POST `body` to `path` with one extra header and return the status and JSON reply.

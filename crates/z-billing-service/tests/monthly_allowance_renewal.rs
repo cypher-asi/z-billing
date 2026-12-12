@@ -7,25 +7,23 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::sync::Arc;
 use z_billing_core::{Account, Plan, Subscription, SubscriptionStatus, UserId};
-use z_billing_service::config::StripePrices;
 use z_billing_service::handlers::credits::try_monthly_allowance;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::{postgres::conn, PgStore};
+#[path = "support/stripe_plans.rs"]
+mod stripe_plans;
 
 const PRICE: &str = "price_renewal_pro";
 
 fn server(db: &PgPool) -> TestServer {
     let config = ServiceConfig {
-        stripe_prices: StripePrices { pro: Some(PRICE.into()), ..StripePrices::default() },
         stripe_api_key: Some("fixture".into()),
         stripe_webhook_secret: Some("fixture-signature".into()),
         ..Default::default()
     };
-    TestServer::new(create_router(AppState::new(
-        Arc::new(PgStore::new(db.clone())),
-        config,
-    )))
-    .unwrap()
+    let mut state = AppState::new(Arc::new(PgStore::new(db.clone())), config);
+    state.plans = stripe_plans::fixed(&stripe_plans::pro_only(PRICE));
+    TestServer::new(create_router(state)).unwrap()
 }
 
 async fn deliver(app: &TestServer, event: &Value) -> TestResponse {
