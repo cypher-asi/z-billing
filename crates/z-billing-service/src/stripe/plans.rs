@@ -306,7 +306,7 @@ impl PlanMap {
     }
 
     /// Log the mapping, and each plan checkout cannot sell as an error. An
-    /// unresolved plan that checkout does not offer (`legacy_pro`) is only
+    /// unresolved plan that checkout does not offer (`og_pro`) is only
     /// a debug line: it is optional.
     fn log(&self, account: &str) {
         tracing::info!(

@@ -542,7 +542,7 @@ async fn live_actions_open_stripe_hosted_pages_for_the_operators_account() {
         "pro -> prod_pro \"Pro\" (by metadata), price price_pro",
         "crusader -> prod_crusader \"Crusader\" (by metadata), price price_crusader_60",
         "sage -> prod_UOyJaHPI7slHWV \"Z Sage\" (by metadata), price price_sage_200",
-        "legacy_pro -> no product (optional",
+        "og_pro -> no product (optional",
     ] {
         assert!(evidence.contains(mapped), "{mapped} not in {evidence}");
     }
