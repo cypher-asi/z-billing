@@ -11,7 +11,9 @@ handlers/operator_session.rs, handlers/operator_sign_in.rs,
 handlers/stripe_test.rs). Routers that are mounted only
 when a runtime gate passes (an early `return Router::new()`) are counted:
 they are ingress whenever the gate is configured. `#[cfg(test)]` modules
-are skipped, so test-only routers are not ingress.
+are skipped, so test-only routers are not ingress. A route path may be a
+string literal or a `&str` constant, bare or through a module path
+(`checkout_pages::PORTAL_RETURN_PATH`).
 
 Then verifies that every declared METHOD /path is listed in some
 workflow's `routes`, that no cataloged route is stale, and that every
@@ -146,16 +148,51 @@ def strip_comments(text):
     return "".join(out)
 
 
-def string_literal(expr, source=None):
+CONST_RE = r"\bconst\s+{}\s*:\s*&(?:'static\s+)?str\s*=\s*(\"[^\"\\]*\")\s*;"
+
+
+def string_literal(expr, source=None, project=None):
+    """The path a string literal or a `&str` constant names.
+
+    A bare constant is looked up in `source`; a path such as
+    `checkout_pages::PORTAL_RETURN_PATH` in the module it names, resolved
+    through `project` (crate::, super::, self:: or a module `source` imports
+    with `use`)."""
     expr = expr.strip()
-    if source is not None and re.fullmatch(IDENT, expr):
-        const = re.search(r"\bconst\s+" + expr + r"\s*:\s*&(?:'static\s+)?str\s*=\s*(\"[^\"\\]*\")\s*;", source.text)
-        if const:
-            expr = const.group(1)
+    path = r"(?:" + IDENT + r"::)*" + IDENT
+    if source is not None and re.fullmatch(path, expr):
+        segments = expr.split("::")
+        name = segments[-1]
+        if len(segments) == 1:
+            files = [source]
+        elif project is not None:
+            files = [project.source(f) for f in project.files_for(segments[:-1], source.path)]
+        else:
+            files = []
+        for f in files:
+            const = re.search(CONST_RE.format(re.escape(name)), f.text)
+            if const:
+                expr = const.group(1)
+                break
     m = re.fullmatch(r'"([^"\\]*)"', expr)
     if not m:
         raise ParseError(f"expected a plain string literal path, got {expr[:60]!r}")
     return m.group(1)
+
+
+def use_paths(text):
+    """Map each name a file imports with `use` to its full path."""
+    found = {}
+    for m in re.finditer(r"\buse\s+([^;]+);", text):
+        decl = re.sub(r"\s*(::|[{},])\s*", r"\1", re.sub(r"\s+", " ", m.group(1)).strip())
+        brace = re.fullmatch(r"(.*)::\{(.*)\}", decl)
+        items = [brace.group(1) + "::" + item for item in brace.group(2).split(",") if item] if brace else [decl]
+        for item in items:
+            alias = re.fullmatch(r"(.*) as (" + IDENT + r")", item)
+            full, short = (alias.group(1), alias.group(2)) if alias else (item, item.split("::")[-1])
+            if "{" not in full and short not in ("self", "*"):
+                found[short] = full
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -222,23 +259,28 @@ class Project:
                     files.append(child)
         return files
 
+    def files_for(self, module, current):
+        """Candidate files for module path segments used in file `current`."""
+        module = list(module)
+        if module[0] == "crate":
+            module = module[1:]
+        elif module[0] in ("super", "self"):
+            rel = current.relative_to(self.src).with_suffix("")
+            anchor = list(rel.parts[:-1]) if rel.name != "mod" else list(rel.parts[:-2])
+            if module[0] == "self":
+                anchor = list(rel.parts) if rel.name != "mod" else list(rel.parts[:-1])
+            module = anchor + module[1:]
+        else:
+            imported = use_paths(self.source(current).text).get(module[0], "")
+            if imported.startswith("crate::"):
+                module = imported.split("::")[1:] + module[1:]
+        return self.module_files("::".join(module))
+
     def resolve_fn(self, call_path, current):
         """Return (body, offset, file) for a function referenced from file `current`."""
         segments = [s for s in call_path.split("::") if s]
         name = segments[-1]
-        if len(segments) == 1:
-            files = [current]
-        else:
-            module = segments[:-1]
-            if module[0] == "crate":
-                module = module[1:]
-            elif module[0] in ("super", "self"):
-                rel = current.relative_to(self.src).with_suffix("")
-                anchor = list(rel.parts[:-1]) if rel.name != "mod" else list(rel.parts[:-2])
-                if module[0] == "self":
-                    anchor = list(rel.parts) if rel.name != "mod" else list(rel.parts[:-1])
-                module = anchor + module[1:]
-            files = self.module_files("::".join(module))
+        files = [current] if len(segments) == 1 else self.files_for(segments[:-1], current)
         for f in files:
             fns = self.source(f).functions()
             if name in fns:
@@ -349,13 +391,13 @@ class Evaluator:
             abs_offset = base_offset + args_offset
             if name == "route":
                 path_expr, method_expr = split_args(args, 2)
-                path = string_literal(path_expr, self.project.source(file))
+                path = string_literal(path_expr, self.project.source(file), self.project)
                 self.project.reached_sites.add((file, abs_offset))
                 for method in self.method_router(method_expr, file):
                     add(routes, (method, path), conditional)
             elif name == "nest":
                 prefix_expr, inner = split_args(args, 2)
-                prefix = string_literal(prefix_expr, self.project.source(file))
+                prefix = string_literal(prefix_expr, self.project.source(file), self.project)
                 inner_offset = abs_offset + args.index(inner)
                 for (method, path), cond in self.router(inner, file, inner_offset, lets, conditional, depth + 1).items():
                     add(routes, (method, prefix if path == "/" else prefix.rstrip("/") + path), cond)
