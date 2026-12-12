@@ -1,13 +1,23 @@
-//! Service configuration.
+//! Service configuration: the non-secret settings in code
+//! ([`crate::settings`]) plus secrets from the environment.
+//!
+//! Only secrets are environment variables: `DATABASE_URL`, `ZPAY_API_KEY`
+//! (deprecated `SERVICE_API_KEY`), `STRIPE_API_KEY`, `STRIPE_WEBHOOK_SECRET`,
+//! `STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`,
+//! `PAYMENTS_INTERNAL_TOKEN`, `INTERNAL_SERVICE_TOKEN`,
+//! `ZOS_API_INTERNAL_TOKEN`, `ADMIN_API_KEY`, `AUTH_COOKIE_SECRET`,
+//! `MIXPANEL_PROJECT_TOKEN`, `ANTHROPIC_ADMIN_API_KEY` and the Lago
+//! credentials.
 
 use serde::Deserialize;
 use std::path::Path;
-use z_billing_core::PricingConfig;
+use z_billing_core::{Plan, PricingConfig};
 
 use crate::operator_access::OperatorGrants;
+use crate::settings::{Settings, StripePriceIds};
 use crate::sign_in_redirect::RedirectSignInConfig;
 
-/// Service configuration loaded from environment variables.
+/// Service configuration: settings from code, secrets from the environment.
 #[derive(Debug, Clone)]
 pub struct ServiceConfig {
     /// Address to listen on (default: "0.0.0.0:8080").
@@ -77,6 +87,16 @@ pub struct ServiceConfig {
     /// (the default) allows no cross-origin access.
     pub cors_origins: Vec<String>,
 
+    /// Live Stripe price ids of the subscription plans (`STRIPE_PRICE_*`).
+    pub stripe_prices: StripePrices,
+
+    /// Pro price of the separate Stripe test account (`STRIPE_TEST_PRICE_PRO`).
+    pub stripe_test_price_pro: Option<String>,
+
+    /// Canonical HTTPS origin of `/operator/billing-check`; `None` leaves the
+    /// page unmounted (`BILLING_CHECK_ENABLED` / `BILLING_CHECK_ORIGIN`).
+    pub billing_check_origin: Option<String>,
+
     /// Maximum request body size in bytes.
     pub max_body_bytes: usize,
 
@@ -122,7 +142,8 @@ struct StripeSecrets {
 }
 
 impl ServiceConfig {
-    /// Load configuration from environment variables and secrets files.
+    /// The settings of this build ([`crate::settings::active`]) plus secrets
+    /// from the environment and secrets files.
     #[must_use]
     pub fn from_env() -> Self {
         // Try to load Lago secrets from file first, then fall back to env vars
@@ -134,63 +155,113 @@ impl ServiceConfig {
         let live_stripe = stripe_api_key.as_deref().is_some_and(is_live_stripe_key);
 
         Self {
-            listen_addr: std::env::var("LISTEN_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
-            database_url: std::env::var("DATABASE_URL").ok().filter(|s| !s.is_empty()),
-            auth_base_url: std::env::var("AUTH_BASE_URL")
-                .unwrap_or_else(|_| "https://zid.zero.tech".into()),
-            auth_audience: std::env::var("AUTH_AUDIENCE").unwrap_or_else(|_| "z-billing".into()),
-            auth_issuer: std::env::var("AUTH_ISSUER").ok().filter(|s| !s.is_empty()),
-            operator_grants: OperatorGrants::from_env_value(
-                std::env::var("OPERATOR_IDENTITY_IDS").ok().as_deref(),
-            ),
-            zero_sign_in_redirect: RedirectSignInConfig::from_env(&auth_base_url_from_env()),
-            auth_cookie_secret: std::env::var("AUTH_COOKIE_SECRET")
-                .ok()
-                .filter(|s| !s.is_empty()),
+            database_url: secret("DATABASE_URL"),
+            auth_cookie_secret: secret("AUTH_COOKIE_SECRET"),
             service_api_key: first_non_empty(
                 std::env::var("ZPAY_API_KEY").ok(),
                 std::env::var("SERVICE_API_KEY").ok(),
             ),
-            payments_internal_token: std::env::var("PAYMENTS_INTERNAL_TOKEN").ok().filter(|s| !s.is_empty()).or_else(|| std::env::var("INTERNAL_SERVICE_TOKEN").ok().filter(|s| !s.is_empty())),
-            admin_api_key: std::env::var("ADMIN_API_KEY").ok().filter(|s| !s.is_empty()),
+            payments_internal_token: secret("PAYMENTS_INTERNAL_TOKEN")
+                .or_else(|| secret("INTERNAL_SERVICE_TOKEN")),
+            admin_api_key: secret("ADMIN_API_KEY"),
             lago_api_url,
             lago_api_key,
             lago_webhook_secret,
             lago_organization_id,
             stripe_api_key,
             stripe_webhook_secret,
-            stripe_test_api_key: std::env::var("STRIPE_TEST_API_KEY")
-                .ok()
+            stripe_test_api_key: secret("STRIPE_TEST_API_KEY").filter(|s| !s.trim().is_empty()),
+            stripe_test_webhook_secret: secret("STRIPE_TEST_WEBHOOK_SECRET")
                 .filter(|s| !s.trim().is_empty()),
-            stripe_test_webhook_secret: std::env::var("STRIPE_TEST_WEBHOOK_SECRET")
-                .ok()
-                .filter(|s| !s.trim().is_empty()),
-            frontend_url: frontend_url_from_env(
-                std::env::var("FRONTEND_URL").ok().as_deref(),
-                live_stripe,
-            ),
-            cors_origins: cors_origins_from_env(std::env::var("CORS_ORIGINS").ok().as_deref()),
-            max_body_bytes: std::env::var("MAX_BODY_BYTES")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(1024 * 1024), // 1MB
-            request_timeout_seconds: std::env::var("REQUEST_TIMEOUT_SECONDS")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(30),
-            pricing: PricingConfig::default(),
-            zos_api_url: std::env::var("ZOS_API_URL").ok().filter(|s| !s.is_empty()),
-            zos_api_internal_token: std::env::var("ZOS_API_INTERNAL_TOKEN")
-                .ok()
-                .filter(|s| !s.is_empty())
-                .or_else(|| std::env::var("INTERNAL_SERVICE_TOKEN").ok().filter(|s| !s.is_empty())),
-            mixpanel_token: std::env::var("MIXPANEL_PROJECT_TOKEN")
-                .ok()
-                .filter(|s| !s.is_empty()),
-            anthropic_admin_api_key: std::env::var("ANTHROPIC_ADMIN_API_KEY")
-                .ok()
-                .filter(|s| !s.is_empty()),
+            zos_api_internal_token: secret("ZOS_API_INTERNAL_TOKEN")
+                .or_else(|| secret("INTERNAL_SERVICE_TOKEN")),
+            mixpanel_token: secret("MIXPANEL_PROJECT_TOKEN"),
+            anthropic_admin_api_key: secret("ANTHROPIC_ADMIN_API_KEY"),
+            ..Self::from_settings(crate::settings::active(), live_stripe)
         }
+    }
+
+    /// A configuration with `settings` and no secrets. `live_stripe` says
+    /// whether the Stripe key will be live, which refuses a loopback
+    /// `FRONTEND_URL`. Invalid settings are logged by name and switch their
+    /// feature off.
+    #[must_use]
+    pub fn from_settings(settings: &Settings, live_stripe: bool) -> Self {
+        Self {
+            listen_addr: settings.listen_addr.to_owned(),
+            auth_base_url: settings.auth_base_url.to_owned(),
+            auth_audience: settings.auth_audience.to_owned(),
+            auth_issuer: settings.auth_issuer.map(str::to_owned),
+            operator_grants: OperatorGrants::from_ids(settings.operator_identity_ids),
+            zero_sign_in_redirect: RedirectSignInConfig::configured(
+                &settings.zero_sign_in_redirect,
+                settings.auth_base_url,
+            ),
+            frontend_url: validate_frontend_url(settings.frontend_url, live_stripe),
+            cors_origins: cors_origins_from_list(settings.cors_origins),
+            stripe_prices: StripePrices::from(&settings.stripe_prices),
+            stripe_test_price_pro: settings.stripe_test_price_pro.map(str::to_owned),
+            billing_check_origin: settings.billing_check_origin.map(str::to_owned),
+            max_body_bytes: settings.max_body_bytes,
+            request_timeout_seconds: settings.request_timeout_seconds,
+            zos_api_url: settings.zos_api_url.map(str::to_owned),
+            ..Self::default()
+        }
+    }
+}
+
+/// A secret from the environment; empty counts as unset.
+fn secret(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// Live Stripe price ids of the subscription plans. `None` is "not
+/// configured".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StripePrices {
+    /// `STRIPE_PRICE_PRO`.
+    pub pro: Option<String>,
+    /// `STRIPE_PRICE_PRO_LEGACY`.
+    pub pro_legacy: Option<String>,
+    /// `STRIPE_PRICE_CRUSADER`.
+    pub crusader: Option<String>,
+    /// `STRIPE_PRICE_SAGE`.
+    pub sage: Option<String>,
+}
+
+impl From<&StripePriceIds> for StripePrices {
+    fn from(ids: &StripePriceIds) -> Self {
+        let owned = |id: Option<&str>| id.map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned);
+        Self {
+            pro: owned(ids.pro),
+            pro_legacy: owned(ids.pro_legacy),
+            crusader: owned(ids.crusader),
+            sage: owned(ids.sage),
+        }
+    }
+}
+
+impl StripePrices {
+    /// The plan a subscription on `price_id` is for. An unknown price is
+    /// `Mortal`. `None` when no plan price is configured at all: then no
+    /// price can be told apart, and callers must not change anyone's plan.
+    #[must_use]
+    pub fn plan_for(&self, price_id: &str) -> Option<Plan> {
+        let configured = [&self.pro, &self.pro_legacy, &self.crusader, &self.sage];
+        if configured.iter().all(|price| price.is_none()) {
+            return None;
+        }
+        let is = |price: &Option<String>| price.as_deref() == Some(price_id);
+        Some(if is(&self.pro) || is(&self.pro_legacy) {
+            Plan::Pro
+        } else if is(&self.crusader) {
+            Plan::Crusader
+        } else if is(&self.sage) {
+            Plan::Sage
+        } else {
+            tracing::warn!(price_id = %price_id, "Unknown Stripe price ID, defaulting to Mortal");
+            Plan::Mortal
+        })
     }
 }
 
@@ -220,10 +291,10 @@ fn is_loopback_host(host: &str) -> bool {
 /// Validate `FRONTEND_URL`. It must be an absolute `https` URL (plain `http`
 /// only for a loopback host), with no user info, query or fragment. A
 /// loopback URL is refused when the Stripe key is live, so production never
-/// returns customers to localhost. Problems are logged by variable name;
+/// returns customers to localhost. Problems are logged by setting name;
 /// there is no fallback address.
 #[must_use]
-pub fn frontend_url_from_env(raw: Option<&str>, live_stripe: bool) -> Option<String> {
+pub fn validate_frontend_url(raw: Option<&str>, live_stripe: bool) -> Option<String> {
     let Some(raw) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
         tracing::warn!("FRONTEND_URL is not set; checkout and portal routes answer 503 until it is");
         return None;
@@ -256,17 +327,14 @@ pub fn frontend_url_from_env(raw: Option<&str>, live_stripe: bool) -> Option<Str
     Some(url.as_str().trim_end_matches('/').to_owned())
 }
 
-/// Parse `CORS_ORIGINS`: a comma-separated list of exact origins
-/// (`https://host[:port]`). Unset or empty allows no cross-origin access.
-/// `*` and anything that is not an exact origin are dropped and logged.
+/// Check the `CORS_ORIGINS` setting: exact origins (`https://host[:port]`).
+/// Empty allows no cross-origin access. `*` and anything that is not an
+/// exact origin are dropped and logged.
 #[must_use]
-pub fn cors_origins_from_env(raw: Option<&str>) -> Vec<String> {
-    let Some(raw) = raw.filter(|v| !v.trim().is_empty()) else {
-        tracing::warn!("CORS_ORIGINS is not set; no cross-origin access is allowed");
-        return Vec::new();
-    };
-    raw.split(',')
-        .map(str::trim)
+pub fn cors_origins_from_list(origins: &[&str]) -> Vec<String> {
+    origins
+        .iter()
+        .map(|entry| entry.trim())
         .filter(|entry| !entry.is_empty())
         .filter_map(|entry| {
             if is_exact_origin(entry) {
@@ -286,11 +354,6 @@ pub fn is_exact_origin(value: &str) -> bool {
         matches!(url.scheme(), "https" | "http")
             && url.origin().ascii_serialization() == value
     })
-}
-
-/// `AUTH_BASE_URL`, or zauth's default issuer when unset.
-fn auth_base_url_from_env() -> String {
-    std::env::var("AUTH_BASE_URL").unwrap_or_else(|_| "https://zid.zero.tech".into())
 }
 
 /// Return the preferred value, or the fallback when the preferred one is
@@ -410,6 +473,9 @@ impl Default for ServiceConfig {
             stripe_test_webhook_secret: None,
             frontend_url: None,
             cors_origins: Vec::new(),
+            stripe_prices: StripePrices::default(),
+            stripe_test_price_pro: None,
+            billing_check_origin: None,
             max_body_bytes: 1024 * 1024,
             request_timeout_seconds: 30,
             pricing: PricingConfig::default(),
@@ -423,22 +489,23 @@ impl Default for ServiceConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{cors_origins_from_env, first_non_empty, frontend_url_from_env};
+    use super::{cors_origins_from_list, first_non_empty, validate_frontend_url, StripePrices};
+    use z_billing_core::Plan;
 
     #[test]
     fn frontend_url_has_no_fallback_and_never_localhost_with_a_live_key() {
-        assert_eq!(frontend_url_from_env(None, false), None);
-        assert_eq!(frontend_url_from_env(Some("  "), true), None);
+        assert_eq!(validate_frontend_url(None, false), None);
+        assert_eq!(validate_frontend_url(Some("  "), true), None);
         assert_eq!(
-            frontend_url_from_env(Some("https://app.zero.tech/"), true).as_deref(),
+            validate_frontend_url(Some("https://app.zero.tech/"), true).as_deref(),
             Some("https://app.zero.tech")
         );
         assert_eq!(
-            frontend_url_from_env(Some("https://zero.tech/billing"), true).as_deref(),
+            validate_frontend_url(Some("https://zero.tech/billing"), true).as_deref(),
             Some("https://zero.tech/billing")
         );
         assert_eq!(
-            frontend_url_from_env(Some("http://localhost:3000"), false).as_deref(),
+            validate_frontend_url(Some("http://localhost:3000"), false).as_deref(),
             Some("http://localhost:3000")
         );
         for (raw, live) in [
@@ -451,17 +518,17 @@ mod tests {
             ("https://app.zero.tech/#x", false),
             ("javascript:alert(1)", false),
         ] {
-            assert_eq!(frontend_url_from_env(Some(raw), live), None, "{raw}");
+            assert_eq!(validate_frontend_url(Some(raw), live), None, "{raw}");
         }
     }
 
     #[test]
     fn cors_origins_are_exact_and_closed_by_default() {
-        assert!(cors_origins_from_env(None).is_empty());
-        assert!(cors_origins_from_env(Some("")).is_empty());
-        assert!(cors_origins_from_env(Some("*")).is_empty());
+        assert!(cors_origins_from_list(&[]).is_empty());
+        assert!(cors_origins_from_list(&[""]).is_empty());
+        assert!(cors_origins_from_list(&["*"]).is_empty());
         assert_eq!(
-            cors_origins_from_env(Some(" https://a.zero.tech, *, https://b.zero.tech/, http://localhost:3000 ,bad")),
+            cors_origins_from_list(&[" https://a.zero.tech", "*", "https://b.zero.tech/", "http://localhost:3000 ", "bad"]),
             vec!["https://a.zero.tech".to_owned(), "http://localhost:3000".to_owned()]
         );
     }
@@ -486,6 +553,30 @@ mod tests {
                 expected,
                 "preferred {preferred:?}, fallback {fallback:?}"
             );
+        }
+    }
+
+    #[test]
+    fn plan_prices_resolve_and_unconfigured_prices_change_no_plan() {
+        let none = StripePrices::default();
+        assert_eq!(none.plan_for("price_pro"), None);
+        assert_eq!(none.plan_for(""), None);
+
+        let prices = StripePrices {
+            pro: Some("price_pro".into()),
+            pro_legacy: Some("price_old".into()),
+            crusader: Some("price_crusader".into()),
+            sage: None,
+        };
+        let cases = [
+            ("price_pro", Plan::Pro),
+            ("price_old", Plan::Pro),
+            ("price_crusader", Plan::Crusader),
+            ("price_other", Plan::Mortal),
+            ("", Plan::Mortal),
+        ];
+        for (price, plan) in cases {
+            assert_eq!(prices.plan_for(price), Some(plan), "{price}");
         }
     }
 }

@@ -12,6 +12,7 @@ use z_billing_core::{AccountPatch, CreditTransaction, Plan, Subscription, Subscr
 
 use crate::crypto::{constant_time_eq, hmac_sha256_hex};
 use crate::error::ApiError;
+use crate::config::StripePrices;
 use crate::state::AppState;
 
 /// Stripe webhook payload (simplified).
@@ -124,14 +125,16 @@ pub async fn stripe_webhook(
             handle_payment_succeeded(&webhook.data.object).await?;
         }
         "customer.subscription.created" | "customer.subscription.updated" => {
-            handle_subscription_update(&mut ledger, &mut notices, &webhook.data.object, event_type)
+            let prices = &state.config.stripe_prices;
+            handle_subscription_update(&mut ledger, &mut notices, prices, &webhook.data.object, event_type)
                 .await?;
         }
         "customer.subscription.deleted" => {
             handle_subscription_deleted(&mut ledger, &mut notices, &webhook.data.object).await?;
         }
         "invoice.paid" => {
-            handle_invoice_paid(&mut ledger, &mut notices, &webhook.data.object).await?;
+            let prices = &state.config.stripe_prices;
+            handle_invoice_paid(&mut ledger, &mut notices, prices, &webhook.data.object).await?;
         }
         "invoice.payment_failed" => {
             handle_payment_failed(&mut ledger, &mut notices, &webhook.data.object).await?;
@@ -405,25 +408,6 @@ async fn handle_payment_succeeded(data: &serde_json::Value) -> Result<(), ApiErr
     Ok(())
 }
 
-/// Resolve a Plan from a Stripe price ID by checking env vars.
-fn plan_from_stripe_price_id(price_id: &str) -> Plan {
-    let pro_price = std::env::var("STRIPE_PRICE_PRO").unwrap_or_default();
-    let pro_legacy = std::env::var("STRIPE_PRICE_PRO_LEGACY").unwrap_or_default();
-    let crusader_price = std::env::var("STRIPE_PRICE_CRUSADER").unwrap_or_default();
-    let sage_price = std::env::var("STRIPE_PRICE_SAGE").unwrap_or_default();
-
-    if price_id == pro_price || price_id == pro_legacy {
-        Plan::Pro
-    } else if price_id == crusader_price {
-        Plan::Crusader
-    } else if price_id == sage_price {
-        Plan::Sage
-    } else {
-        tracing::warn!(price_id = %price_id, "Unknown Stripe price ID, defaulting to Mortal");
-        Plan::Mortal
-    }
-}
-
 /// Resolve the active plan for an invoice from its line items, using the
 /// supplied resolver to map a price ID to a `Plan`.
 ///
@@ -437,10 +421,10 @@ fn plan_from_stripe_price_id(price_id: &str) -> Plan {
 /// `invoice.paid` arrives.
 fn plan_from_invoice_lines_with_resolver<F>(data: &serde_json::Value, resolver: F) -> Option<Plan>
 where
-    F: Fn(&str) -> Plan,
+    F: Fn(&str) -> Option<Plan>,
 {
     let (_, price_id) = plan_line(data)?;
-    Some(resolver(price_id))
+    resolver(price_id)
 }
 
 /// The invoice line that pays for the plan, with its price ID: the line with
@@ -486,9 +470,10 @@ fn renewal_credits(plan_credits: i64, already_granted: i64) -> i64 {
     (plan_credits - already_granted).max(0)
 }
 
-/// Resolve the active plan for an invoice using env-configured Stripe price IDs.
-fn plan_from_invoice_lines(data: &serde_json::Value) -> Option<Plan> {
-    plan_from_invoice_lines_with_resolver(data, plan_from_stripe_price_id)
+/// Resolve the active plan for an invoice using the configured Stripe price
+/// IDs (`STRIPE_PRICE_*` settings). `None` when no plan price is configured.
+fn plan_from_invoice_lines(prices: &StripePrices, data: &serde_json::Value) -> Option<Plan> {
+    plan_from_invoice_lines_with_resolver(data, |price_id| prices.plan_for(price_id))
 }
 
 /// Extract user ID from a Stripe subscription or invoice object.
@@ -533,6 +518,7 @@ async fn extract_user_id(
 async fn handle_subscription_update(
     ledger: &mut Ledger<'_>,
     notices: &mut Vec<Notice>,
+    prices: &StripePrices,
     data: &serde_json::Value,
     event_type: &str,
 ) -> Result<(), ApiError> {
@@ -564,7 +550,15 @@ async fn handle_subscription_update(
         .and_then(|p| p.get("id"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let plan = plan_from_stripe_price_id(price_id);
+    let Some(plan) = prices.plan_for(price_id) else {
+        // Without configured prices every plan would read as Mortal and
+        // downgrade paying subscribers; leave the account as it is.
+        tracing::error!(
+            subscription_id = %subscription_id,
+            "No STRIPE_PRICE_* setting is configured; subscription update left unapplied"
+        );
+        return Ok(());
+    };
 
     // Parse billing period
     let period_start = data
@@ -790,6 +784,7 @@ fn prorated_upgrade_credits(
 async fn handle_invoice_paid(
     ledger: &mut Ledger<'_>,
     notices: &mut Vec<Notice>,
+    prices: &StripePrices,
     data: &serde_json::Value,
 ) -> Result<(), ApiError> {
     // Only process subscription invoices
@@ -818,7 +813,7 @@ async fn handle_invoice_paid(
     // invoice (rather than account.subscription) keeps this handler correct
     // even if customer.subscription.updated has not yet been persisted for the
     // same billing event.
-    let Some(plan) = plan_from_invoice_lines(data) else {
+    let Some(plan) = plan_from_invoice_lines(prices, data) else {
         tracing::warn!(
             user_id = %user_id,
             subscription_id = %subscription_id,
@@ -1413,13 +1408,13 @@ mod tests {
 
     // ----- plan_from_invoice_lines_with_resolver -----
 
-    fn test_resolver(price_id: &str) -> Plan {
-        match price_id {
+    fn test_resolver(price_id: &str) -> Option<Plan> {
+        Some(match price_id {
             "price_pro" => Plan::Pro,
             "price_crusader" => Plan::Crusader,
             "price_sage" => Plan::Sage,
             _ => Plan::Mortal,
-        }
+        })
     }
 
     #[test]

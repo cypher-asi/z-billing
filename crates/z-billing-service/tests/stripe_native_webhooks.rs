@@ -4,11 +4,13 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::sync::Arc;
 use z_billing_core::Plan;
+use z_billing_service::config::StripePrices;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::PgStore;
 
 fn server(db: &PgPool) -> TestServer {
     let config = ServiceConfig {
+        stripe_prices: StripePrices { pro: Some("price_fixture_pro".into()), ..StripePrices::default() },
         stripe_api_key: Some("fixture".into()),
         stripe_webhook_secret: Some("fixture-signature".into()),
         ..Default::default()
@@ -52,7 +54,6 @@ async fn duplicate(app: &TestServer, event: &Value) {
 #[sqlx::test(migrations = "../z-billing-store/migrations")]
 #[ignore = "requires disposable PostgreSQL"]
 async fn invoice_paid_grants_credits_exactly_once(db: PgPool) {
-    std::env::set_var("STRIPE_PRICE_PRO", "price_fixture_pro");
     seed(&db).await;
     let app = server(&db);
     let event = json!({"id":"evt_native","type":"invoice.paid","data":{"object":{"customer":"cus_native","subscription":"sub_native","billing_reason":"subscription_cycle","amount_paid":100,"lines":{"data":[{"amount":100,"price":{"id":"price_fixture_pro"}}]}}}});
