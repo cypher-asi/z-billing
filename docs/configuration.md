@@ -215,9 +215,10 @@ holds is its own signing key for zauth, not anything zpay knows.
 
 **What zauth supports today** (checked at zauth `07a7dc6`): a non-person can
 already hold a zauth session through the **machine-key login**. An identity
-with an enrolled Ed25519 machine key calls
-`GET /v1/auth/challenge?machine_id=<uuid>`, signs the returned challenge with
-the machine key and sends `POST /v1/auth/login/machine`
+with an enrolled zid machine key (ML-DSA-87, zid 0.9; not Ed25519) calls
+`GET /v1/auth/challenge?machine_id=<uuid>`, signs the returned challenge's
+canonical 130-byte form with the machine key under the signing context
+`(Machine, "zauth-machine-challenge")` and sends `POST /v1/auth/login/machine`
 `{"challenge_id", "machine_id", "signature"}` (hex signature). The answer has
 an EdDSA `access_token` (900 s, with every claim zpay checks), a
 `refresh_token` for `POST /v1/auth/refresh`, and the `session_id`. No shared
@@ -235,8 +236,10 @@ tokens for other services.
 **What zauth has to add** (in the zauth repo, not here):
 
 1. **A service caller for aura-gateway.** A zid identity that belongs to the
-   aura-gateway service (not a person), with one enrolled Ed25519 machine key
-   whose private half only aura-gateway holds. zauth should mark it as a
+   aura-gateway service (not a person), with one enrolled zid machine key
+   (ML-DSA-87) whose private half only aura-gateway holds. zid derives
+   machine keys from a 32-byte seed plus the identity and machine ids, so
+   aura-gateway holds that seed as its secret (`ZAUTH_MACHINE_KEY`). zauth should mark it as a
    service identity so it cannot be used to sign in to apps as a person.
 2. **Tokens for the `z-billing` audience.** The machine-key login (and
    `/v1/auth/refresh` on that session) issues `aud: ["z-billing"]` for that
@@ -262,7 +265,15 @@ tokens for other services.
    `crates/z-billing-service/src/settings.rs`, run
    `cargo test -p z-billing-service --lib settings` and ship.
 3. aura-gateway replaces `Z_BILLING_API_KEY` and its `x-api-key` header with
-   the bearer token above, and deploys.
+   the bearer token above, and deploys. The change is built: branch
+   `aura/aura-gateway-zauth-handoff-eng201` of this repo holds it on top of
+   aura-gateway's `main`, with a `PR.md` commit on top that stays out of
+   aura-gateway (and the branch never goes to zpay `main`). Its settings are
+   `ZAUTH_URL`, `ZAUTH_IDENTITY_ID`, `ZAUTH_MACHINE_ID` and the secret
+   `ZAUTH_MACHINE_KEY`; it asks for `audience: "z-billing"` in the login
+   request and refuses a token whose `aud` lacks it. It fails closed: while
+   billing is unavailable (403, 503, a second 401, zauth down) the pre-check
+   answers `503 BILLING_UNAVAILABLE`, as it did for outages before.
 
 Until step 2 every service endpoint refuses aura-gateway with 403, which is
 no worse than today's 401.
