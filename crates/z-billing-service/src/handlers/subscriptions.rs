@@ -12,6 +12,7 @@ use z_billing_store::Store;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::state::AppState;
+use crate::stripe::plans::{CatalogError, PlanUnavailable};
 
 // ============================================================================
 // Types
@@ -46,7 +47,7 @@ pub struct SubscriptionStatusResponse {
 }
 
 // ============================================================================
-// Price ID resolution
+// Price resolution
 // ============================================================================
 
 /// The `FRONTEND_URL` return base, or 503 when it is missing (never a fallback).
@@ -57,30 +58,46 @@ pub(crate) fn return_base(state: &AppState) -> Result<&str, ApiError> {
         .ok_or_else(|| ApiError::Unavailable("Checkout is unavailable: FRONTEND_URL is not configured".into()))
 }
 
-/// The live Stripe price of `plan`, from the `STRIPE_PRICE_*` settings.
-fn stripe_price_id_for_plan(state: &AppState, plan: &str) -> Result<String, ApiError> {
-    let prices = &state.config.stripe_prices;
-    let (price, setting) = match plan {
-        "pro" => (&prices.pro, "STRIPE_PRICE_PRO"),
-        "crusader" => (&prices.crusader, "STRIPE_PRICE_CRUSADER"),
-        "sage" => (&prices.sage, "STRIPE_PRICE_SAGE"),
-        _ => {
-            return Err(ApiError::BadRequest(format!(
-                "Invalid plan: '{plan}'. Must be pro, crusader, or sage."
-            )));
-        }
+/// The live Stripe price to sell `plan` with: the default price of the
+/// plan's product, looked up in Stripe ([`crate::stripe::plans`]).
+///
+/// An unknown plan is a bad request. A plan whose product or price cannot be
+/// found, or Stripe being unreachable, refuses with 503 and the reason.
+async fn live_plan_price(state: &AppState, plan: &str) -> Result<String, ApiError> {
+    let unknown = || {
+        ApiError::BadRequest(format!("Invalid plan: '{plan}'. Must be pro, crusader, or sage."))
     };
+    if !state.config.stripe_plans.iter().any(|p| p.key == plan && p.checkout) {
+        return Err(unknown());
+    }
+    let plans = state.live_plans().await.map_err(|error| catalog_refused(plan, &error))?;
+    plans
+        .checkout_price(plan)
+        .map(str::to_owned)
+        .map_err(|reason| match reason {
+            PlanUnavailable::NotOffered(_) => unknown(),
+            reason => plan_refused(plan, &reason),
+        })
+}
 
-    price.clone().ok_or_else(|| {
-        ApiError::Internal(format!(
-            "Stripe price not configured for plan '{plan}' (missing {setting})"
-        ))
-    })
+/// A plan Stripe has no single priced product for. The reason names only
+/// the plan's metadata and product ids, so callers see it.
+fn plan_refused(plan: &str, reason: &PlanUnavailable) -> ApiError {
+    tracing::error!(plan, "Checkout refused: {reason}");
+    ApiError::Unavailable(format!("Checkout for plan '{plan}' is unavailable: {reason}"))
+}
+
+/// Stripe could not be asked. Its error text stays in the log.
+fn catalog_refused(plan: &str, error: &CatalogError) -> ApiError {
+    tracing::error!(plan, "Checkout refused: {error}");
+    ApiError::Unavailable(format!(
+        "Checkout for plan '{plan}' is unavailable: its Stripe price could not be looked up"
+    ))
 }
 
 /// Resolve the operator plan against Stripe, not just local configuration.
 pub(super) async fn operator_price(state: &AppState) -> Result<String, ApiError> {
-    let id = stripe_price_id_for_plan(state, "pro")?;
+    let id = live_plan_price(state, "pro").await?;
     let stripe = state.stripe.as_ref().ok_or_else(|| ApiError::Internal("Stripe not configured".into()))?;
     let price = stripe.get_price(&id).await
         .map_err(|e| ApiError::Internal(format!("Stripe price lookup failed: {e}")))?;
@@ -88,17 +105,18 @@ pub(super) async fn operator_price(state: &AppState) -> Result<String, ApiError>
     Ok(id)
 }
 
-/// Resolve the separate test account's Pro price (`STRIPE_TEST_PRICE_PRO`)
-/// against that account. Must be the same test-mode $20 monthly price.
+/// Resolve the separate test account's Pro price (the default price of its
+/// product tagged `zpay_plan=pro`) against that account. Must be the same
+/// test-mode $20 monthly price.
 pub(super) async fn operator_test_price(state: &AppState) -> Result<String, ApiError> {
-    let id = state
-        .config
-        .stripe_test_price_pro
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| ApiError::Internal("STRIPE_TEST_PRICE_PRO is not set".into()))?;
+    let plans = state
+        .test_account_plans()
+        .await
+        .map_err(|error| catalog_refused("pro", &error))?;
+    let id = plans
+        .checkout_price("pro")
+        .map_err(|reason| plan_refused("pro", &reason))?
+        .to_owned();
     let stripe = state
         .stripe_test
         .as_ref()
@@ -208,7 +226,7 @@ pub async fn checkout(
     auth: AuthUser,
     Json(body): Json<SubscriptionCheckoutRequest>,
 ) -> Result<Json<CheckoutResponse>, ApiError> {
-    let price_id = stripe_price_id_for_plan(&state, &body.plan)?;
+    let price_id = live_plan_price(&state, &body.plan).await?;
     let base = return_base(&state)?;
     let success_url = format!("{base}/checkout/success");
     let cancel_url = format!("{base}/checkout/cancelled");
@@ -440,7 +458,7 @@ pub async fn subscribe_zero_pro(
     }
 
     // Get the Pro price (standard $20 for new signups)
-    let price_id = stripe_price_id_for_plan(&state, "pro")?;
+    let price_id = live_plan_price(&state, "pro").await?;
 
     // Get or create Stripe customer
     let customer_id = if let Some(cid) = account.as_ref().and_then(|a| a.stripe_customer_id.as_deref()) {
