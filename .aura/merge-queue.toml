@@ -1,0 +1,14 @@
+# The merge queue's settings for this repo (aura-harness,
+# crates/exec/aura-exec-merge-queue/src/config.rs). The queue reads them
+# from main's commit, so a change here gates the entries after it lands.
+#
+# The build and test checks are the ones GitHub CI's "Build and test" and
+# "PostgreSQL tests" jobs run, from the same script, so an entry that would
+# turn main red fails here first. Add a check to scripts/ci-check.sh, not
+# here or in .github/workflows. Left out: the Vercel prebuilt steps (they
+# download the Vercel CLI and zig, and the queue ships nothing). The
+# PostgreSQL steps use throwaway local clusters and no secrets; on a runner
+# with no PostgreSQL and no passwordless sudo to install it they print
+# `SKIPPED` and the rest still runs.
+build = "bash scripts/ci-check.sh build"
+test = "bash scripts/ci-check.sh test postgres"
