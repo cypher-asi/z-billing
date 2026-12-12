@@ -1,9 +1,10 @@
 //! Operator permission: who may use the operator console.
 //!
 //! An operator is a caller with a verified, active zero sign in session whose
-//! identity is listed in `OPERATOR_IDENTITY_IDS`. The grant lives only in the
-//! server's environment: token claims (`scope`, `capabilities`), account plan
-//! and anything the browser sends never grant it.
+//! identity is listed in the `OPERATOR_IDENTITY_IDS` setting
+//! (`crate::settings`). The grant lives only in the server's code: token
+//! claims (`scope`, `capabilities`), account plan and anything the browser
+//! sends never grant it.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -55,6 +56,14 @@ impl OperatorGrants {
             tracing::error!(%error, "OPERATOR_IDENTITY_IDS is invalid; no operator is authorized");
             Self::default()
         })
+    }
+
+    /// Grants from the `OPERATOR_IDENTITY_IDS` setting (`crate::settings`).
+    /// An invalid entry is logged and grants nobody, so a typo never widens
+    /// access.
+    #[must_use]
+    pub fn from_ids(ids: &[&str]) -> Self {
+        Self::from_env_value(Some(&ids.join(",")))
     }
 
     /// Whether `identity_id` holds the operator grant.

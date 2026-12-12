@@ -16,6 +16,9 @@ default = []
 # Enable test-token authentication bypass for integration testing.
 # WARNING: Do not enable this feature in production builds.
 test-auth = []
+# Run with the developer-machine settings (`settings::LOCAL`) instead of
+# production's. Never enabled by the deploy build.
+local-dev = []
 
 [dependencies]
 # Internal crates

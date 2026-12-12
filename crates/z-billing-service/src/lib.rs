@@ -35,6 +35,7 @@ pub mod lago;
 pub mod mixpanel;
 pub mod operator_access;
 pub mod routes;
+pub mod settings;
 pub mod state;
 pub mod sign_in_redirect;
 pub mod stripe;
