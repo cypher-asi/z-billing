@@ -213,54 +213,77 @@ Keep one token in memory, renew it about 60 seconds before its `exp`, and
 never send one with less than 30 seconds left. The credential aura-gateway
 holds is its own signing key for zauth, not anything zpay knows.
 
-**What zauth supports today** (checked at zauth `07a7dc6`): a non-person can
-already hold a zauth session through the **machine-key login**. An identity
-with an enrolled zid machine key (ML-DSA-87, zid 0.9; not Ed25519) calls
-`GET /v1/auth/challenge?machine_id=<uuid>`, signs the returned challenge's
-canonical 130-byte form with the machine key under the signing context
-`(Machine, "zauth-machine-challenge")` and sends `POST /v1/auth/login/machine`
-`{"challenge_id", "machine_id", "signature"}` (hex signature). The answer has
-an EdDSA `access_token` (900 s, with every claim zpay checks), a
-`refresh_token` for `POST /v1/auth/refresh`, and the `session_id`. No shared
-secret is involved.
+**How aura-gateway gets a token (zauth service clients).** zauth's change is
+on branch `aura/zauth-service-tokens-handoff-eng202` of this repo: the zauth
+commit on top of zauth's OAuth/PKCE commit, plus a `PR.md` commit that stays
+out of zauth. The branch never goes to zpay `main`. zauth's own description
+is its `docs/integration/service-clients.md`.
 
-**Why zpay cannot accept those tokens yet:** zauth stamps every token with
-one server-wide `JWT_AUDIENCE` (default `zero-vault`), and its own token
-check (used by `/v1/auth/introspect` and every authenticated route) accepts
-only that audience. zpay requires `z-billing` and refuses `zero-vault` on
-purpose, so a token for another service never works here. zauth has no
-`client_credentials` grant, and its integrations
-(`/v1/admin/integrations`) are API keys for zauth's own event stream, not
-tokens for other services.
+1. aura-gateway's zauth identity is a **service client**: an entry in zauth's
+   `SERVICE_CLIENTS` setting,
+   `[{"client_id":"aura-gateway","identity_id":"<uuid>","audience":"z-billing"}]`.
+   A registered identity only ever gets `z-billing` tokens. zauth refuses it
+   any person sign-in (email, OAuth, wallet, or machine sign-in without the
+   audience) with 403.
+2. It signs in with its zid machine key (ML-DSA-87, zid 0.9, epoch 0; not
+   Ed25519):
+   - It calls `GET /v1/auth/challenge?machine_id=<uuid>`.
+   - It signs the challenge's canonical form under the signing context
+     `(Machine, "zauth-machine-challenge")`.
+   - It sends `POST /v1/auth/login/machine` with
+     `{"challenge_id", "machine_id", "signature", "audience": "z-billing"}`
+     (hex signature).
+   - The answer is `{access_token, refresh_token, session_id, machine_id, expires_at}`.
+3. The access token has:
+   - `aud: ["z-billing"]` only, `capabilities: []`
+   - `sub` = the service identity
+   - zauth's full claim set, with `iat` = `nbf`
+   - a lifetime of `min(ACCESS_TOKEN_EXPIRY_SECONDS, 900)`
+   - zauth's normal issuer and signing keys
+4. `POST /v1/auth/refresh` `{refresh_token, session_id, machine_id}` renews it.
+   The new token keeps `z-billing`, and the refresh token rotates, with
+   reuse detection. On any refresh error aura-gateway signs in again.
+5. `POST /v1/auth/introspect` accepts these tokens and answers
+   `{"active": true, "identity_id": "<sub>"}` while the session is live and
+   the entry is registered. Every other zauth route refuses them. zauth does
+   not count registered services against its per-identity request limit
+   (1000/hour) on introspection, because zpay introspects on every call.
+6. Revocation: any of the following makes the token inactive at zpay's next
+   check, and refresh and sign-in are refused:
+   - setting `"disabled": true` on the entry (the service stays unable to
+     sign in as a person)
+   - removing the entry
+   - revoking the session or machine key
+   - freezing the identity
 
-**What zauth has to add** (in the zauth repo, not here):
+**Creating aura-gateway's identity (operator, from a zauth checkout):**
 
-1. **A service caller for aura-gateway.** A zid identity that belongs to the
-   aura-gateway service (not a person), with one enrolled zid machine key
-   (ML-DSA-87) whose private half only aura-gateway holds. zid derives
-   machine keys from a 32-byte seed plus the identity and machine ids, so
-   aura-gateway holds that seed as its secret (`ZAUTH_MACHINE_KEY`). zauth should mark it as a
-   service identity so it cannot be used to sign in to apps as a person.
-2. **Tokens for the `z-billing` audience.** The machine-key login (and
-   `/v1/auth/refresh` on that session) issues `aud: ["z-billing"]` for that
-   identity, for example through an `audience` field that zauth allows per
-   identity or client. An OAuth 2.0 `client_credentials` grant at
-   `POST /v1/oauth/token` with a `private_key_jwt` client assertion
-   (RFC 7523) is an equivalent alternative. Either way: EdDSA, zauth's normal
-   claim set (`sub` = the service identity, `session_id`, `machine_id`,
-   `namespace_id`, `jti`, `iat` = `nbf`, `exp` at most 900 s later), a real
-   session so it can be revoked.
-3. **Introspection that accepts it.** `POST /v1/auth/introspect` (and the
-   bearer check in front of it) must accept tokens whose audience is
-   `z-billing`, answering `{"active": true, "identity_id": "<sub>"}` while the
-   session is live and `active: false` once it is revoked. The operator
-   redirect flow needs the same change (operator-sign-in.md, "What zauth has
-   to add").
-4. **The same issuer and keys** as zpay's `AUTH_BASE_URL` / `AUTH_ISSUER`.
+```sh
+cargo run -p zid-client -- --server https://zauth.zero.tech \
+  create-service-identity --name aura-gateway --audience z-billing \
+  --out aura-gateway.credential
+```
+
+The command does three things:
+
+- It creates the identity with one machine key. The identity's Neural Key
+  is used once and dropped, so rotation means a new identity.
+- It prints the identity's UUID and the `SERVICE_CLIENTS` entry.
+- It writes a 0600 env file with `ZAUTH_IDENTITY_ID`, `ZAUTH_MACHINE_ID` and
+  the secret `ZAUTH_MACHINE_KEY`: the 32-byte machine key seed as 64 hex
+  digits, which are exactly aura-gateway's settings.
+
+To check a deployment, with those settings in the environment, run
+`cargo run -p zid-client -- --server https://zauth.zero.tech service-token --audience z-billing`.
+It prints a token.
 
 ### Turning it on
 
-1. zauth ships the items above and creates aura-gateway's identity.
+1. zauth merges the service client change, then the operator creates
+   aura-gateway's identity as above, adds its entry to zauth's
+   `SERVICE_CLIENTS` and redeploys zauth. zauth's `JWT_ISSUER` must equal
+   zpay's `AUTH_ISSUER` (zauth defaults to `https://zid.zero.tech`, zpay to
+   `AUTH_BASE_URL`).
 2. Put that identity UUID in `AURA_GATEWAY.identity_id` in
    `crates/z-billing-service/src/settings.rs`, run
    `cargo test -p z-billing-service --lib settings` and ship.
