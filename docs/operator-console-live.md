@@ -90,7 +90,8 @@ How a write runs (`src/handlers/operator_console.rs`,
    slot refuses the action with 503 before anything is sent. The separate test
    account (`STRIPE_TEST_API_KEY`) is never used.
 2. `FRONTEND_URL` gives the return addresses: `/checkout/success` and
-   `/checkout/cancelled` for Checkout, `/settings` for the Portal.
+   `/checkout/cancelled` for Checkout, `/portal/returned` for the Portal. zpay
+   serves all three pages itself.
 3. The account's Stripe customer: a linked customer is fetched and must be
    live, not deleted, and not bound to another account (`metadata.user_id`).
    An account with none gets a new live customer (`metadata[user_id]`, an

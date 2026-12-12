@@ -111,7 +111,8 @@ pub const PRODUCTION: Settings = Settings {
     // nobody may use the operator console.
     operator_identity_ids: &[],
     zero_sign_in_redirect: REDIRECT_SIGN_IN_OFF,
-    // zpay itself serves /checkout/success and /checkout/cancelled.
+    // zpay itself serves /checkout/success, /checkout/cancelled and the
+    // Customer Portal's /portal/returned.
     frontend_url: Some("https://zpay.zero.tech"),
     // The operator console is same-origin; no browser app on another origin
     // is allowed.
