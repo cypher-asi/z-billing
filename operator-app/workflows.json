@@ -261,14 +261,15 @@
   },
   {
     "id": "checkout-return",
-    "title": "Hosted checkout return pages",
+    "title": "Hosted checkout and portal return pages",
     "category": "Provider protocol",
     "kind": "protocol",
-    "description": "Reference only: static pages the hosted checkout redirects to. A return is not proof of payment; no browser action is offered.",
-    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/checkout/success\", get(checkout_pages::success)), .route(\"/checkout/cancelled\", get(checkout_pages::cancelled)).",
+    "description": "Reference only: static pages the hosted checkout and the Stripe Customer Portal redirect to. A return is not proof of payment; no browser action is offered.",
+    "evidence": "crates/z-billing-service/src/routes.rs: .route(\"/checkout/success\", get(checkout_pages::success)), .route(\"/checkout/cancelled\", get(checkout_pages::cancelled)), .route(checkout_pages::PORTAL_RETURN_PATH, get(checkout_pages::portal_returned)) for /portal/returned.",
     "routes": [
       "GET /checkout/success",
-      "GET /checkout/cancelled"
+      "GET /checkout/cancelled",
+      "GET /portal/returned"
     ]
   },
   {
