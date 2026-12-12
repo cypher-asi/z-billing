@@ -18,6 +18,7 @@
 pub mod catalog;
 pub mod error;
 pub mod memory;
+pub mod migrate;
 pub mod postgres;
 
 pub use catalog::Catalog;
