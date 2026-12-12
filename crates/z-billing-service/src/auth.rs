@@ -2,7 +2,6 @@
 //!
 //! This module provides extractors for:
 //! - `AuthUser` - End-user authentication via ZID JWT
-//! - `ServiceAuth` - Service-to-service authentication via API key
 //! - `AdminAuth` - Admin authentication for privileged endpoints
 
 use std::collections::HashMap;
@@ -97,65 +96,6 @@ impl FromRequestParts<Arc<AppState>> for AuthUser {
                 user_id,
                 subject: user_id_str.to_string(),
             })
-        })
-    }
-}
-
-/// Service authentication via API key.
-///
-/// Used for service-to-service requests (e.g., from aura-runtime).
-#[derive(Debug, Clone)]
-pub struct ServiceAuth {
-    /// The service name or identifier.
-    pub service_name: String,
-}
-
-impl FromRequestParts<Arc<AppState>> for ServiceAuth {
-    type Rejection = ApiError;
-
-    fn from_request_parts<'life0, 'life1, 'async_trait>(
-        parts: &'life0 mut Parts,
-        state: &'life1 Arc<AppState>,
-    ) -> ::core::pin::Pin<
-        Box<
-            dyn ::core::future::Future<Output = Result<Self, Self::Rejection>>
-                + ::core::marker::Send
-                + 'async_trait,
-        >,
-    >
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            // Check for X-API-Key header
-            let api_key = parts
-                .headers
-                .get("x-api-key")
-                .and_then(|v| v.to_str().ok())
-                .ok_or(ApiError::Unauthorized)?;
-
-            // Validate against configured service API key
-            let expected_key = state
-                .config
-                .service_api_key
-                .as_ref()
-                .ok_or(ApiError::Unauthorized)?;
-
-            if api_key != expected_key {
-                return Err(ApiError::Unauthorized);
-            }
-
-            // Extract service name from header if provided
-            let service_name = parts
-                .headers
-                .get("x-service-name")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("unknown")
-                .to_string();
-
-            Ok(ServiceAuth { service_name })
         })
     }
 }

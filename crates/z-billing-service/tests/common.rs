@@ -8,9 +8,14 @@ use axum::Router;
 use axum_test::TestServer;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 
+use wiremock::MockServer;
 use z_billing_core::UserId;
+use z_billing_service::service_access::{ServiceCaller, ServiceCallers};
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::MemoryStore;
+
+#[path = "support/zauth.rs"]
+pub mod zauth;
 
 // Exercise the zOS JWT path with a signing secret used only by the test server.
 pub const TEST_SECRET: &str = "integration-test-signing-secret-only";
@@ -37,30 +42,54 @@ pub struct TestHarness {
     pub store: Arc<MemoryStore>,
     /// A test user ID for authenticated requests.
     pub test_user_id: UserId,
-    /// The service API key for service-to-service requests.
-    pub service_api_key: String,
     /// The admin API key for admin-only requests.
     pub admin_api_key: String,
+    /// The stand-in zauth, when service endpoints are reachable.
+    pub zauth: Option<MockServer>,
 }
 
 impl TestHarness {
-    /// Create a new test harness with a fresh database.
+    /// Create a new test harness with a fresh database. No service may call
+    /// the service endpoints.
     pub fn new() -> Self {
+        Self::build("http://localhost", ServiceCallers::default(), None)
+    }
+
+    /// A harness whose service endpoints let in aura-gateway's zauth token
+    /// ([`Self::service_auth_header`]), checked against a stand-in zauth.
+    ///
+    /// # Panics
+    ///
+    /// If the stand-in zauth cannot start.
+    pub async fn with_zauth() -> Self {
+        let zauth = zauth::zauth().await;
+        let callers = ServiceCallers::parse(&[ServiceCaller {
+            name: "aura-gateway",
+            identity_id: Some(zauth::GATEWAY),
+        }])
+        .expect("valid service caller");
+        Self::build(&zauth.uri(), callers, Some(zauth))
+    }
+
+    fn build(
+        auth_base_url: &str,
+        service_callers: ServiceCallers,
+        zauth: Option<MockServer>,
+    ) -> Self {
         let store = Arc::new(MemoryStore::new());
 
-        let service_api_key = "test-service-key".to_string();
         let admin_api_key = "test-admin-key".to_string();
 
         let config = ServiceConfig {
             listen_addr: "127.0.0.1:0".into(),
             database_url: None,
-            auth_base_url: "http://localhost".into(),
+            auth_base_url: auth_base_url.into(),
             auth_audience: "z-billing".into(),
             auth_issuer: None,
             operator_grants: Default::default(),
             zero_sign_in_redirect: None,
             auth_cookie_secret: Some(TEST_SECRET.into()),
-            service_api_key: Some(service_api_key.clone()),
+            service_callers,
             payments_internal_token: None,
             admin_api_key: Some("test-admin-key".to_string()),
             lago_api_url: None,
@@ -95,14 +124,25 @@ impl TestHarness {
             server,
             store,
             test_user_id,
-            service_api_key,
             admin_api_key,
+            zauth,
         }
     }
 
     /// Get the authorization header for user authentication.
     pub fn user_auth_header(&self) -> String {
         signed_user_header(&self.test_user_id)
+    }
+
+    /// `Authorization` value with aura-gateway's zauth token.
+    ///
+    /// # Panics
+    ///
+    /// If the harness was not built [`Self::with_zauth`].
+    #[must_use]
+    pub fn service_auth_header(&self) -> String {
+        let zauth = self.zauth.as_ref().expect("harness built with_zauth");
+        format!("Bearer {}", zauth::token(&zauth.uri(), zauth::GATEWAY))
     }
 
     /// Get the admin API key header value.

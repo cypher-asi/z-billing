@@ -72,7 +72,8 @@ impl UsageEvent {
         }
     }
 
-    /// Create a new compute usage event.
+    /// Create a new compute usage event from Aura Runtime; use
+    /// [`Self::with_source`] for another service.
     #[must_use]
     pub fn compute(
         event_id: String,
@@ -86,7 +87,7 @@ impl UsageEvent {
             event_id,
             user_id,
             agent_id,
-            source: UsageSource::AuraSwarm,
+            source: UsageSource::AuraRuntime,
             metric: UsageMetric::Compute {
                 cpu_hours,
                 memory_gb_hours,
@@ -117,9 +118,6 @@ impl UsageEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageSource {
-    /// Aura Swarm agent orchestration.
-    AuraSwarm,
-
     /// Aura Runtime code execution.
     AuraRuntime,
 
@@ -132,7 +130,6 @@ impl UsageSource {
     #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
-            Self::AuraSwarm => "aura_swarm",
             Self::AuraRuntime => "aura_runtime",
             Self::Custom(name) => name,
         }
@@ -256,11 +253,11 @@ mod tests {
         assert_eq!(event.event_id, "evt_456");
         assert_eq!(event.cost_cents, 25);
         assert!(event.agent_id.is_some());
+        assert_eq!(event.source, UsageSource::AuraRuntime);
     }
 
     #[test]
     fn usage_source_as_str() {
-        assert_eq!(UsageSource::AuraSwarm.as_str(), "aura_swarm");
         assert_eq!(UsageSource::AuraRuntime.as_str(), "aura_runtime");
         assert_eq!(
             UsageSource::Custom("my-service".into()).as_str(),
