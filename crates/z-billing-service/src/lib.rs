@@ -12,7 +12,8 @@
 //! The service supports two authentication methods:
 //!
 //! 1. **ZID JWT tokens** - For end-user requests (dashboard, etc.)
-//! 2. **Service API keys** - For service-to-service requests (aura-runtime, etc.)
+//! 2. **zauth service tokens** - For service-to-service requests from an
+//!    allowed service caller ([`service_access`]); there is no shared secret
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -35,6 +36,7 @@ pub mod lago;
 pub mod mixpanel;
 pub mod operator_access;
 pub mod routes;
+pub mod service_access;
 pub mod settings;
 pub mod state;
 pub mod sign_in_redirect;

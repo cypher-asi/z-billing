@@ -82,9 +82,7 @@ SOURCES = ('git', 'cli', 'redeploy', 'import', 'api-trigger-git-deploy', 'v0-web
 VARIABLE_TYPES = ('plain', 'encrypted', 'sensitive', 'secret', 'system')
 TARGETS = ('production', 'preview', 'development')
 
-STARTUP_VARIABLES = ('DATABASE_URL', 'ZPAY_API_KEY', 'STRIPE_API_KEY', 'STRIPE_WEBHOOK_SECRET')
-# Older names the code still reads when the current one is unset.
-DEPRECATED_NAMES = {'ZPAY_API_KEY': 'SERVICE_API_KEY'}
+STARTUP_VARIABLES = ('DATABASE_URL', 'STRIPE_API_KEY', 'STRIPE_WEBHOOK_SECRET')
 
 _project_variables = set()   # names of the project's variables, for comparing with a deployment's
 _secrets = set()
@@ -546,8 +544,8 @@ def report_domain(api, project, production_url, deployments):
     names = data.get('env')
     if isinstance(names, list) and all(isinstance(name, str) for name in names):
         # Printed names are this script's own constants, never the response's text.
-        has = [used for used in (name_in_use(name, names) for name in STARTUP_VARIABLES) if used]
-        lacks = [name for name in STARTUP_VARIABLES if not name_in_use(name, names)]
+        has = [name for name in STARTUP_VARIABLES if name in names]
+        lacks = [name for name in STARTUP_VARIABLES if name not in names]
         out(f'- It was created with {len(names)} environment variable names, {len(_project_variables & set(names))} '
             f'of them among the project\'s {len(_project_variables)} today. Has: '
             + (', '.join(f'`{name}`' for name in has) or 'none of the names checked')
@@ -770,14 +768,6 @@ def code_variables():
     return names
 
 
-def name_in_use(name, names):
-    """The name among `names` that supplies setting `name`: itself, else its deprecated name, else None."""
-    if name in names:
-        return name
-    old = DEPRECATED_NAMES.get(name)
-    return old if old in names else None
-
-
 def targets_of(entry):
     target = entry.get('target')
     return [target] if isinstance(target, str) else [t for t in as_list(target) if isinstance(t, str)]
@@ -816,9 +806,8 @@ def report_variables(api, project_id):
         out(f'  - `{name}`: {word(entry.get("type"), VARIABLE_TYPES)}, {targets}'
             + (', one Git branch only' if entry.get('gitBranch') else ''))
     in_production = {e['key'] for e in entries if 'production' in targets_of(e)}
-    missing = [name for name in ('DATABASE_URL', 'ZPAY_API_KEY') if not name_in_use(name, in_production)]
-    if missing:
-        out('- Not set for Production: ' + ', '.join(f'`{name}`' for name in missing))
+    if 'DATABASE_URL' not in in_production:
+        out('- Not set for Production: `DATABASE_URL`')
     urls = [e for e in entries if e['key'] == 'DATABASE_URL' and not e.get('gitBranch')]
     production = [e for e in urls if 'production' in targets_of(e)]
     preview = [e for e in urls if 'preview' in targets_of(e)]

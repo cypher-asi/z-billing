@@ -9,7 +9,7 @@ Z-Billing supports two authentication methods:
 | Method            | Use Case                           | Header                  |
 |-------------------|------------------------------------|-------------------------|
 | **ZID JWT**       | End-user requests (frontend apps)  | `Authorization: Bearer <jwt>` |
-| **Service API Key** | Service-to-service (internal)    | `X-API-Key: <key>`      |
+| **zauth service token** | Service-to-service (aura-gateway) | `Authorization: Bearer <zauth token>` |
 
 ## ZERO-ID (ZID) JWT Authentication
 
@@ -116,56 +116,55 @@ Example:
 Authorization: Bearer test-token:550e8400-e29b-41d4-a716-446655440000
 ```
 
-## Service API Key Authentication
+## Service Authentication (zauth service token)
+
+There is no shared service secret: the `X-API-Key` header and the
+`ZPAY_API_KEY` / `SERVICE_API_KEY` settings were removed and grant nothing.
+A service calls zpay with a zauth access token for the `z-billing` audience,
+issued to its own zauth identity. The full contract, including what zauth
+still has to add, is in
+[configuration.md](../../configuration.md#aura-gateway-calling-zpay).
 
 ### Flow
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                   Service-to-Service Authentication Flow                    │
-└─────────────────────────────────────────────────────────────────────────────┘
-
-  ┌──────────────┐                      ┌──────────────┐
-  │ aura-runtime │                      │  z-billing   │
-  │ aura-swarm   │                      │              │
-  └──────┬───────┘                      └──────┬───────┘
-         │                                     │
-         │ POST /v1/usage                      │
-         │ X-API-Key: <service_api_key>        │
-         │ X-Service-Name: aura-runtime        │
-         │─────────────────────────────────────▶│
-         │                                     │
-         │                  ┌──────────────────┤
-         │                  │ Validate API Key │
-         │                  │ against config   │
-         │                  └──────────────────┤
-         │                                     │
-         │ Response                            │
-         │◀─────────────────────────────────────│
-         │                                     │
+  ┌──────────────┐        ┌──────────────┐        ┌──────────────┐
+  │ aura-gateway │        │    zauth     │        │  z-billing   │
+  └──────┬───────┘        └──────┬───────┘        └──────┬───────┘
+         │ 1. sign in with its   │                       │
+         │    own key            │                       │
+         │──────────────────────▶│                       │
+         │ 2. access token       │                       │
+         │    (aud z-billing)    │                       │
+         │◀──────────────────────│                       │
+         │ 3. POST /v1/usage                             │
+         │    Authorization: Bearer <token>              │
+         │──────────────────────────────────────────────▶│
+         │                       │ 4. JWKS + introspection│
+         │                       │◀──────────────────────│
+         │                       │  5. sub is an allowed │
+         │                       │     service caller?   │
+         │ 6. Response                                   │
+         │◀──────────────────────────────────────────────│
 ```
 
-### Headers
+### Checks
 
-| Header           | Required | Description                          |
-|------------------|----------|--------------------------------------|
-| `X-API-Key`      | Yes      | Service API key for authentication   |
-| `X-Service-Name` | No       | Service identifier for logging       |
-
-### Configuration
-
-| Environment Variable | Description                              |
-|----------------------|------------------------------------------|
-| `SERVICE_API_KEY`    | Shared secret for service authentication |
-
-> Note: the setting is now named `ZPAY_API_KEY`; `SERVICE_API_KEY` is read as a deprecated fallback.
+The token is verified like an operator console token (EdDSA via zauth's
+JWKS, issuer, audience `z-billing`, at most 900 seconds, introspection).
+Its `sub` must then be listed in the `service_callers` setting
+(`AURA_GATEWAY` in `crates/z-billing-service/src/settings.rs`). No token or
+an invalid one answers 401, a valid token from another identity 403, and an
+unreachable zauth 503.
 
 ### ServiceAuth Extractor
 
 ```rust
 pub struct ServiceAuth {
-    /// The service name or identifier.
+    /// The service's name from the settings (never from a request header).
     pub service_name: String,
+    /// The service's zauth identity.
+    pub identity_id: Uuid,
 }
 ```
 
@@ -174,7 +173,7 @@ pub struct ServiceAuth {
 ```rust
 pub async fn report_usage(
     State(state): State<Arc<AppState>>,
-    auth: ServiceAuth,  // Validates X-API-Key header
+    auth: ServiceAuth,  // Verifies the zauth token and the service caller
     Json(body): Json<UsageRequest>,
 ) -> Result<Json<UsageResponse>, ApiError> {
     tracing::info!(service = %auth.service_name, "Processing usage");
@@ -194,11 +193,13 @@ pub async fn report_usage(
 | `GET /v1/credits/transactions` | ZID JWT        | User   |
 | `POST /v1/credits/purchase` | ZID JWT           | User   |
 | `POST /v1/credits/auto-refill` | ZID JWT        | User   |
-| `POST /v1/credits/add`     | Service API Key    | Admin  |
+| `POST /v1/credits/add`     | `X-Admin-Key`      | Admin  |
 | `GET /v1/payments`         | ZID JWT            | User   |
-| `POST /v1/usage`           | Service API Key    | Service|
-| `POST /v1/usage/batch`     | Service API Key    | Service|
-| `POST /v1/usage/check`     | Service API Key    | Service|
+| `POST /v1/usage`           | zauth service token | Service|
+| `POST /v1/usage/batch`     | zauth service token | Service|
+| `POST /v1/usage/check`     | zauth service token | Service|
+| `POST /v1/usage/quote`     | zauth service token | Service|
+| `POST /v1/credits/*-grant` | zauth service token | Service|
 | `POST /webhooks/stripe`    | Stripe Signature   | Webhook|
 | `POST /webhooks/lago`      | Lago Signature     | Webhook|
 

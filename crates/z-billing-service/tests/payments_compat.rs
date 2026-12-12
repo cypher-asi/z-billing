@@ -16,7 +16,6 @@ fn offline_server() -> TestServer {
     config.stripe_api_key = Some("fixture-only".into());
     config.stripe_webhook_secret = Some("whsec_fixture_only".into());
     config.payments_internal_token = Some("internal-report-token".into());
-    config.service_api_key = Some("usage-only-key".into());
     config.lago_api_url = None;
     config.lago_api_key = None;
     TestServer::new(create_router(AppState::new(

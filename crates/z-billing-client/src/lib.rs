@@ -2,6 +2,16 @@
 //!
 //! This crate provides a client library for services to interact with the zpay API.
 //!
+//! # Authentication
+//!
+//! There is no API key. Service endpoints (`/v1/usage`, `/v1/usage/batch`,
+//! `/v1/usage/quote`, `/v1/usage/check`) require `Authorization: Bearer <token>`,
+//! where the token is a zauth (zero sign in) access token with audience
+//! `z-billing`, issued to an allowed service (e.g. aura-gateway). zpay derives
+//! the calling service from the token identity. zauth access tokens live at
+//! most 900 seconds, so obtain a fresh token from zauth before it expires and
+//! swap it in with [`ZBillingClient::with_access_token`].
+//!
 //! # Example
 //!
 //! ```no_run
@@ -10,7 +20,7 @@
 //! # async fn example() -> Result<(), z_billing_client::ClientError> {
 //! let client = ZBillingClient::new(
 //!     "http://z-billing.billing-system.svc:8080",
-//!     "your-service-api-key",
+//!     "<zauth access token, aud z-billing>",
 //! )?;
 //!
 //! // Report LLM usage

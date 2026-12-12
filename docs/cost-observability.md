@@ -14,7 +14,7 @@ the same metric:
 ### `tokens_consumed`
 
 The existing event continues to represent one successfully debited usage
-event. For requests reported by `aura-router`, it now includes:
+event. For requests reported by `aura-gateway`, it now includes:
 
 | Property | Unit | Meaning |
 |---|---:|---|
@@ -39,7 +39,10 @@ event. For requests reported by `aura-router`, it now includes:
 | `org_id`, `project_id`, `agent_id` | string | Available AURA workload dimensions |
 
 All cost metadata is allowlisted by zpay and is accepted only from the
-trusted `aura-router` service identity.
+trusted `aura-gateway` service. That name comes from the caller's verified
+zauth identity (an allowed service caller in
+`crates/z-billing-service/src/settings.rs`), never from a request header; see
+[configuration.md](configuration.md#aura-gateway-calling-zpay).
 
 ### `anthropic_provider_cost`
 

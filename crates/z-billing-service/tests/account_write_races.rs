@@ -26,13 +26,16 @@ use z_billing_core::{Account, CreditTransaction, UsageEvent, UsageMetric, UsageS
 use z_billing_service::handlers::credits::{try_daily_grant, try_monthly_allowance};
 use z_billing_service::handlers::subscriptions::save_stripe_customer;
 use z_billing_service::config::StripePrices;
+use z_billing_service::service_access::{ServiceCaller, ServiceCallers};
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::{postgres::conn, PgStore};
+
+#[path = "support/zauth.rs"]
+mod zauth;
 
 const SEED_CENTS: i64 = 1000;
 const GRANT_CENTS: i64 = 300;
 const CHARGE_CENTS: i64 = 40;
-const SERVICE_KEY: &str = "race-service-key";
 const JWT_SECRET: &str = "race-test-signing-secret-only";
 const ZOS_KID: &str = "jFNXMnFjGrSoDafnLQBohoCNalWcFcTjnKEbkRzWFBHyYJFikdLMHP";
 const WEBHOOK_SECRET: &str = "fixture-signature";
@@ -243,13 +246,31 @@ async fn count_entries(db: &PgPool, user: UserId, kind: &str) -> i64 {
 }
 
 fn server(db: &PgPool, with_stripe: bool) -> Router {
+    server_with(db, with_stripe, ServiceConfig::default())
+}
+
+/// [`server`] whose service endpoints let in aura-gateway's token from `zauth`.
+fn gateway_server(db: &PgPool, zauth: &wiremock::MockServer) -> Router {
+    let service_callers = ServiceCallers::parse(&[ServiceCaller {
+        name: "aura-gateway",
+        identity_id: Some(zauth::GATEWAY),
+    }])
+    .unwrap();
+    let base = ServiceConfig {
+        auth_base_url: zauth.uri(),
+        service_callers,
+        ..ServiceConfig::default()
+    };
+    server_with(db, false, base)
+}
+
+fn server_with(db: &PgPool, with_stripe: bool, base: ServiceConfig) -> Router {
     let config = ServiceConfig {
         auth_cookie_secret: Some(JWT_SECRET.into()),
-        service_api_key: Some(SERVICE_KEY.into()),
         stripe_api_key: with_stripe.then(|| "fixture".into()),
         stripe_webhook_secret: with_stripe.then(|| WEBHOOK_SECRET.into()),
         stripe_prices: StripePrices { pro: Some("price_fixture_pro".into()), ..StripePrices::default() },
-        ..Default::default()
+        ..base
     };
     create_router(AppState::new(Arc::new(PgStore::new(db.clone())), config))
 }
@@ -353,14 +374,16 @@ async fn lazy_monthly_grant_keeps_concurrent_grant_and_charge() {
 #[ignore = "requires disposable PostgreSQL"]
 async fn signup_grant_keeps_concurrent_grant_and_charge() {
     let test = TestDb::new().await;
-    let app = server(&test.pool, false);
+    let zauth = zauth::zauth().await;
+    let gateway = format!("Bearer {}", zauth::token(&zauth.uri(), zauth::GATEWAY));
+    let app = gateway_server(&test.pool, &zauth);
     for competitor in Competitor::ALL {
         let user = seed(&test.pool, false).await;
         let body = json!({"user_id": user.to_string(), "is_zero_pro": true}).to_string();
         let request = post(
             app.clone(),
             "/v1/credits/signup-grant",
-            ("x-api-key", SERVICE_KEY.into()),
+            ("authorization", gateway.clone()),
             body,
         );
         let (status, reply) = race(&test.pool, user, competitor, false, request).await;
