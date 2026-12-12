@@ -20,6 +20,7 @@
 //! `sqlx::migrate!().run()` accepts the result.
 
 mod catalog;
+pub mod diagnosis;
 pub mod plan;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +32,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 
 use catalog::quote_ident;
 pub use catalog::{snapshot, Fact};
+use diagnosis::{ChecksumMatch, Diagnosis, RecordSummary};
 use plan::{decide, fingerprint, is_ddl_only, level, Decision, Record, Refusal, Step};
 
 /// The migrations of this crate, embedded at build time.
@@ -214,6 +216,8 @@ pub enum UpgradeError {
         description: String,
         /// Why.
         refusal: Refusal,
+        /// What the database held, for the log.
+        diagnosis: Box<Diagnosis>,
     },
     /// The upgraded schema still lacks part of the reference schema.
     #[error("after the upgrade the schema still lacks: {}", list(.missing))]
@@ -223,13 +227,24 @@ pub enum UpgradeError {
     },
 }
 
+impl UpgradeError {
+    /// What the database held when the upgrade refused, if it refused.
+    #[must_use]
+    pub fn diagnosis(&self) -> Option<&Diagnosis> {
+        match self {
+            Self::Refused { diagnosis, .. } => Some(diagnosis),
+            _ => None,
+        }
+    }
+}
+
 fn describe_refusal(refusal: &Refusal) -> String {
     match refusal {
         Refusal::RecordedButAbsent { missing } => format!(
             "recorded as applied, but none of its schema is present; missing: {}",
             list(missing)
         ),
-        Refusal::StaleUnconfirmed => "recorded with another checksum (an earlier version of the file), and its schema cannot confirm the current version".to_owned(),
+        Refusal::StaleUnconfirmed => "recorded with a checksum that is not this build's file (an earlier version of it, or a migration of another application), and its schema cannot confirm this version ran".to_owned(),
         Refusal::Partial { present, missing } => format!(
             "partly applied by hand and cannot be completed safely; present: {}; missing: {}",
             list(present),
@@ -317,6 +332,12 @@ pub async fn upgrade_with(
             version: migration.version,
             description: migration.description.to_string(),
             refusal,
+            diagnosis: Box::new(Diagnosis::new(
+                &schema,
+                summarize(&records, migrations),
+                reference.last().unwrap_or(&BTreeSet::new()),
+                &live,
+            )),
         })?;
         let action = carry_out(&mut tx, migration, decision, record).await?;
         if matches!(action, Action::Applied | Action::Repaired { .. }) {
@@ -413,20 +434,73 @@ async fn set_search_path(
 struct StoredRecord {
     checksum: Vec<u8>,
     success: bool,
+    description: String,
+    installed_on: String,
+    execution_time: i64,
 }
 
 async fn read_records(
     tx: &mut Transaction<'_, Postgres>,
 ) -> Result<BTreeMap<i64, StoredRecord>, UpgradeError> {
-    let rows: Vec<(i64, Vec<u8>, bool)> =
-        sqlx::query_as("SELECT version, checksum, success FROM _sqlx_migrations ORDER BY version")
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(database("read _sqlx_migrations"))?;
+    let rows: Vec<(i64, Vec<u8>, bool, String, String, i64)> = sqlx::query_as(
+        "SELECT version, checksum, success, description, \
+                to_char(installed_on AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI\"Z\"'), \
+                execution_time \
+         FROM _sqlx_migrations ORDER BY version",
+    )
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(database("read _sqlx_migrations"))?;
     Ok(rows
         .into_iter()
-        .map(|(version, checksum, success)| (version, StoredRecord { checksum, success }))
+        .map(
+            |(version, checksum, success, description, installed_on, execution_time)| {
+                (
+                    version,
+                    StoredRecord {
+                        checksum,
+                        success,
+                        description,
+                        installed_on,
+                        execution_time,
+                    },
+                )
+            },
+        )
         .collect())
+}
+
+/// The records as the diagnosis prints them: no checksum bytes, only which
+/// file of this build each checksum equals.
+fn summarize(
+    records: &BTreeMap<i64, StoredRecord>,
+    migrations: &[Migration],
+) -> Vec<RecordSummary> {
+    records
+        .iter()
+        .map(|(&version, record)| {
+            let own = migrations.iter().find(|m| m.version == version);
+            let checksum = if own.is_some_and(|m| m.checksum.as_ref() == record.checksum) {
+                ChecksumMatch::SameVersion
+            } else if let Some(other) = migrations
+                .iter()
+                .find(|m| m.checksum.as_ref() == record.checksum)
+            {
+                ChecksumMatch::OtherVersion(other.version)
+            } else {
+                ChecksumMatch::NoFile
+            };
+            RecordSummary {
+                version,
+                description: record.description.clone(),
+                installed_on: record.installed_on.clone(),
+                success: record.success,
+                execution_time: record.execution_time,
+                checksum,
+                expected_description: own.map(|m| m.description.to_string()),
+            }
+        })
+        .collect()
 }
 
 async fn read_live(

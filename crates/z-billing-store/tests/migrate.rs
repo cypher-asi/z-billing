@@ -9,7 +9,8 @@ use sqlx::migrate::{Migration, MigrationType, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgConnection, PgPool};
 use z_billing_store::migrate::{
-    self, plan::Refusal, snapshot, Action, Fact, RecordState, Report, UpgradeError, MIGRATOR,
+    self, diagnosis::ChecksumMatch, plan::Refusal, snapshot, Action, Fact, RecordState, Report,
+    UpgradeError, MIGRATOR,
 };
 
 const STRIPE_TEST_MODE: i64 = 17;
@@ -419,6 +420,65 @@ async fn a_recorded_migration_whose_tables_are_gone_is_refused() {
             .map(|m| m.version)
             .collect::<Vec<_>>()
     );
+    db.finish().await;
+}
+
+/// The state the first production release found (run 48925194119): a record
+/// for version 1 whose checksum is not 0001's, and none of 0001's tables.
+/// The upgrade refuses, changes nothing, and says what the schema holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable PostgreSQL (DATABASE_URL)"]
+async fn a_ledger_from_another_application_is_refused_and_described() {
+    let db = TestDb::new().await;
+    db.execute(
+        "CREATE TABLE _sqlx_migrations (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMPTZ NOT NULL DEFAULT now(),
+            success BOOLEAN NOT NULL,
+            checksum BYTEA NOT NULL,
+            execution_time BIGINT NOT NULL
+        );
+        INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time)
+        VALUES (1, 'init users', '2026-11-02T10:00:00Z', true, '\\x00ff', 2500000);
+        CREATE TABLE app_users (id BIGINT PRIMARY KEY, secret_name TEXT);
+        INSERT INTO app_users VALUES (1, 'row data');",
+    )
+    .await;
+    let before = db.facts().await;
+
+    let error = db.upgrade().await.unwrap_err();
+    assert!(
+        matches!(
+            error,
+            UpgradeError::Refused {
+                version: 1,
+                refusal: Refusal::StaleUnconfirmed,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    let diagnosis = error.diagnosis().expect("a refusal carries a diagnosis");
+    assert_eq!(diagnosis.schema, "public");
+    assert_eq!(diagnosis.records.len(), 1);
+    assert_eq!(diagnosis.records[0].checksum, ChecksumMatch::NoFile);
+    assert!(diagnosis.tables_present.is_empty(), "{diagnosis}");
+    assert!(diagnosis.tables_missing.contains(&"accounts".to_owned()));
+    assert_eq!(diagnosis.other_tables, 1);
+    let text = diagnosis.to_string();
+    assert!(
+        text.contains(
+            "0001 \"init users\", recorded 2026-11-02 10:00Z, its SQL ran; checksum matches no file of this build (this build's 0001 is \"create accounts\")"
+        ),
+        "{text}"
+    );
+    assert!(
+        !text.contains("app_users") && !text.contains("row data"),
+        "{text}"
+    );
+    assert_eq!(db.facts().await, before, "nothing changed");
+    assert_eq!(db.recorded_versions().await, vec![1]);
     db.finish().await;
 }
 

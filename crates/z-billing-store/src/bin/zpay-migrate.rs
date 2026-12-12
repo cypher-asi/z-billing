@@ -85,10 +85,22 @@ async fn run(command: Command, url: &str) -> Result<String, String> {
             .await
             .map(|status| status.to_string()),
     }
-    .map_err(|error| format!("{error}\nnothing was changed (the upgrade runs in one transaction)"));
+    .map_err(|error| failure_message(&error));
     // Closing politely is best effort; the result is already decided.
     let _ = conn.close().await;
     output
+}
+
+/// The error, what the database held if the upgrade refused, and the
+/// reassurance that nothing changed.
+fn failure_message(error: &migrate::UpgradeError) -> String {
+    let mut message = error.to_string();
+    if let Some(diagnosis) = error.diagnosis() {
+        message.push('\n');
+        message.push_str(&diagnosis.to_string());
+    }
+    message.push_str("\nnothing was changed (the upgrade runs in one transaction)");
+    message
 }
 
 /// The parts of a PostgreSQL URL worth masking: host, user and password,
