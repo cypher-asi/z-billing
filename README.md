@@ -109,6 +109,8 @@ PostgreSQL database with three tables:
 
 Atomic operations: credit deduction uses `SELECT ... FOR UPDATE` row locking within a PostgreSQL transaction to prevent overdraft.
 
+Migrations live in `crates/z-billing-store/migrations`. Every release applies pending ones to production with `zpay-migrate` before it deploys; see [docs/production-migrations.md](docs/production-migrations.md), which also covers adding a migration.
+
 ### PostgreSQL tests
 
 `cargo test --workspace` skips the tests that need a database; they are
