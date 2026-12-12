@@ -51,7 +51,7 @@ most one product.
 
 | Source | Key is | Records |
 |---|---|---|
-| `stripe_price_env` | a price setting name, e.g. `STRIPE_PRICE_PRO` | the Stripe price that setting holds ([configuration.md](configuration.md)) |
+| `stripe_price_env` | a former price setting name, e.g. `STRIPE_PRICE_PRO` | the price of that plan; the price is now looked up in Stripe by product metadata ([configuration.md](configuration.md#stripe-plans)), and the key is kept as a stable name |
 | `stripe_price` | a Stripe price id, e.g. `price_123` | a price not held in a setting |
 | `native_subscription_plan` | `accounts.subscription->>'plan'`, e.g. `pro` | native subscriptions |
 | `native_credit_transaction` | `credit_transactions.transaction_type`, e.g. `purchase` | native ledger entries |
@@ -142,9 +142,10 @@ later with an additive migration.
 6. **Nothing is deleted.** Projects and products are archived (`status`), which
    keeps every link and historical record resolvable. Only links can be
    deleted, by an operator.
-7. **Stripe prices are linked by setting name.** The live price id lives in the
-   `STRIPE_PRICE_PRO` setting in `settings.rs`, not in the database, so the seed
-   links the variable name. A price that is not in a setting can be linked by
+7. **Stripe prices are linked by name.** zpay looks the live price up in
+   Stripe (the default price of the product tagged `zpay_plan=pro`; see
+   [configuration.md](configuration.md#stripe-plans)), so it is in neither the
+   code nor the database, and the seed links the stable name `STRIPE_PRICE_PRO`. A price that is not in a setting can be linked by
    id with the `stripe_price` source.
 8. **Seeds cover ZERO and Wilder World only where the mapping is certain.**
    ZERO Pro and ZERO Credits, and Wilder Packs (one-time and auto-buy), which

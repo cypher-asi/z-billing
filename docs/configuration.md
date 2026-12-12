@@ -35,9 +35,7 @@ operator console's readiness check still use them.
 | `ZERO_SIGN_IN_*` | `zero_sign_in_redirect` | Off | zauth does not serve `/oauth/authorize` yet. The agreed values are ready in `ZAUTH_REDIRECT_SIGN_IN` (`https://zauth.zero.tech/oauth/authorize`, `zpay-operator`, `https://zpay.zero.tech/operator/api/sign-in/callback`); switch it on when zauth ships the flow. |
 | `FRONTEND_URL` | `frontend_url` | `https://zpay.zero.tech` | zpay's public URL; zpay serves the Checkout return pages `/checkout/success` and `/checkout/cancelled` and the Customer Portal return page `/portal/returned` itself. |
 | `CORS_ORIGINS` | `cors_origins` | `[]`: no cross-origin access | The operator console is same-origin. Production answered no origin before this change either (preflights from zero.tech, zos, aura and wilderworld origins got no `Access-Control-Allow-Origin`). |
-| `STRIPE_PRICE_PRO` | `stripe_prices.pro` | **PLACEHOLDER** `None` | A live price id charges money; only the user can give it. |
-| `STRIPE_PRICE_PRO_LEGACY`, `STRIPE_PRICE_CRUSADER`, `STRIPE_PRICE_SAGE` | `stripe_prices.*` | **PLACEHOLDER** `None` | As above, if those plans are still billed. |
-| `STRIPE_TEST_PRICE_PRO` | `stripe_test_price_pro` | **PLACEHOLDER** `None` | The Pro price of the separate Stripe test account. |
+| Plan products and prices (formerly `STRIPE_PRICE_PRO`, `STRIPE_PRICE_PRO_LEGACY`, `STRIPE_PRICE_CRUSADER`, `STRIPE_PRICE_SAGE`, `STRIPE_TEST_PRICE_PRO`) | `stripe_plans` (`STRIPE_PLANS`) | Plan keys and names only, no Stripe ids | Looked up in Stripe; see [Stripe plans](#stripe-plans). |
 | `BILLING_CHECK_ENABLED` + `BILLING_CHECK_ORIGIN` | `billing_check_origin` | `None`: page not mounted | Production returned 404 for `/operator/billing-check` before this change. Set an `https` origin to mount it. |
 | `ZOS_API_URL` | `zos_api_url` | `https://zosapi.zero.tech` | The zOS API used across the org (aura-os and zos hard-code it). Calls are made only when the secret `ZOS_API_INTERNAL_TOKEN` is set. |
 | `LISTEN_ADDR` | `listen_addr` | `0.0.0.0:8080` | The previous default; the Vercel function binds Vercel's port instead. |
@@ -47,17 +45,93 @@ operator console's readiness check still use them.
 ### What a placeholder does
 
 - **No operators:** every operator console and catalog write route answers 403.
-- **No live plan prices:** `POST /v1/subscriptions/checkout` and the console's
-  `live-pro-subscription` refuse with an error naming `STRIPE_PRICE_PRO`, and
-  the readiness check says `Not ready: STRIPE_PRICE_PRO`. Subscription webhooks
-  (`customer.subscription.*`, `invoice.paid`) **change no plan and grant no
-  allowance** while no plan price is configured: every price would otherwise
-  read as Mortal and downgrade paying subscribers. They log
-  `No STRIPE_PRICE_* setting is configured` instead.
-- **No test price:** the test-mode billing check cannot start Checkout.
 
 To fill one in, edit `PRODUCTION` in `settings.rs`, run
 `cargo test -p z-billing-service --lib settings` and ship it.
+
+## Stripe plans
+
+Code keeps no Stripe ids: no price ids and no product ids. `STRIPE_PLANS` in
+`settings.rs` lists each plan's key and name, and the service finds the
+plan's product in Stripe itself. It uses the key it already has:
+`STRIPE_API_KEY` for live, and `STRIPE_TEST_API_KEY` for the separate test
+account.
+
+**What the user gives:** on each plan's product in the Stripe dashboard, the
+metadata `zpay_plan` with the value below. Nothing is copied into code or
+Vercel.
+
+| Plan | `zpay_plan` value | Name matched when untagged | Price (the product's default price) | Checkout | Live status |
+|---|---|---|---|---|---|
+| Pro | `pro` | `Pro` | USD 20.00 a month | Yes | Tagged by the user |
+| Crusader | `crusader` | `Crusader` | USD 60.00 a month | Yes | Tagged by the user |
+| Sage | `sage` | `Z Sage` | USD 200.00 a month | Yes | Tagged by the user (Z Sage) |
+| Legacy Pro | `legacy_pro` | `Legacy Pro` | an earlier Pro price | No: it only maps existing subscriptions to Pro | Untagged; optional |
+
+### How a plan is found
+
+1. zpay lists the account's active products
+   (`GET /v1/products?active=true`, default prices expanded).
+2. A plan's product is the one whose metadata `zpay_plan` equals the plan's
+   value. Values are compared exactly after trimming spaces, so `Pro` is not
+   `pro`. A product with a value that names no plan is logged and ignored.
+3. If no product has that metadata, the plan's product is the untagged
+   product whose name equals the plan's name, ignoring case. Tagged products
+   never match by name.
+4. If two or more products match, or none does, the plan is **not resolved**.
+   zpay logs the reason and never guesses.
+5. The plan's price is the product's **active default price**. Making a new
+   price the default in the Stripe dashboard changes what checkout sells, with
+   no code change.
+
+The result is cached for each account and refreshed when a request needs it
+and the copy is more than 5 minutes old. A failed lookup is retried after 30
+seconds, and the last good mapping is kept in the meantime. Each lookup gives
+up after 10 seconds. Nothing is looked up at startup.
+
+### Seeing the mapping zpay resolved
+
+- **Log:** every lookup writes one info line,
+  `Stripe plan products resolved`, with `stripe_account` (`live` or `test`)
+  and a `mapping` field such as
+  `pro -> prod_... "Pro" (by metadata), price price_...; crusader -> ...; sage -> prod_... "Z Sage" (by metadata), price price_...; legacy_pro -> no product (optional; maps existing subscriptions only)`.
+  A plan checkout cannot sell is also logged as an error,
+  `Plan checkout is off: <reason>`. A missing `legacy_pro` is only a debug
+  line.
+- **Operator console:** the `live-readiness` read ("Check live billing
+  settings") shows the same mapping under `Live plan products`, and lists
+  `Pro price (live product zpay_plan=pro)` under "Not ready" when Pro cannot
+  be sold.
+
+### When a plan is not resolved
+
+- **Checkout:** `POST /v1/subscriptions/checkout` and the zOS Pro route
+  answer 503 `service_unavailable`, naming the plan and why (no product,
+  several products, or no active default price). The console's
+  `live-pro-subscription` answers 503 `price_unavailable`, and the test-mode
+  billing check shows "Checkout unavailable". Only that plan is affected.
+- **Stripe unreachable:** the same checkouts answer 503 (the public message
+  doesn't repeat Stripe's error text, but the log does). Subscription webhooks
+  (`customer.subscription.created`/`updated`, subscription `invoice.paid`)
+  answer 503 **before** the event is recorded, so Stripe delivers them again
+  later. Every other route and event works as usual.
+- **No plan resolved at all** (no product tagged or named for any plan):
+  subscription webhooks **change no plan and grant no allowance**, because
+  every price would otherwise read as Mortal and downgrade paying
+  subscribers. They log
+  `No zpay plan has a Stripe product; subscription update left unapplied`.
+
+### Mapping webhooks to plans
+
+A subscription item or invoice line maps to a plan by its **product**
+(`price.product`, or `pricing.price_details.product` on newer API versions).
+Every price of a plan's product, including older prices that existing
+subscribers still pay, maps to that plan. An event that names no product is
+matched by price id against the plans' current default prices. A product
+that belongs to no plan reads as Mortal, as an unknown price did before.
+If subscribers still pay for Pro on a product that isn't tagged `pro`, tag
+that product `legacy_pro` (or name it `Legacy Pro`). Otherwise their next
+subscription update reads as Mortal.
 
 ## Secret environment variables
 
@@ -105,13 +179,44 @@ or change what customers are charged or granted:
 - **Compile-time profile, not a runtime switch.** `local-dev` is a Cargo
   feature, so production cannot be pointed at other settings by an
   environment variable. Tests build `ServiceConfig` directly.
-- **Placeholders keep features off.** Unknown values that grant access or
-  charge money are empty, never guessed.
-- **Unconfigured prices never downgrade.** Without any plan price, subscription
-  webhooks leave accounts as they are rather than mapping every price to
-  Mortal.
-- **Setting names are kept.** Messages and the catalog's `stripe_price_env`
-  links keep naming `STRIPE_PRICE_PRO` and friends; they now name settings.
+- **Placeholders keep features off.** Unknown values that grant access are
+  empty, never guessed.
+- **Stripe plans are found in Stripe, not copied into code.** Code keeps a
+  key and a name per plan (`STRIPE_PLANS`). The service lists the account's
+  active products and takes the one whose metadata `zpay_plan` equals the
+  key: `pro`, `crusader`, `sage`, `legacy_pro`. The values are lowercase and
+  compared exactly after trimming spaces. Only when no product carries the
+  metadata does it fall back to the product name, ignoring case. It then uses
+  that product's active default price. Two matches or none refuse that plan's
+  checkout and are logged; zpay doesn't guess. This replaced hand-copied
+  `price_...` ids (and briefly planned product ids): the user only tags
+  products in the dashboard.
+- **The plans on sale are Pro, Crusader and Sage.** The user tagged the live
+  products `pro` (USD 20 a month), `crusader` (USD 60) and `sage` (Z Sage, USD
+  200). `legacy_pro` is not sold. It is kept, untagged, only so that
+  subscriptions on an earlier Pro product (tagged `legacy_pro` or named
+  `Legacy Pro`) keep mapping to Pro. When it is missing, nothing is blocked
+  and only a debug line is logged.
+- **Refresh on demand, not on a timer.** The mapping is refreshed by the first
+  request that needs it once it is 5 minutes old. zpay runs as a Vercel
+  function, where a background timer doesn't run between requests, and this
+  way startup and tests never wait on Stripe. A new default price is picked up
+  within 5 minutes.
+- **Webhooks map by product.** Every price of a plan's product, old or new,
+  maps to that plan. When Stripe can't be asked, plan webhooks answer 503
+  before the event is claimed, so Stripe retries instead of the event being
+  lost or misread.
+- **No resolved plan never downgrades.** With no plan product found at all,
+  subscription webhooks leave accounts as they are rather than mapping every
+  price to Mortal.
+- **The console's Pro action still requires USD 20.00.** `live-pro-subscription`
+  promises "USD 20.00 monthly" on screen, so it still checks the looked-up
+  price at Stripe and refuses any other amount. Changing Pro's price in Stripe
+  changes `POST /v1/subscriptions/checkout` right away, but the console's Pro
+  action needs a code change to its wording and check.
+- **Catalog link names are kept.** The billing catalog's `stripe_price_env`
+  link keeps the key `STRIPE_PRICE_PRO` as a stable name; no setting holds a
+  price any more.
 - **Compatibility settings wait for their values** (above).
 - **The Customer Portal returns to `/portal/returned`.** It used to return to
   `FRONTEND_URL` + `/settings`, which zpay does not serve, so people leaving

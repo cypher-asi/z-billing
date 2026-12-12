@@ -12,8 +12,8 @@ use z_billing_core::{AccountPatch, CreditTransaction, Plan, Subscription, Subscr
 
 use crate::crypto::{constant_time_eq, hmac_sha256_hex};
 use crate::error::ApiError;
-use crate::config::StripePrices;
 use crate::state::AppState;
+use crate::stripe::plans::{PlanMap, PriceRef};
 
 /// Stripe webhook payload (simplified).
 #[derive(Debug, Deserialize)]
@@ -108,6 +108,17 @@ pub async fn stripe_webhook(
         return Ok(Json(WebhookResponse { received: true }));
     }
 
+    // Plans are looked up before the event is claimed: when Stripe cannot be
+    // asked, the event is refused unclaimed and Stripe delivers it again.
+    let plans = if needs_plans(&webhook) {
+        Some(state.live_plans().await.map_err(|error| {
+            tracing::error!(event_id = %webhook.id, %error, "Stripe webhook deferred: plan products could not be looked up");
+            ApiError::Unavailable("Plan products could not be looked up; deliver again later".into())
+        })?)
+    } else {
+        None
+    };
+
     // Replay protection: reject if this event was already processed
     let Some(mut ledger) = Ledger::begin(state.store.as_ref(), &webhook.id).await? else {
         tracing::warn!(event_id = %webhook.id, "Duplicate Stripe webhook event, skipping");
@@ -125,16 +136,14 @@ pub async fn stripe_webhook(
             handle_payment_succeeded(&webhook.data.object).await?;
         }
         "customer.subscription.created" | "customer.subscription.updated" => {
-            let prices = &state.config.stripe_prices;
-            handle_subscription_update(&mut ledger, &mut notices, prices, &webhook.data.object, event_type)
+            handle_subscription_update(&mut ledger, &mut notices, plans.as_deref(), &webhook.data.object, event_type)
                 .await?;
         }
         "customer.subscription.deleted" => {
             handle_subscription_deleted(&mut ledger, &mut notices, &webhook.data.object).await?;
         }
         "invoice.paid" => {
-            let prices = &state.config.stripe_prices;
-            handle_invoice_paid(&mut ledger, &mut notices, prices, &webhook.data.object).await?;
+            handle_invoice_paid(&mut ledger, &mut notices, plans.as_deref(), &webhook.data.object).await?;
         }
         "invoice.payment_failed" => {
             handle_payment_failed(&mut ledger, &mut notices, &webhook.data.object).await?;
@@ -150,6 +159,16 @@ pub async fn stripe_webhook(
     }
 
     Ok(Json(WebhookResponse { received: true }))
+}
+
+/// Whether the event's plan has to be read from its Stripe product: a
+/// subscription created or updated, or a subscription invoice paid.
+fn needs_plans(webhook: &StripeWebhook) -> bool {
+    match webhook.event_type.as_str() {
+        "customer.subscription.created" | "customer.subscription.updated" => true,
+        "invoice.paid" => webhook.data.object.get("subscription").is_some_and(serde_json::Value::is_string),
+        _ => false,
+    }
 }
 
 /// Lago webhook payload.
@@ -409,7 +428,7 @@ async fn handle_payment_succeeded(data: &serde_json::Value) -> Result<(), ApiErr
 }
 
 /// Resolve the active plan for an invoice from its line items, using the
-/// supplied resolver to map a price ID to a `Plan`.
+/// supplied resolver to map a line's product and price to a `Plan`.
 ///
 /// Picks the line item with the largest positive `amount`. For proration
 /// invoices Stripe emits two lines — a positive line for the new period and
@@ -421,15 +440,16 @@ async fn handle_payment_succeeded(data: &serde_json::Value) -> Result<(), ApiErr
 /// `invoice.paid` arrives.
 fn plan_from_invoice_lines_with_resolver<F>(data: &serde_json::Value, resolver: F) -> Option<Plan>
 where
-    F: Fn(&str) -> Option<Plan>,
+    F: Fn(PriceRef<'_>) -> Option<Plan>,
 {
-    let (_, price_id) = plan_line(data)?;
-    resolver(price_id)
+    let (_, item) = plan_line(data)?;
+    resolver(item)
 }
 
-/// The invoice line that pays for the plan, with its price ID: the line with
-/// the largest positive `amount` (see [`plan_from_invoice_lines_with_resolver`]).
-fn plan_line(data: &serde_json::Value) -> Option<(&serde_json::Value, &str)> {
+/// The invoice line that pays for the plan, with its product and price: the
+/// line with the largest positive `amount` (see
+/// [`plan_from_invoice_lines_with_resolver`]).
+fn plan_line(data: &serde_json::Value) -> Option<(&serde_json::Value, PriceRef<'_>)> {
     let lines = data
         .get("lines")
         .and_then(|l| l.get("data"))
@@ -439,15 +459,12 @@ fn plan_line(data: &serde_json::Value) -> Option<(&serde_json::Value, &str)> {
         .iter()
         .filter_map(|line| {
             let amount = line.get("amount").and_then(serde_json::Value::as_i64)?;
-            let price_id = line
-                .get("price")
-                .and_then(|p| p.get("id"))
-                .and_then(serde_json::Value::as_str)?;
-            Some((amount, line, price_id))
+            let item = PriceRef::from_item(line);
+            (!item.is_empty()).then_some((amount, line, item))
         })
         .filter(|(amount, _, _)| *amount > 0)
         .max_by_key(|(amount, _, _)| *amount)
-        .map(|(_, line, price_id)| (line, price_id))
+        .map(|(_, line, item)| (line, item))
 }
 
 /// Start of the billing period a subscription invoice pays for.
@@ -470,10 +487,11 @@ fn renewal_credits(plan_credits: i64, already_granted: i64) -> i64 {
     (plan_credits - already_granted).max(0)
 }
 
-/// Resolve the active plan for an invoice using the configured Stripe price
-/// IDs (`STRIPE_PRICE_*` settings). `None` when no plan price is configured.
-fn plan_from_invoice_lines(prices: &StripePrices, data: &serde_json::Value) -> Option<Plan> {
-    plan_from_invoice_lines_with_resolver(data, |price_id| prices.plan_for(price_id))
+/// Resolve the active plan for an invoice from the plans' Stripe products.
+/// `None` when no plan has a product.
+fn plan_from_invoice_lines(plans: Option<&PlanMap>, data: &serde_json::Value) -> Option<Plan> {
+    let plans = plans?;
+    plan_from_invoice_lines_with_resolver(data, |item| plans.plan_for(item))
 }
 
 /// Extract user ID from a Stripe subscription or invoice object.
@@ -518,7 +536,7 @@ async fn extract_user_id(
 async fn handle_subscription_update(
     ledger: &mut Ledger<'_>,
     notices: &mut Vec<Notice>,
-    prices: &StripePrices,
+    plans: Option<&PlanMap>,
     data: &serde_json::Value,
     event_type: &str,
 ) -> Result<(), ApiError> {
@@ -540,22 +558,15 @@ async fn handle_subscription_update(
         }
     };
 
-    // Resolve plan from price ID
-    let price_id = data
-        .get("items")
-        .and_then(|i| i.get("data"))
-        .and_then(|d| d.as_array())
-        .and_then(|a| a.first())
-        .and_then(|item| item.get("price"))
-        .and_then(|p| p.get("id"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let Some(plan) = prices.plan_for(price_id) else {
-        // Without configured prices every plan would read as Mortal and
+    // Resolve the plan from the item's Stripe product.
+    let no_item = serde_json::Value::Null;
+    let item = data.pointer("/items/data/0").unwrap_or(&no_item);
+    let Some(plan) = plans.and_then(|plans| plans.plan_for(PriceRef::from_item(item))) else {
+        // With no plan product known every plan would read as Mortal and
         // downgrade paying subscribers; leave the account as it is.
         tracing::error!(
             subscription_id = %subscription_id,
-            "No STRIPE_PRICE_* setting is configured; subscription update left unapplied"
+            "No zpay plan has a Stripe product; subscription update left unapplied"
         );
         return Ok(());
     };
@@ -784,7 +795,7 @@ fn prorated_upgrade_credits(
 async fn handle_invoice_paid(
     ledger: &mut Ledger<'_>,
     notices: &mut Vec<Notice>,
-    prices: &StripePrices,
+    plans: Option<&PlanMap>,
     data: &serde_json::Value,
 ) -> Result<(), ApiError> {
     // Only process subscription invoices
@@ -813,7 +824,7 @@ async fn handle_invoice_paid(
     // invoice (rather than account.subscription) keeps this handler correct
     // even if customer.subscription.updated has not yet been persisted for the
     // same billing event.
-    let Some(plan) = plan_from_invoice_lines(prices, data) else {
+    let Some(plan) = plan_from_invoice_lines(plans, data) else {
         tracing::warn!(
             user_id = %user_id,
             subscription_id = %subscription_id,
@@ -1408,8 +1419,8 @@ mod tests {
 
     // ----- plan_from_invoice_lines_with_resolver -----
 
-    fn test_resolver(price_id: &str) -> Option<Plan> {
-        Some(match price_id {
+    fn test_resolver(item: PriceRef<'_>) -> Option<Plan> {
+        Some(match item.price.unwrap_or_default() {
             "price_pro" => Plan::Pro,
             "price_crusader" => Plan::Crusader,
             "price_sage" => Plan::Sage,

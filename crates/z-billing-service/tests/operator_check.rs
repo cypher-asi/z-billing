@@ -78,6 +78,8 @@ const ORIGIN: &str = "https://staging.example.test";
 const OTHER_ORIGIN: &str = "https://other.example.test";
 #[path = "support/zauth.rs"]
 mod zauth;
+#[path = "support/stripe_plans.rs"]
+mod stripe_plans;
 
 /// The operator's own account (its zero sign in identity), present in the store.
 const ACCOUNT: &str = zauth::OPERATOR;
@@ -96,7 +98,10 @@ fn server(enabled: bool, operators: &str, stripe_key: &str, zauth: &str) -> Test
         operator_grants: OperatorGrants::from_env_value(Some(operators)),
         ..Default::default()
     };
-    TestServer::new(create_router(AppState::new(Arc::new(FixtureStore), config))).unwrap()
+    let mut state = AppState::new(Arc::new(FixtureStore), config);
+    // Stripe lists no Pro product, so checkout has no price.
+    state.plans = stripe_plans::fixed(&[]);
+    TestServer::new(create_router(state)).unwrap()
 }
 
 fn request(app: &TestServer, path: &str) -> TestRequest {
