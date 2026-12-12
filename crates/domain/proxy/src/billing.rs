@@ -1,8 +1,14 @@
 //! z-billing client for credit checks and usage reporting.
+//!
+//! Every call carries aura-gateway's own zauth token as
+//! `Authorization: Bearer` (see [`crate::zauth`]); there is no shared key.
 
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use aura_router_core::AppError;
+
+use crate::zauth::BillingAuth;
 
 /// Response from POST /v1/usage/check.
 #[derive(Debug, Deserialize)]
@@ -812,11 +818,92 @@ fn fireworks_rates(model: &str) -> Option<CacheAwareRates> {
     }
 }
 
+/// POST `body` to z-billing with aura-gateway's zauth token.
+///
+/// - 401: the token is dropped, a new one is fetched and the request is
+///   retried once; a second 401 means billing is unavailable.
+/// - 403: zpay does not allow aura-gateway's identity (its `settings.rs`
+///   `AURA_GATEWAY.identity_id` is missing or different). Not retried.
+/// - 503: zpay could not check the token with zauth; billing is unavailable.
+///
+/// Every failure here is an [`AppError::BillingError`], answered as
+/// 503 `BILLING_UNAVAILABLE`, the same as an unreachable z-billing: the
+/// pre-check fails closed, and a debit after the request is logged.
+/// Any other status is returned for the caller to handle.
+pub async fn post_to_billing(
+    client: &reqwest::Client,
+    auth: &BillingAuth,
+    url: &str,
+    body: &serde_json::Value,
+) -> Result<reqwest::Response, AppError> {
+    let mut retried = false;
+    loop {
+        let token = auth.token().await.map_err(|e| {
+            tracing::error!(error = %e, "Could not get a zauth token for z-billing");
+            AppError::BillingError(format!("zauth sign-in for z-billing failed: {e}"))
+        })?;
+
+        let resp = client
+            .post(url)
+            .bearer_auth(&token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| AppError::BillingError(format!("z-billing unreachable: {e}")))?;
+
+        match resp.status() {
+            StatusCode::UNAUTHORIZED if !retried => {
+                tracing::warn!(
+                    url,
+                    "z-billing refused the zauth token (401); getting a new token and retrying once"
+                );
+                auth.invalidate(&token).await;
+                retried = true;
+            }
+            StatusCode::UNAUTHORIZED => {
+                let detail = resp.text().await.unwrap_or_default();
+                tracing::error!(
+                    url,
+                    detail = %detail,
+                    "z-billing refused a fresh zauth token too (401); treating billing as unavailable"
+                );
+                return Err(AppError::BillingError(
+                    "z-billing refused aura-gateway's zauth token (401)".to_string(),
+                ));
+            }
+            StatusCode::FORBIDDEN => {
+                let detail = resp.text().await.unwrap_or_default();
+                tracing::error!(
+                    url,
+                    detail = %detail,
+                    "z-billing refused aura-gateway's zauth identity (403): zpay's settings.rs \
+                     AURA_GATEWAY.identity_id is missing or is not this identity; not retrying"
+                );
+                return Err(AppError::BillingError(
+                    "z-billing does not allow aura-gateway's identity (403)".to_string(),
+                ));
+            }
+            StatusCode::SERVICE_UNAVAILABLE => {
+                let detail = resp.text().await.unwrap_or_default();
+                tracing::warn!(
+                    url,
+                    detail = %detail,
+                    "z-billing unavailable (503): it could not check the token with zauth"
+                );
+                return Err(AppError::BillingError(
+                    "z-billing unavailable (503)".to_string(),
+                ));
+            }
+            _ => return Ok(resp),
+        }
+    }
+}
+
 /// Pre-check whether a user has sufficient credits.
 pub async fn check_credits(
     client: &reqwest::Client,
     billing_url: &str,
-    api_key: &str,
+    auth: &BillingAuth,
     user_id: &str,
     required_cents: i64,
     provider: Option<&str>,
@@ -834,14 +921,7 @@ pub async fn check_credits(
         request_body["model"] = serde_json::Value::String(model.to_string());
     }
 
-    let resp = client
-        .post(&url)
-        .header("x-api-key", api_key)
-        .header("x-service-name", "aura-router")
-        .json(&request_body)
-        .send()
-        .await
-        .map_err(|e| AppError::BillingError(format!("z-billing unreachable: {e}")))?;
+    let resp = post_to_billing(client, auth, &url, &request_body).await?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -860,7 +940,7 @@ pub async fn check_credits(
 pub async fn report_image_usage(
     client: &reqwest::Client,
     billing_url: &str,
-    api_key: &str,
+    auth: &BillingAuth,
     event_id: &str,
     user_id: &str,
     provider: &str,
@@ -869,25 +949,19 @@ pub async fn report_image_usage(
 ) -> Result<UsageResponse, AppError> {
     let url = format!("{billing_url}/v1/usage");
 
-    let resp = client
-        .post(&url)
-        .header("x-api-key", api_key)
-        .header("x-service-name", "aura-router")
-        .json(&serde_json::json!({
-            "event_id": event_id,
-            "user_id": user_id,
-            "cost_cents": cost_cents,
-            "metric": {
-                "type": "llm_tokens",
-                "provider": provider,
-                "model": model,
-                "input_tokens": 0,
-                "output_tokens": 0
-            }
-        }))
-        .send()
-        .await
-        .map_err(|e| AppError::BillingError(format!("z-billing unreachable: {e}")))?;
+    let body = serde_json::json!({
+        "event_id": event_id,
+        "user_id": user_id,
+        "cost_cents": cost_cents,
+        "metric": {
+            "type": "llm_tokens",
+            "provider": provider,
+            "model": model,
+            "input_tokens": 0,
+            "output_tokens": 0
+        }
+    });
+    let resp = post_to_billing(client, auth, &url, &body).await?;
 
     if !resp.status().is_success() {
         let status = resp.status();
@@ -907,7 +981,7 @@ pub async fn report_image_usage(
 pub async fn report_usage(
     client: &reqwest::Client,
     billing_url: &str,
-    api_key: &str,
+    auth: &BillingAuth,
     event_id: &str,
     user_id: &str,
     provider: &str,
@@ -936,14 +1010,7 @@ pub async fn report_usage(
         body["metadata"] = metadata;
     }
 
-    let resp = client
-        .post(&url)
-        .header("x-api-key", api_key)
-        .header("x-service-name", "aura-router")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| AppError::BillingError(format!("z-billing unreachable: {e}")))?;
+    let resp = post_to_billing(client, auth, &url, &body).await?;
 
     if !resp.status().is_success() {
         let status = resp.status();

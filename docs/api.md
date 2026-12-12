@@ -202,7 +202,7 @@ Client                    aura-router              z-billing         Provider   
 2. **Rate limit check** — Enforce per-user sliding window. Reject with `429` if exceeded.
 3. **Parse request** — Extract `model` and `stream` from the request body. Reject with `400` if the body is invalid or `model` is missing.
 4. **Resolve provider** — Map the model prefix to a provider. Reject with `400` if the model is unsupported or the provider is not configured.
-5. **Pre-check credits** — Call z-billing to confirm the user has at least 1 credit. Reject with `402` if insufficient, `503` if z-billing is unreachable.
+5. **Pre-check credits** — Call z-billing to confirm the user has at least 1 credit. Reject with `402` if insufficient, `503` if z-billing is unreachable or billing auth fails.
 6. **Forward to provider** — Send the request to the upstream provider using the platform API key. Return `502` if the provider is unreachable.
 7. **Return response** — Stream or return the provider response to the client.
 8. **Debit credits** _(background)_ — Post actual token usage cost to z-billing. Fire-and-forget.
@@ -243,7 +243,7 @@ All errors follow a consistent format:
 | 402 | `INSUFFICIENT_CREDITS` | User does not have enough credits. Balance and required amount included in the message string. |
 | 429 | `RATE_LIMITED` | Per-user rate limit exceeded. Response includes `Retry-After` header. |
 | 502 | `PROVIDER_ERROR` | Upstream LLM provider is unreachable or returned an unexpected error |
-| 503 | `BILLING_UNAVAILABLE` | z-billing service is unreachable |
+| 503 | `BILLING_UNAVAILABLE` | z-billing is unreachable or refused aura-gateway's zauth token, or zauth sign-in failed |
 
 ##### 402 Example
 
@@ -283,6 +283,13 @@ aura-router communicates with three backend services. The pre-check call is sync
 |-----------|--------|----------|--------|
 | Credit pre-check | POST | `/v1/usage/check` | Synchronous (blocks request if insufficient) |
 | Debit actual cost | POST | `/v1/usage` | Background (fire-and-forget) |
+
+Both calls carry aura-gateway's own zauth access token (audience
+`z-billing`) as `Authorization: Bearer <token>`; there is no shared API key.
+On `401` aura-gateway gets a new token and retries once. `403` (zpay does
+not allow aura-gateway's identity) is not retried. `403`, `503`, a second
+`401` and zauth failures all count as billing unavailable: the pre-check
+fails closed with `503 BILLING_UNAVAILABLE`, and a failed debit is logged.
 
 ### aura-network
 
@@ -532,7 +539,15 @@ No additional charge on status check.
 | `XAI_API_KEY` | No | — | Platform xAI API key (required for `grok-*`, `aura-grok-*`, and xAI Remote MCP tool requests) |
 | `MOONSHOT_API_KEY` | No | — | Platform Moonshot API key (required for `kimi-k3` and `aura-kimi-k3`) |
 | `Z_BILLING_URL` | Yes | — | z-billing service base URL |
-| `Z_BILLING_API_KEY` | Yes | — | API key for z-billing requests |
+| `ZAUTH_URL` | Yes | — | zauth base URL; aura-gateway signs in there for its z-billing token |
+| `ZAUTH_IDENTITY_ID` | Yes | — | aura-gateway's own zauth identity UUID |
+| `ZAUTH_MACHINE_ID` | Yes | — | UUID of aura-gateway's enrolled machine |
+| `ZAUTH_MACHINE_KEY` | Yes | — | **Secret.** 32-byte zid key seed of the machine key, 64 hex digits |
+| `ZAUTH_MACHINE_KEY_EPOCH` | No | `0` | Machine key epoch |
+| `ZAUTH_AUDIENCE` | No | `z-billing` | Audience the zauth token must carry |
+| `ZAUTH_CHALLENGE_PATH` | No | `/v1/auth/challenge` | zauth challenge endpoint |
+| `ZAUTH_LOGIN_PATH` | No | `/v1/auth/login/machine` | zauth machine-key login endpoint |
+| `ZAUTH_REFRESH_PATH` | No | `/v1/auth/refresh` | zauth session refresh endpoint |
 | `AURA_NETWORK_URL` | No | — | aura-network base URL for usage recording |
 | `AURA_NETWORK_TOKEN` | No | — | Internal service token for aura-network |
 | `AURA_STORAGE_URL` | No | — | aura-storage base URL for event recording |

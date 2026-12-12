@@ -12,3 +12,4 @@ pub mod stream;
 pub mod tripo;
 pub mod veo;
 pub mod video_types;
+pub mod zauth;

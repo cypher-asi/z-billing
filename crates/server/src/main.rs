@@ -1,6 +1,7 @@
 mod handlers;
 mod router;
 mod state;
+mod zauth_settings;
 
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
@@ -30,8 +31,22 @@ async fn main() -> anyhow::Result<()> {
     let anthropic_api_key =
         std::env::var("ANTHROPIC_API_KEY").expect("ANTHROPIC_API_KEY must be set");
     let z_billing_url = std::env::var("Z_BILLING_URL").expect("Z_BILLING_URL must be set");
-    let z_billing_api_key =
-        std::env::var("Z_BILLING_API_KEY").expect("Z_BILLING_API_KEY must be set");
+    let http_client = reqwest::Client::new();
+    // z-billing lets aura-gateway in with its own zauth token, never a
+    // shared key: see zauth_settings.rs for the ZAUTH_* settings.
+    let billing_auth =
+        zauth_settings::billing_auth_from(|name| std::env::var(name).ok(), http_client.clone())
+            .unwrap_or_else(|e| panic!("zauth settings for z-billing: {e}"));
+    {
+        // Sign in once at startup so a zauth or key problem shows in the
+        // logs right away; requests sign in on demand either way.
+        let billing_auth = billing_auth.clone();
+        tokio::spawn(async move {
+            if let Err(e) = billing_auth.token().await {
+                tracing::error!(error = %e, "zauth sign-in for z-billing failed at startup");
+            }
+        });
+    }
 
     let port: u16 = std::env::var("PORT")
         .unwrap_or_else(|_| "3000".to_string())
@@ -87,7 +102,7 @@ async fn main() -> anyhow::Result<()> {
         validator,
         internal_token: InternalToken(internal_token),
         public_rate_limiter,
-        http_client: reqwest::Client::new(),
+        http_client,
         rate_limiter: std::sync::Arc::new(aura_router_proxy::rate_limit::RateLimiter::new(
             rate_limit_rpm,
             60,
@@ -114,7 +129,7 @@ async fn main() -> anyhow::Result<()> {
             .filter(|s| !s.is_empty()),
         ark_api_key: std::env::var("ARK_API_KEY").ok().filter(|s| !s.is_empty()),
         z_billing_url,
-        z_billing_api_key,
+        billing_auth,
         aura_network_url: std::env::var("AURA_NETWORK_URL")
             .ok()
             .filter(|s| !s.is_empty()),

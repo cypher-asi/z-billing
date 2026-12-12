@@ -19,3 +19,7 @@ base64 = { workspace = true }
 aws-config = { workspace = true }
 aws-sdk-s3 = { workspace = true }
 image = { workspace = true }
+hex = "0.4"
+# zid machine keys (ML-DSA-87) sign aura-gateway's zauth login challenge.
+# Same rev as zauth uses, so the signatures are what zauth verifies.
+zid = { git = "https://github.com/cypher-asi/zid", rev = "fb62b6e15b2b9c261845018cafe4b50914227a80", default-features = false }

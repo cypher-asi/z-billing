@@ -73,7 +73,7 @@ pub async fn generate_video_stream(
         let balance = billing::check_credits(
             &state.http_client,
             &state.z_billing_url,
-            &state.z_billing_api_key,
+            &state.billing_auth,
             &auth.user_id,
             cost_cents,
             None,
@@ -221,7 +221,7 @@ pub async fn generate_video_stream(
             let _ = billing::report_image_usage(
                 &gen_state.http_client,
                 &gen_state.z_billing_url,
-                &gen_state.z_billing_api_key,
+                &gen_state.billing_auth,
                 &uuid::Uuid::new_v4().to_string(),
                 &gen_user_id,
                 provider,
@@ -389,7 +389,7 @@ pub async fn generate_video_stream(
             let _ = billing::report_image_usage(
                 &gen_state.http_client,
                 &gen_state.z_billing_url,
-                &gen_state.z_billing_api_key,
+                &gen_state.billing_auth,
                 &uuid::Uuid::new_v4().to_string(),
                 &gen_user_id,
                 "google",

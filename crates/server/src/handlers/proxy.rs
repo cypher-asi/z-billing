@@ -91,7 +91,7 @@ pub async fn messages(
         let balance = billing::check_credits(
             &state.http_client,
             &state.z_billing_url,
-            &state.z_billing_api_key,
+            &state.billing_auth,
             &auth.user_id,
             0,
             Some(provider.name()),
@@ -851,7 +851,7 @@ fn spawn_post_request_tasks(
     if !is_public_guest(user_id) {
         let client = state.http_client.clone();
         let billing_url = state.z_billing_url.clone();
-        let billing_key = state.z_billing_api_key.clone();
+        let billing_auth = state.billing_auth.clone();
         let user_id = user_id_owned.clone();
         let model = model_owned.clone();
         let provider = provider_owned.clone();
@@ -860,7 +860,7 @@ fn spawn_post_request_tasks(
             if let Err(e) = billing::report_usage(
                 &client,
                 &billing_url,
-                &billing_key,
+                &billing_auth,
                 &event_id,
                 &user_id,
                 &provider,
@@ -1106,7 +1106,9 @@ mod tests {
             tripo_api_key: None,
             ark_api_key: None,
             z_billing_url: billing_url,
-            z_billing_api_key: "billing-test-key".to_string(),
+            billing_auth: aura_router_proxy::zauth::BillingAuth::static_token_for_tests(
+                "billing-test-token",
+            ),
             aura_network_url: None,
             aura_network_token: None,
             aura_storage_url: None,

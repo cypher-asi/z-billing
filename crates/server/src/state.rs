@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use aura_router_auth::{InternalToken, PublicRateLimiter, TokenValidator};
 use aura_router_proxy::rate_limit::RateLimiter;
+use aura_router_proxy::zauth::BillingAuth;
 
 /// Shared application state.
 #[derive(Clone)]
@@ -25,7 +26,8 @@ pub struct AppState {
 
     // Service URLs
     pub z_billing_url: String,
-    pub z_billing_api_key: String,
+    /// aura-gateway's own zauth token for z-billing (no shared key).
+    pub billing_auth: BillingAuth,
     pub aura_network_url: Option<String>,
     pub aura_network_token: Option<String>,
     pub aura_storage_url: Option<String>,
