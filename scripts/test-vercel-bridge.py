@@ -142,7 +142,7 @@ def smoke(tmp):
         env = dict(os.environ, DATABASE_URL=f'postgresql://fixture@localhost/postgres?host={sock}&sslmode=disable',
                    STRIPE_API_KEY='offline-fixture', STRIPE_WEBHOOK_SECRET=secret,
                    PAYMENTS_INTERNAL_TOKEN=token, WILDER_PACKS_SCHEDULER_ENABLED='false',
-                   AUTH_BASE_URL='http://127.0.0.1:1', VERCEL_DEV_PORT=str(port))
+                   VERCEL_DEV_PORT=str(port))
         # vercel_runtime 2.4.1 run() binds 127.0.0.1, not LISTEN_ADDR or PORT.
         # Check ownership too: a port allocation race must not test another server.
         with running([BINARY], env) as bridge:

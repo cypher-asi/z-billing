@@ -79,50 +79,55 @@ routes that accepted them before; this change does not touch those routes.
 
 ## How the operator grant works
 
-`OPERATOR_IDENTITY_IDS` is a comma-separated list of zero sign in identity
-UUIDs, set per environment on the billing service:
+`OPERATOR_IDENTITY_IDS` is a list of zero sign in identity UUIDs, a constant
+in `crates/z-billing-service/src/settings.rs` (see
+[configuration.md](configuration.md)):
 
-```
-OPERATOR_IDENTITY_IDS=3f1c...-....,9a2b...-....
+```rust
+operator_identity_ids: &["3f1c...-....", "9a2b...-...."],
 ```
 
-- Unset or empty: nobody is an operator; every signed-in caller gets 403.
+- Empty (production's placeholder until the user names the operators):
+  nobody is an operator; every signed-in caller gets 403.
 - Any entry that is not a UUID: the whole list is refused and logged, and
   nobody is an operator, so a typo can never widen access.
-- Revoking: remove the identity and redeploy. Revoking the person's zero sign
+- Revoking: remove the identity and ship the change. Revoking the person's zero sign
   in session also locks them out at the next check, because every check
   introspects the session.
-- Scope: the grant is read from the environment the service runs in, so
-  production, preview and local runs each have their own list.
+- Scope: production and preview deployments use `PRODUCTION`'s list, local
+  `local-dev` runs use `LOCAL`'s, and tests set their own.
 
-## Environment variables
+## Settings
 
-| Variable | Needed | Default | Purpose |
-|---|---|---|---|
-| `AUTH_BASE_URL` | Yes, for production | `https://zid.zero.tech` | Where zero sign in (zauth) serves `/.well-known/jwks.json` and `/v1/auth/introspect` |
-| `AUTH_ISSUER` | Only if zauth's `JWT_ISSUER` differs from `AUTH_BASE_URL` | `AUTH_BASE_URL` | Expected `iss` |
-| `AUTH_AUDIENCE` | Only if not `z-billing` | `z-billing` | Expected entry in `aud`; must match zauth's `JWT_AUDIENCE`; never `zero-vault` |
-| `OPERATOR_IDENTITY_IDS` | Yes | none (nobody) | Operator grant: zero sign in identity UUIDs |
-| `AUTH_COOKIE_SECRET` | No | none | Not used for operator sessions; only for the existing zOS HS256 routes |
-| `ZERO_SIGN_IN_AUTHORIZE_URL`, `ZERO_SIGN_IN_CLIENT_ID`, `ZERO_SIGN_IN_REDIRECT_URI` | Only for the redirect sign-in | none (off) | zauth's authorize page, `zpay-operator`, and `https://zpay.zero.tech/operator/api/sign-in/callback`; all three turn on "Continue with zero sign in" ([operator-sign-in.md](operator-sign-in.md#cross-site-sign-in-the-redirect-flow)) |
-| `ZERO_SIGN_IN_TOKEN_URL` | No | `AUTH_BASE_URL/v1/oauth/token` | Where the redirect sign-in exchanges its code |
+All but `AUTH_COOKIE_SECRET` are constants in `settings.rs`
+([configuration.md](configuration.md)); `AUTH_COOKIE_SECRET` is a secret
+environment variable.
+
+| Setting | Production | Purpose |
+|---|---|---|
+| `AUTH_BASE_URL` | `https://zauth.zero.tech` | Where zero sign in (zauth) serves `/.well-known/jwks.json` and `/v1/auth/introspect` |
+| `AUTH_ISSUER` | `AUTH_BASE_URL` | Expected `iss`; must equal zauth's `JWT_ISSUER` |
+| `AUTH_AUDIENCE` | `z-billing` | Expected entry in `aud`; must match zauth's `JWT_AUDIENCE`; never `zero-vault` |
+| `OPERATOR_IDENTITY_IDS` | none (nobody), placeholder | Operator grant: zero sign in identity UUIDs |
+| `AUTH_COOKIE_SECRET` (secret) | as set | Not used for operator sessions; only for the existing zOS HS256 routes |
+| `ZERO_SIGN_IN_AUTHORIZE_URL`, `ZERO_SIGN_IN_CLIENT_ID`, `ZERO_SIGN_IN_REDIRECT_URI` | off (prepared in `ZAUTH_REDIRECT_SIGN_IN`) | zauth's authorize page, `zpay-operator`, and `https://zpay.zero.tech/operator/api/sign-in/callback`; all three turn on "Continue with zero sign in" ([operator-sign-in.md](operator-sign-in.md#cross-site-sign-in-the-redirect-flow)) |
+| `ZERO_SIGN_IN_TOKEN_URL` | `AUTH_BASE_URL/v1/oauth/token` | Where the redirect sign-in exchanges its code |
 
 ## What production still needs
 
-Until these are in place, the production session check answers 401 (no token
-reaches zpay) or 503 (the default `AUTH_BASE_URL` does not resolve), and the
+Until these are in place, the production session check answers 401 and the
 console stays locked.
 
-1. **A reachable zero sign in deployment.** Neither `zid.zero.tech` nor
-   `auth.zero.tech` resolves today. Set `AUTH_BASE_URL` (and `AUTH_ISSUER` if
-   it differs) to the zauth deployment that signs operators in.
+1. **The right issuer.** `AUTH_BASE_URL` is `https://zauth.zero.tech`, which
+   serves zauth's JWKS. `AUTH_ISSUER` must equal zauth's production
+   `JWT_ISSUER` (unset there means `https://zid.zero.tech`).
 2. **A billing audience.** That deployment must issue tokens whose `aud` is
    `AUTH_AUDIENCE` (`z-billing` by default). zauth issues one audience per
    server (`JWT_AUDIENCE`, default `zero-vault`), and `zero-vault` tokens are
    refused here.
 3. **Token lifetime of 900 seconds or less** (zauth's default
    `ACCESS_TOKEN_EXPIRY_SECONDS`).
-4. **`OPERATOR_IDENTITY_IDS`** with the identity UUIDs of the people who should
+4. **`OPERATOR_IDENTITY_IDS`** in `settings.rs` with the identity UUIDs of the people who should
    operate billing.
 
 The token reaches zpay.zero.tech through `POST /operator/api/session` (a

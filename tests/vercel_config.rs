@@ -202,7 +202,15 @@ fn prebuild_builds_operator_shell_with_node_before_vercel_packaging() {
         code.contains(" python3 node; do"),
         "build-vercel-prebuilt.sh must require node on PATH"
     );
-    for forbidden in ["npm ci", "npm install", "npm i ", "npm run", "npx ", "yarn", "pnpm"] {
+    for forbidden in [
+        "npm ci",
+        "npm install",
+        "npm i ",
+        "npm run",
+        "npx ",
+        "yarn",
+        "pnpm",
+    ] {
         assert!(
             !script.contains(forbidden),
             "build-vercel-prebuilt.sh must not run `{forbidden}`; the shell builds with `node build.mjs` only"
@@ -247,5 +255,44 @@ fn production_release_waits_for_tests_and_holds_one_lock() {
     assert!(
         !workflow.contains("\n  pull_request_target:"),
         "ci.yml must never run on pull_request_target"
+    );
+}
+
+/// Production is migrated by the tested `zpay-migrate` binary before the new
+/// code is deployed, and a release without the database secret stops first.
+/// See docs/production-migrations.md.
+#[test]
+fn production_is_migrated_before_it_is_deployed() {
+    let path = Path::new(ROOT).join(".github/workflows/ci.yml");
+    let workflow = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{} is unreadable: {error}", path.display()));
+    let start = workflow
+        .find("\n  deploy-production:\n")
+        .expect("ci.yml must define the deploy-production job");
+    let job = &workflow[start..];
+    let position = |needle: &str| {
+        job.find(needle)
+            .unwrap_or_else(|| panic!("deploy-production in ci.yml must contain `{needle}`"))
+    };
+    let settings = position("- name: Check release settings");
+    let secret_check = position("HAS_DATABASE_URL: ${{ secrets.DATABASE_URL != '' }}");
+    let migrate = position("- name: Migrate production database");
+    let apply = position("zpay-migrate\" apply");
+    let deploy = position("- name: Deploy prebuilt output to Vercel production");
+    assert!(
+        settings < secret_check && secret_check < migrate,
+        "the DATABASE_URL presence check must run in Check release settings, before migrating"
+    );
+    assert!(
+        migrate < apply && apply < deploy,
+        "production must be migrated before the deploy step"
+    );
+    assert!(
+        position("EXPECTED_SHA256: ${{ needs.ci.outputs.migrate_sha256 }}") < migrate,
+        "the upgrade tool must be the checksummed binary ci built"
+    );
+    assert!(
+        workflow.contains("migrate_sha256: ${{ steps.package-migrate.outputs.sha256 }}"),
+        "ci must report the upgrade tool's checksum"
     );
 }

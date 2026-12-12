@@ -37,9 +37,7 @@ struct Gate {
 
 impl Gate {
     fn configured(state: &AppState) -> Option<Self> {
-        if std::env::var("BILLING_CHECK_ENABLED").as_deref() != Ok("true") {
-            return None;
-        }
+        let origin = state.config.billing_check_origin.clone()?;
         let test = if state.stripe_test.is_some() {
             TestAccount::Separate
         } else if state
@@ -52,7 +50,6 @@ impl Gate {
         } else {
             return None;
         };
-        let origin = std::env::var("BILLING_CHECK_ORIGIN").ok()?;
         let url = reqwest::Url::parse(&origin).ok()?;
         if url.scheme() != "https" || url.origin().ascii_serialization() != origin {
             return None;

@@ -90,7 +90,8 @@ How a write runs (`src/handlers/operator_console.rs`,
    slot refuses the action with 503 before anything is sent. The separate test
    account (`STRIPE_TEST_API_KEY`) is never used.
 2. `FRONTEND_URL` gives the return addresses: `/checkout/success` and
-   `/checkout/cancelled` for Checkout, `/settings` for the Portal.
+   `/checkout/cancelled` for Checkout, `/portal/returned` for the Portal. zpay
+   serves all three pages itself.
 3. The account's Stripe customer: a linked customer is fetched and must be
    live, not deleted, and not bound to another account (`metadata.user_id`).
    An account with none gets a new live customer (`metadata[user_id]`, an
@@ -134,8 +135,8 @@ cookie. To get the token into the browser, this repo adds the minimal piece:
 
 What the zero sign in side has to provide:
 
-1. A reachable zauth deployment: set `AUTH_BASE_URL` (and `AUTH_ISSUER` if its
-   `JWT_ISSUER` differs).
+1. A reachable zauth deployment: `AUTH_BASE_URL` is `https://zauth.zero.tech`;
+   `AUTH_ISSUER` must match its `JWT_ISSUER`.
 2. Tokens whose `aud` contains `AUTH_AUDIENCE` (`z-billing` by default), not
    `zero-vault`.
 3. A way for an operator to get such a token: today, from zauth's login
@@ -148,7 +149,12 @@ What the zero sign in side has to provide:
 
 ## Settings
 
-| Variable | Needed for | If missing |
+`STRIPE_API_KEY` and `STRIPE_WEBHOOK_SECRET` are secret environment
+variables. Everything else here is a constant in
+`crates/z-billing-service/src/settings.rs`; [configuration.md](configuration.md)
+has the production values.
+
+| Setting | Needed for | If missing |
 |---|---|---|
 | `OPERATOR_IDENTITY_IDS` | Any operator access | Everyone gets 403 |
 | `AUTH_BASE_URL`, `AUTH_ISSUER`, `AUTH_AUDIENCE` | Verifying tokens | 401 or 503; the console stays locked |
@@ -156,12 +162,12 @@ What the zero sign in side has to provide:
 | `STRIPE_API_KEY` (live key) | All live writes | 503 `live_stripe_unavailable` |
 | `STRIPE_WEBHOOK_SECRET` | All live writes (settlement) | 503 `webhook_unavailable` |
 | `STRIPE_PRICE_PRO` (live USD 20 monthly) | `live-pro-subscription` | 503 `price_unavailable` |
-| `FRONTEND_URL` | All live writes, and every user checkout and portal route | 503, logged as `FRONTEND_URL` |
+| `FRONTEND_URL` (production: `https://zpay.zero.tech`) | All live writes, and every user checkout and portal route | 503, logged as `FRONTEND_URL` |
 | `CORS_ORIGINS` | Only for browser apps on other origins | No cross-origin access (the console is same-origin) |
 
 ### FRONTEND_URL
 
-`FRONTEND_URL` must be an absolute `https` URL (plain `http` only for
+The `FRONTEND_URL` setting must be an absolute `https` URL (plain `http` only for
 `localhost`/`127.0.0.1`), with no user info, query or fragment. A trailing
 slash is dropped. There is no fallback: the old default
 `http://localhost:3000` is gone. When it is unset or invalid,
@@ -174,10 +180,9 @@ settings and `zero.tech` defaults; it never used `FRONTEND_URL`.)
 
 ### CORS_ORIGINS
 
-A comma-separated list of exact origins: scheme, host and port only, no path
-and no trailing slash, for example `https://a.example.com,https://b.example.com`
-(spaces around commas are ignored). Unset or empty allows **no**
-cross-origin access. `*` is no longer accepted: it is ignored and logged, and
+A list of exact origins: scheme, host and port only, no path and no trailing
+slash, for example `&["https://a.example.com", "https://b.example.com"]`.
+Empty (production) allows **no** cross-origin access. `*` is no longer accepted: it is ignored and logged, and
 so is any entry that is not an exact `http(s)` origin (a path or trailing
 slash counts as invalid). Listed origins get credentials; others get no CORS
 headers at all. Production answered `Access-Control-Allow-Origin: *` before

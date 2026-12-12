@@ -51,7 +51,7 @@ most one product.
 
 | Source | Key is | Records |
 |---|---|---|
-| `stripe_price_env` | an environment variable name, e.g. `STRIPE_PRICE_PRO` | the Stripe price that setting holds |
+| `stripe_price_env` | a price setting name, e.g. `STRIPE_PRICE_PRO` | the Stripe price that setting holds ([configuration.md](configuration.md)) |
 | `stripe_price` | a Stripe price id, e.g. `price_123` | a price not held in a setting |
 | `native_subscription_plan` | `accounts.subscription->>'plan'`, e.g. `pro` | native subscriptions |
 | `native_credit_transaction` | `credit_transactions.transaction_type`, e.g. `purchase` | native ledger entries |
@@ -113,11 +113,9 @@ write is logged with the operator's identity.
 `0018` creates four tables and seeds them; it does not alter, lock or add
 triggers to any existing table, and nothing that existed before reads the new
 tables, so existing API behaviour does not change whether or not it has been
-applied. Like every migration, apply it to production with
-`sqlx migrate run --source crates/z-billing-store/migrations` (see
-[vercel-rust-preview.md](vercel-rust-preview.md), "Database migrations come
-first"). Until then the catalog routes answer 500. The seeds use
-`ON CONFLICT DO NOTHING`.
+applied. Like every migration, the release applies it to production before
+deploying (see [production-migrations.md](production-migrations.md)). Until
+then the catalog routes answer 500. The seeds use `ON CONFLICT DO NOTHING`.
 
 ## Decisions
 
@@ -145,7 +143,7 @@ later with an additive migration.
    keeps every link and historical record resolvable. Only links can be
    deleted, by an operator.
 7. **Stripe prices are linked by setting name.** The live price id lives in the
-   `STRIPE_PRICE_PRO` environment variable, not in the database, so the seed
+   `STRIPE_PRICE_PRO` setting in `settings.rs`, not in the database, so the seed
    links the variable name. A price that is not in a setting can be linked by
    id with the `stripe_price` source.
 8. **Seeds cover ZERO and Wilder World only where the mapping is certain.**

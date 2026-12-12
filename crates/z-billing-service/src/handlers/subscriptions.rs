@@ -57,11 +57,13 @@ pub(crate) fn return_base(state: &AppState) -> Result<&str, ApiError> {
         .ok_or_else(|| ApiError::Unavailable("Checkout is unavailable: FRONTEND_URL is not configured".into()))
 }
 
-fn stripe_price_id_for_plan(plan: &str) -> Result<String, ApiError> {
-    let env_key = match plan {
-        "pro" => "STRIPE_PRICE_PRO",
-        "crusader" => "STRIPE_PRICE_CRUSADER",
-        "sage" => "STRIPE_PRICE_SAGE",
+/// The live Stripe price of `plan`, from the `STRIPE_PRICE_*` settings.
+fn stripe_price_id_for_plan(state: &AppState, plan: &str) -> Result<String, ApiError> {
+    let prices = &state.config.stripe_prices;
+    let (price, setting) = match plan {
+        "pro" => (&prices.pro, "STRIPE_PRICE_PRO"),
+        "crusader" => (&prices.crusader, "STRIPE_PRICE_CRUSADER"),
+        "sage" => (&prices.sage, "STRIPE_PRICE_SAGE"),
         _ => {
             return Err(ApiError::BadRequest(format!(
                 "Invalid plan: '{plan}'. Must be pro, crusader, or sage."
@@ -69,16 +71,16 @@ fn stripe_price_id_for_plan(plan: &str) -> Result<String, ApiError> {
         }
     };
 
-    std::env::var(env_key).map_err(|_| {
+    price.clone().ok_or_else(|| {
         ApiError::Internal(format!(
-            "Stripe price not configured for plan '{plan}' (missing {env_key})"
+            "Stripe price not configured for plan '{plan}' (missing {setting})"
         ))
     })
 }
 
 /// Resolve the operator plan against Stripe, not just local configuration.
 pub(super) async fn operator_price(state: &AppState) -> Result<String, ApiError> {
-    let id = stripe_price_id_for_plan("pro")?;
+    let id = stripe_price_id_for_plan(state, "pro")?;
     let stripe = state.stripe.as_ref().ok_or_else(|| ApiError::Internal("Stripe not configured".into()))?;
     let price = stripe.get_price(&id).await
         .map_err(|e| ApiError::Internal(format!("Stripe price lookup failed: {e}")))?;
@@ -89,10 +91,13 @@ pub(super) async fn operator_price(state: &AppState) -> Result<String, ApiError>
 /// Resolve the separate test account's Pro price (`STRIPE_TEST_PRICE_PRO`)
 /// against that account. Must be the same test-mode $20 monthly price.
 pub(super) async fn operator_test_price(state: &AppState) -> Result<String, ApiError> {
-    let id = std::env::var("STRIPE_TEST_PRICE_PRO")
-        .ok()
-        .map(|s| s.trim().to_string())
+    let id = state
+        .config
+        .stripe_test_price_pro
+        .as_deref()
+        .map(str::trim)
         .filter(|s| !s.is_empty())
+        .map(str::to_owned)
         .ok_or_else(|| ApiError::Internal("STRIPE_TEST_PRICE_PRO is not set".into()))?;
     let stripe = state
         .stripe_test
@@ -203,7 +208,7 @@ pub async fn checkout(
     auth: AuthUser,
     Json(body): Json<SubscriptionCheckoutRequest>,
 ) -> Result<Json<CheckoutResponse>, ApiError> {
-    let price_id = stripe_price_id_for_plan(&body.plan)?;
+    let price_id = stripe_price_id_for_plan(&state, &body.plan)?;
     let base = return_base(&state)?;
     let success_url = format!("{base}/checkout/success");
     let cancel_url = format!("{base}/checkout/cancelled");
@@ -267,7 +272,7 @@ pub async fn portal(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
 ) -> Result<Json<CheckoutResponse>, ApiError> {
-    let return_url = format!("{}/settings", return_base(&state)?);
+    let return_url = super::checkout_pages::portal_return_url(return_base(&state)?);
     portal_for(&state, &auth, &return_url).await
 }
 
@@ -435,7 +440,7 @@ pub async fn subscribe_zero_pro(
     }
 
     // Get the Pro price (standard $20 for new signups)
-    let price_id = stripe_price_id_for_plan("pro")?;
+    let price_id = stripe_price_id_for_plan(&state, "pro")?;
 
     // Get or create Stripe customer
     let customer_id = if let Some(cid) = account.as_ref().and_then(|a| a.stripe_customer_id.as_deref()) {

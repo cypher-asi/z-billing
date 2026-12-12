@@ -43,9 +43,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     tracing::info!("Running database migrations");
-    sqlx::migrate!("../z-billing-store/migrations")
-        .run(&pool)
-        .await?;
+    let report = z_billing_store::migrate::upgrade(&mut *pool.acquire().await?, false).await?;
+    for line in report.to_string().lines() {
+        tracing::info!("{line}");
+    }
     tracing::info!("Migrations complete");
 
     let store: Arc<dyn z_billing_store::Store> = Arc::new(z_billing_store::PgStore::new(pool));

@@ -1,4 +1,5 @@
-//! Storage layer for zpay.
+//! Storage layer for zpay. [`migrate`] brings a database up to the
+//! migrations in `migrations/` (docs/production-migrations.md).
 //!
 //! PostgreSQL is zpay's only database. Every backend implements the
 //! [`Store`] trait:
@@ -18,6 +19,7 @@
 pub mod catalog;
 pub mod error;
 pub mod memory;
+pub mod migrate;
 pub mod postgres;
 
 pub use catalog::Catalog;

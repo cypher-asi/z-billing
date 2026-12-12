@@ -325,11 +325,8 @@ fn read_transactions(state: &AppState, id: &UserId) -> Result<Response, Fail> {
     ))
 }
 
-fn pro_price() -> Option<String> {
-    std::env::var("STRIPE_PRICE_PRO")
-        .ok()
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
+fn pro_price(state: &AppState) -> Option<String> {
+    state.config.stripe_prices.pro.clone()
 }
 
 fn readiness(state: &AppState) -> Response {
@@ -343,7 +340,7 @@ fn readiness(state: &AppState) -> Response {
     let missing = [
         (key != "live key set", "STRIPE_API_KEY"),
         (!webhook, "STRIPE_WEBHOOK_SECRET"),
-        (pro_price().is_none(), "STRIPE_PRICE_PRO"),
+        (pro_price(state).is_none(), "STRIPE_PRICE_PRO"),
         (state.config.frontend_url.is_none(), "FRONTEND_URL"),
     ]
     .iter()
@@ -360,7 +357,7 @@ fn readiness(state: &AppState) -> Response {
         format!(
             "STRIPE_API_KEY: {key}. STRIPE_WEBHOOK_SECRET: {}. STRIPE_PRICE_PRO: {}. FRONTEND_URL: {}. The separate Stripe test account is {} and is never used by live actions.",
             set(webhook),
-            set(pro_price().is_some()),
+            set(pro_price(state).is_some()),
             set(state.config.frontend_url.is_some()),
             if state.stripe_test.is_some() { "configured" } else { "not configured" },
         ),
@@ -438,7 +435,7 @@ async fn checkout(state: &AppState, id: &UserId, subscription: bool) -> Result<R
     let stripe = live_stripe(state)?;
     let base = return_base(state)?.to_owned();
     let price = if subscription {
-        pro_price().ok_or_else(|| {
+        pro_price(state).ok_or_else(|| {
             tracing::error!("STRIPE_PRICE_PRO is not set; the live Pro action is off");
             fail(StatusCode::SERVICE_UNAVAILABLE, "price_unavailable", "STRIPE_PRICE_PRO is not set. The Pro action is off.")
         })?
@@ -491,7 +488,7 @@ async fn checkout(state: &AppState, id: &UserId, subscription: bool) -> Result<R
 
 async fn portal(state: &AppState, id: &UserId) -> Result<Response, Fail> {
     let stripe = live_stripe(state)?;
-    let return_url = format!("{}/settings", return_base(state)?);
+    let return_url = super::checkout_pages::portal_return_url(return_base(state)?);
     let account = load_account(state, id)?;
     if account.as_ref().and_then(|a| a.stripe_customer_id.as_ref()).is_none() {
         return Err(fail(

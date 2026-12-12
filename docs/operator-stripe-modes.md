@@ -83,15 +83,18 @@ explains how the two are kept apart and how to turn test mode on.
 2. In the Stripe **test** dashboard, add a webhook endpoint for
    `https://<host>/webhooks/stripe/test` and create the USD 20.00 monthly Pro
    price. Configure the test Customer Portal.
-3. Set these in Vercel (Production):
+3. Set the two secrets in Vercel (Production):
    - `STRIPE_TEST_API_KEY`
    - `STRIPE_TEST_WEBHOOK_SECRET`
-   - `STRIPE_TEST_PRICE_PRO`
-   - to show the page: `BILLING_CHECK_ENABLED` and `BILLING_CHECK_ORIGIN`,
-     plus working zero sign in settings and the operator in
-     `OPERATOR_IDENTITY_IDS` ([operator-identity.md](operator-identity.md)).
+4. In `PRODUCTION` in `crates/z-billing-service/src/settings.rs`
+   ([configuration.md](configuration.md)), set:
+   - `stripe_test_price_pro` (`STRIPE_TEST_PRICE_PRO`), the test price id
+   - to show the page: `billing_check_origin` (`BILLING_CHECK_ENABLED` and
+     `BILLING_CHECK_ORIGIN`), plus working zero sign in settings and the
+     operator in `operator_identity_ids` ([operator-identity.md](operator-identity.md)).
 
-   Redeploy. To turn test mode off, remove `STRIPE_TEST_API_KEY`.
+   Ship it (or redeploy after changing only the secrets). To turn test mode
+   off, remove `STRIPE_TEST_API_KEY`.
 
 ## Tests
 

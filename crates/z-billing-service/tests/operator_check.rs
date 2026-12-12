@@ -86,10 +86,8 @@ const OTHER: &str = zauth::MEMBER;
 const TEST_KEY: &str = "sk_test_fixture";
 
 fn server(enabled: bool, operators: &str, stripe_key: &str, zauth: &str) -> TestServer {
-    std::env::set_var("BILLING_CHECK_ENABLED", enabled.to_string());
-    std::env::set_var("BILLING_CHECK_ORIGIN", ORIGIN);
-    std::env::remove_var("STRIPE_PRICE_PRO"); // Never resolve an inherited price at Stripe.
     let config = ServiceConfig {
+        billing_check_origin: enabled.then(|| ORIGIN.into()),
         // Both pass global CORS; only ORIGIN may pass the operator POST guard.
         cors_origins: vec![ORIGIN.into(), OTHER_ORIGIN.into()],
         stripe_api_key: Some(stripe_key.into()),

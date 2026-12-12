@@ -18,6 +18,7 @@ use z_billing_core::{
     Account, AccountPatch, CreditTransaction, Plan, Subscription, SubscriptionStatus,
     TransactionId, UsageEvent, UserId,
 };
+use z_billing_service::config::StripePrices;
 use z_billing_service::operator_access::OperatorGrants;
 use z_billing_service::{create_router, AppState, ServiceConfig, StripeClient};
 use z_billing_store::{Result, Store};
@@ -131,6 +132,8 @@ struct Setup<'a> {
     /// Where every Stripe client in the router sends its requests.
     stripe: &'a str,
     cors: &'a [&'a str],
+    /// The `STRIPE_PRICE_PRO` setting.
+    pro_price: Option<&'a str>,
 }
 
 impl<'a> Setup<'a> {
@@ -144,6 +147,7 @@ impl<'a> Setup<'a> {
             frontend: Some(FRONTEND),
             stripe,
             cors: &[],
+            pro_price: None,
         }
     }
 
@@ -158,6 +162,7 @@ impl<'a> Setup<'a> {
             stripe_test_webhook_secret: self.test_key.map(|_| "whsec_test_fixture".into()),
             frontend_url: self.frontend.map(Into::into),
             cors_origins: self.cors.iter().map(|s| (*s).to_owned()).collect(),
+            stripe_prices: StripePrices { pro: self.pro_price.map(Into::into), ..StripePrices::default() },
             ..ServiceConfig::default()
         };
         let mut state = AppState::new(store, config);
@@ -365,9 +370,7 @@ async fn reads_show_only_the_operators_own_account() {
     assert!(!evidence.contains("999"), "{evidence}");
 
     let body: Value = as_operator(act(&app, "live-readiness", false), &z, OPERATOR).await.json();
-    // STRIPE_PRICE_PRO is process-wide and another test sets it; the rest is fixed.
-    let status = body["status"].as_str().unwrap();
-    assert!(status == "Live actions ready" || status == "Not ready: STRIPE_PRICE_PRO", "{status}");
+    assert_eq!(body["status"], "Not ready: STRIPE_PRICE_PRO");
     let evidence = body["evidence"].as_str().unwrap();
     assert!(!evidence.contains(LIVE_KEY) && !evidence.contains(LIVE_WHSEC) && !evidence.contains(FRONTEND));
 }
@@ -513,11 +516,10 @@ async fn live_actions_open_stripe_hosted_pages_for_the_operators_account() {
     stripe.reset().await;
 
     // Pro: no price configured -> 503 naming it; then a verified live price.
-    std::env::remove_var("STRIPE_PRICE_PRO");
     let response = as_operator(act(&app, "live-pro-subscription", true), &z, OPERATOR).await;
     response.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     assert!(response.json::<Value>()["message"].as_str().unwrap().contains("STRIPE_PRICE_PRO"));
-    std::env::set_var("STRIPE_PRICE_PRO", "price_pro");
+    let app = Setup { pro_price: Some("price_pro"), ..Setup::new(&z, &stripe.uri()) }.build(store.clone());
     Mock::given(method("GET"))
         .and(path("/customers/cus_new"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -573,13 +575,12 @@ async fn live_actions_open_stripe_hosted_pages_for_the_operators_account() {
     let response = as_operator(act(&app, "live-pro-subscription", true), &z, OPERATOR).await;
     response.assert_status(StatusCode::CONFLICT);
     assert_eq!(response.json::<Value>()["error"], "already_subscribed");
-    std::env::remove_var("STRIPE_PRICE_PRO");
 
     // Portal for the linked live customer, returning to FRONTEND_URL.
     Mock::given(method("POST"))
         .and(path("/billing_portal/sessions"))
         .and(body_string_contains("customer=cus_new"))
-        .and(body_string_contains("return_url=https%3A%2F%2Fapp.example.test%2Fsettings"))
+        .and(body_string_contains("return_url=https%3A%2F%2Fapp.example.test%2Fportal%2Freturned"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "object": "billing_portal.session", "livemode": true, "customer": "cus_new",
             "url": "https://billing.stripe.com/p/session/live_fixture"
