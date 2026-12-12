@@ -51,7 +51,7 @@ most one product.
 
 | Source | Key is | Records |
 |---|---|---|
-| `stripe_price_env` | an environment variable name, e.g. `STRIPE_PRICE_PRO` | the Stripe price that setting holds |
+| `stripe_price_env` | a price setting name, e.g. `STRIPE_PRICE_PRO` | the Stripe price that setting holds ([configuration.md](configuration.md)) |
 | `stripe_price` | a Stripe price id, e.g. `price_123` | a price not held in a setting |
 | `native_subscription_plan` | `accounts.subscription->>'plan'`, e.g. `pro` | native subscriptions |
 | `native_credit_transaction` | `credit_transactions.transaction_type`, e.g. `purchase` | native ledger entries |
@@ -145,7 +145,7 @@ later with an additive migration.
    keeps every link and historical record resolvable. Only links can be
    deleted, by an operator.
 7. **Stripe prices are linked by setting name.** The live price id lives in the
-   `STRIPE_PRICE_PRO` environment variable, not in the database, so the seed
+   `STRIPE_PRICE_PRO` setting in `settings.rs`, not in the database, so the seed
    links the variable name. A price that is not in a setting can be linked by
    id with the `stripe_price` source.
 8. **Seeds cover ZERO and Wilder World only where the mapping is certain.**

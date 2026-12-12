@@ -25,6 +25,7 @@ use tower::Service;
 use z_billing_core::{Account, CreditTransaction, UsageEvent, UsageMetric, UsageSource, UserId};
 use z_billing_service::handlers::credits::{try_daily_grant, try_monthly_allowance};
 use z_billing_service::handlers::subscriptions::save_stripe_customer;
+use z_billing_service::config::StripePrices;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::{postgres::conn, PgStore};
 
@@ -247,6 +248,7 @@ fn server(db: &PgPool, with_stripe: bool) -> Router {
         service_api_key: Some(SERVICE_KEY.into()),
         stripe_api_key: with_stripe.then(|| "fixture".into()),
         stripe_webhook_secret: with_stripe.then(|| WEBHOOK_SECRET.into()),
+        stripe_prices: StripePrices { pro: Some("price_fixture_pro".into()), ..StripePrices::default() },
         ..Default::default()
     };
     create_router(AppState::new(Arc::new(PgStore::new(db.clone())), config))

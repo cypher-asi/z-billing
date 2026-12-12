@@ -1,10 +1,11 @@
-//! Settings of the zero sign in redirect flow, read once at startup.
+//! Settings of the zero sign in redirect flow, checked once at startup.
 //!
+//! The values are constants in `crate::settings` (`zero_sign_in_redirect`).
 //! The flow is enabled only when `ZERO_SIGN_IN_AUTHORIZE_URL`,
 //! `ZERO_SIGN_IN_CLIENT_ID` and `ZERO_SIGN_IN_REDIRECT_URI` are all set and
 //! valid. Anything else (nothing set, only some set, any invalid) leaves it
 //! disabled; the operator console then falls back to its token sign in.
-//! Errors and logs name variables only, never their values.
+//! Errors and logs name settings only, never their values.
 
 use reqwest::Url;
 
@@ -21,7 +22,7 @@ pub const TOKEN_URL_VAR: &str = "ZERO_SIGN_IN_TOKEN_URL";
 const DEFAULT_TOKEN_PATH: &str = "/v1/oauth/token";
 const MAX_CLIENT_ID_LEN: usize = 128;
 
-/// The four raw settings, as read from the environment. Blank counts as unset.
+/// The four raw settings. Blank counts as unset.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RawRedirectSignIn<'a> {
     /// `ZERO_SIGN_IN_AUTHORIZE_URL`.
@@ -63,20 +64,11 @@ pub struct RedirectSignInConfig {
 }
 
 impl RedirectSignInConfig {
-    /// Read the settings from the environment. `None` (with a log naming the
-    /// variables at fault) when the flow is not, or not validly, configured.
+    /// Check the configured settings. `None` (with a log naming the settings
+    /// at fault) when the flow is not, or not validly, configured.
     #[must_use]
-    pub fn from_env(auth_base_url: &str) -> Option<Self> {
-        let get = |name: &str| std::env::var(name).ok();
-        let (authorize_url, client_id) = (get(AUTHORIZE_URL_VAR), get(CLIENT_ID_VAR));
-        let (redirect_uri, token_url) = (get(REDIRECT_URI_VAR), get(TOKEN_URL_VAR));
-        let raw = RawRedirectSignIn {
-            authorize_url: authorize_url.as_deref(),
-            client_id: client_id.as_deref(),
-            redirect_uri: redirect_uri.as_deref(),
-            token_url: token_url.as_deref(),
-        };
-        match Self::from_values(&raw, auth_base_url) {
+    pub fn configured(raw: &RawRedirectSignIn<'_>, auth_base_url: &str) -> Option<Self> {
+        match Self::from_values(raw, auth_base_url) {
             Ok(Some(config)) => {
                 tracing::info!("zero sign in redirect is enabled for the operator console");
                 Some(config)

@@ -19,6 +19,7 @@ use sqlx::PgPool;
 use tokio::net::TcpListener;
 use tokio::sync::Barrier;
 use z_billing_core::Plan;
+use z_billing_service::config::StripePrices;
 use z_billing_service::crypto::hmac_sha256_hex;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::PgStore;
@@ -72,6 +73,8 @@ async fn serve(db: &PgPool) -> String {
     let config = ServiceConfig {
         stripe_api_key: Some("fixture".into()),
         stripe_webhook_secret: Some(WEBHOOK_SECRET.into()),
+        // A configured plan price makes the renewal's unknown price read as Mortal.
+        stripe_prices: StripePrices { pro: Some("price_fixture_pro".into()), ..StripePrices::default() },
         ..Default::default()
     };
     let router = create_router(AppState::new(Arc::new(PgStore::new(db.clone())), config));

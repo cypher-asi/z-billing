@@ -79,12 +79,8 @@ struct Keys {
 }
 
 fn server(keys: Keys) -> TestServer {
-    std::env::set_var("BILLING_CHECK_ENABLED", "true");
-    std::env::set_var("BILLING_CHECK_ORIGIN", ORIGIN);
-    // Never resolve an inherited price at Stripe.
-    std::env::remove_var("STRIPE_PRICE_PRO");
-    std::env::remove_var("STRIPE_TEST_PRICE_PRO");
     let config = ServiceConfig {
+        billing_check_origin: Some(ORIGIN.into()),
         cors_origins: vec![ORIGIN.into()],
         auth_cookie_secret: Some(SIGNING.into()),
         auth_base_url: ZAUTH.get().unwrap().clone(),

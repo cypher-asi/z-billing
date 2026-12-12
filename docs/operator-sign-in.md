@@ -272,18 +272,20 @@ an `S256` challenge) and `/v1/oauth/token` (checking `S256(code_verifier)`):
 
 ### Turning it on
 
-zpay's settings (all three required; any invalid one keeps the flow off and is
-logged by name):
+zpay's settings, prepared as `ZAUTH_REDIRECT_SIGN_IN` in
+`crates/z-billing-service/src/settings.rs`: set
+`PRODUCTION.zero_sign_in_redirect` to it and ship (all three required; any
+invalid one keeps the flow off and is logged by name):
 
-| Variable | Value |
+| Setting | Value |
 |---|---|
 | `ZERO_SIGN_IN_AUTHORIZE_URL` | `https://zauth.zero.tech/oauth/authorize` (https only; http only for localhost; no query or fragment) |
 | `ZERO_SIGN_IN_CLIENT_ID` | `zpay-operator` |
 | `ZERO_SIGN_IN_REDIRECT_URI` | `https://zpay.zero.tech/operator/api/sign-in/callback` |
 | `ZERO_SIGN_IN_TOKEN_URL` | Optional; default `AUTH_BASE_URL/v1/oauth/token` |
 
-plus `AUTH_BASE_URL` (and `AUTH_ISSUER`) pointing at that zauth and
-`OPERATOR_IDENTITY_IDS` ([operator-identity.md](operator-identity.md)). No
+plus `AUTH_BASE_URL` (`https://zauth.zero.tech`; `AUTH_ISSUER` matching its
+`JWT_ISSUER`) and `OPERATOR_IDENTITY_IDS` ([operator-identity.md](operator-identity.md)). No
 Vercel route changes: `/operator/api/*` already reaches the billing function.
 
 ## Tests

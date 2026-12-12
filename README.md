@@ -26,13 +26,13 @@ The Rust crates, JWT audience, and health response retain their `z-billing` iden
 ### Setup
 
 ```
-cp .env.example .env
-# Edit .env with your database URL and auth config
-
-cargo run --release -p z-billing-service
+export DATABASE_URL=postgres://...   # plus any other secrets you need, below
+cargo run -p z-billing-service --features local-dev
 ```
 
-The server starts on `http://0.0.0.0:8080` by default.
+The server starts on `http://127.0.0.1:8080` with the developer settings
+(`settings::LOCAL`). Without `--features local-dev` it runs production's
+settings and listens on `0.0.0.0:8080`.
 
 ### Health Check
 
@@ -40,10 +40,36 @@ The server starts on `http://0.0.0.0:8080` by default.
 curl http://localhost:8080/health
 ```
 
-### Environment Variables
+### Configuration
+
+Non-secret settings (zero sign in URLs, operators, Stripe price ids, return
+URL, CORS, limits) are constants in
+[`crates/z-billing-service/src/settings.rs`](crates/z-billing-service/src/settings.rs),
+not environment variables. See [docs/configuration.md](docs/configuration.md)
+for the production values and how to change them.
+
+Only secrets are environment variables:
 
 | Variable | Required | Description |
 |---|---|---|
+| `DATABASE_URL` | Yes | PostgreSQL connection string; the service refuses to start without it |
+| `ZPAY_API_KEY` | Yes | Service-to-service auth key, the shared secret callers such as aura-router send in `X-API-Key`. The deprecated name `SERVICE_API_KEY` is read when `ZPAY_API_KEY` is unset or empty |
+| `STRIPE_API_KEY` | For payments | Stripe secret key |
+| `STRIPE_WEBHOOK_SECRET` | For payments | Stripe webhook signing secret |
+| `STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET` | No | Separate Stripe test account for the operator console |
+| `PAYMENTS_INTERNAL_TOKEN` | No | Payments internal API credential (falls back to `INTERNAL_SERVICE_TOKEN`) |
+| `ZOS_API_INTERNAL_TOKEN` | No | zOS Pro status sync (falls back to `INTERNAL_SERVICE_TOKEN`) |
+| `ADMIN_API_KEY` | No | Admin key for manual credit operations |
+| `AUTH_COOKIE_SECRET` | No | Shared secret for HS256 token validation (same as aura-network); not accepted for operator sessions |
+| `MIXPANEL_PROJECT_TOKEN` | No | Mixpanel project token for server-side billing analytics |
+| `ANTHROPIC_ADMIN_API_KEY` | No | Anthropic Admin API key; when set with Mixpanel, syncs authoritative daily provider cost |
+| `LAGO_API_KEY`, `LAGO_WEBHOOK_SECRET` | No | Lago credentials, with the `LAGO_API_URL` and `LAGO_ORGANIZATION_ID` of that Lago |
+
+The zOS/Wilder compatibility routes still read some non-secret variables
+until their production values are known; [docs/configuration.md](docs/configuration.md#not-moved-yet)
+lists them.
+
+---|---|---|
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
 | `LISTEN_ADDR` | No | Bind address (default: `0.0.0.0:8080`, Render uses `0.0.0.0:10000`) |
 | `AUTH_BASE_URL` | No | zero sign in (zauth) base URL: JWKS and session introspection; also the legacy RS256 JWKS (default: `https://zid.zero.tech`) |
@@ -78,7 +104,7 @@ curl http://localhost:8080/health
 
 ## API Reference
 
-The operator console at `/` and `/operator` works against production for authorized operators: zero sign in plus `OPERATOR_IDENTITY_IDS`. Its live API (`/operator/api/workflows`, `/operator/api/actions/:id`) starts live-mode Stripe Checkout and Customer Portal sessions for the operator's own account; see [the live console](docs/operator-console-live.md) and [how operators are authorized](docs/operator-identity.md). The [operator billing runbook](docs/operator-billing-check.md) covers the staging-only `/operator/billing-check`. An optional, separate Stripe test account (`STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`, `STRIPE_TEST_PRICE_PRO`) powers that test-mode page and keeps its records apart from live billing: see [Live and Stripe test mode](docs/operator-stripe-modes.md). Review the console locally against disposable fixtures with the [console runbook](docs/operator-console-run.md).
+The operator console at `/` and `/operator` works against production for authorized operators: zero sign in plus the `OPERATOR_IDENTITY_IDS` setting. Its live API (`/operator/api/workflows`, `/operator/api/actions/:id`) starts live-mode Stripe Checkout and Customer Portal sessions for the operator's own account; see [the live console](docs/operator-console-live.md) and [how operators are authorized](docs/operator-identity.md). The [operator billing runbook](docs/operator-billing-check.md) covers the staging-only `/operator/billing-check`. An optional, separate Stripe test account (the secrets `STRIPE_TEST_API_KEY` and `STRIPE_TEST_WEBHOOK_SECRET`, and the `STRIPE_TEST_PRICE_PRO` setting) powers that test-mode page and keeps its records apart from live billing: see [Live and Stripe test mode](docs/operator-stripe-modes.md). Review the console locally against disposable fixtures with the [console runbook](docs/operator-console-run.md).
 
 See [docs/api.md](docs/api.md) for the full API reference.
 See [docs/billing-catalog.md](docs/billing-catalog.md) for the billing catalog of projects, products and product types.

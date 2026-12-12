@@ -18,9 +18,8 @@ const TEST_WHSEC: &str = "whsec_test_fixture";
 const LIVE_WHSEC: &str = "whsec_live_fixture";
 
 fn server(db: &PgPool, zauth: &str) -> TestServer {
-    std::env::set_var("BILLING_CHECK_ENABLED", "true");
-    std::env::set_var("BILLING_CHECK_ORIGIN", ORIGIN);
     let config = ServiceConfig {
+        billing_check_origin: Some(ORIGIN.into()),
         cors_origins: vec![ORIGIN.into()],
         // The operator check (zero sign in + OPERATOR_IDENTITY_IDS) gates the page.
         auth_base_url: zauth.into(),

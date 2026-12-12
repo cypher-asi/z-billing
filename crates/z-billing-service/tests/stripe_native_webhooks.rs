@@ -4,11 +4,17 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::sync::Arc;
 use z_billing_core::Plan;
+use z_billing_service::config::StripePrices;
 use z_billing_service::{create_router, AppState, ServiceConfig};
 use z_billing_store::PgStore;
 
 fn server(db: &PgPool) -> TestServer {
+    let prices = StripePrices { pro: Some("price_fixture_pro".into()), ..StripePrices::default() };
+    server_with(db, prices)
+}
+fn server_with(db: &PgPool, stripe_prices: StripePrices) -> TestServer {
     let config = ServiceConfig {
+        stripe_prices,
         stripe_api_key: Some("fixture".into()),
         stripe_webhook_secret: Some("fixture-signature".into()),
         ..Default::default()
@@ -52,7 +58,6 @@ async fn duplicate(app: &TestServer, event: &Value) {
 #[sqlx::test(migrations = "../z-billing-store/migrations")]
 #[ignore = "requires disposable PostgreSQL"]
 async fn invoice_paid_grants_credits_exactly_once(db: PgPool) {
-    std::env::set_var("STRIPE_PRICE_PRO", "price_fixture_pro");
     seed(&db).await;
     let app = server(&db);
     let event = json!({"id":"evt_native","type":"invoice.paid","data":{"object":{"customer":"cus_native","subscription":"sub_native","billing_reason":"subscription_cycle","amount_paid":100,"lines":{"data":[{"amount":100,"price":{"id":"price_fixture_pro"}}]}}}});
@@ -86,4 +91,20 @@ async fn checkout_deduplicates_event_and_session(db: PgPool) {
     event["id"] = json!("evt_checkout_other");
     deliver(&app, &event).await.assert_status_ok();
     assert_eq!(snapshot(&db).await, (499, false, 1, 3));
+}
+#[sqlx::test(migrations = "../z-billing-store/migrations")]
+#[ignore = "requires disposable PostgreSQL"]
+async fn subscription_events_change_no_plan_without_configured_prices(db: PgPool) {
+    let user = seed(&db).await;
+    let pro = json!({"plan":"pro","status":"active"});
+    sqlx::query("UPDATE accounts SET subscription = $1").bind(&pro).execute(&db).await.unwrap();
+    let app = server_with(&db, StripePrices::default());
+    let now = chrono::Utc::now().timestamp();
+    let update = json!({"id":"evt_sub","type":"customer.subscription.updated","data":{"object":{"id":"sub_native","customer":"cus_native","status":"active","metadata":{"user_id":user},"current_period_start":now,"current_period_end":now + 86_400,"items":{"data":[{"price":{"id":"price_live_pro"}}]}}}});
+    deliver(&app, &update).await.assert_status_ok();
+    let paid = json!({"id":"evt_paid","type":"invoice.paid","data":{"object":{"customer":"cus_native","subscription":"sub_native","billing_reason":"subscription_cycle","amount_paid":2000,"lines":{"data":[{"amount":2000,"price":{"id":"price_live_pro"}}]}}}});
+    deliver(&app, &paid).await.assert_status_ok();
+    let subscription: Value = sqlx::query_scalar("SELECT subscription FROM accounts").fetch_one(&db).await.unwrap();
+    assert_eq!(subscription, pro, "no paying subscriber is downgraded to Mortal");
+    assert_eq!(snapshot(&db).await, (0, false, 0, 2));
 }
