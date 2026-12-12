@@ -10,7 +10,7 @@ Z-Billing uses strongly-typed identifiers to prevent accidental mixing of ID typ
 |-----------------|--------|----------|----------------------------|
 | `UserId`        | UUID   | 36 chars | Zero-ID (JWT `sub` claim)  |
 | `TransactionId` | ULID   | 26 chars | Generated internally       |
-| `AgentId`       | UUID   | 36 chars | External (aura-swarm)      |
+| `AgentId`       | UUID   | 36 chars | External (reporting service) |
 
 ## UserId
 
@@ -164,7 +164,7 @@ assert!(tx2.to_string() > tx1.to_string()); // Lexicographic comparison
 
 ## AgentId
 
-An agent identifier in UUID v4 format, referencing agents in aura-swarm or other services.
+An agent identifier in UUID v4 format, referencing agents in the services that report usage.
 
 ### Format
 
@@ -194,7 +194,7 @@ Agent IDs are used in usage events to track which agent consumed resources:
   "user_id": "550e8400-e29b-41d4-a716-446655440000",
   "agent_id": "123e4567-e89b-12d3-a456-426614174000",
   "metric": { "llm_tokens": { ... } },
-  "source": "aura_swarm"
+  "source": "aura_runtime"
 }
 ```
 

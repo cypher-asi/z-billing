@@ -502,10 +502,11 @@ pub struct SignupGrantRequest {
 /// `granted: false`. Uses `signup_grant_at` timestamp on the account for
 /// O(1) duplicate detection.
 ///
-/// Requires service-to-service auth via `X-API-Key` header.
+/// Requires an allowed service caller's zauth token
+/// ([`crate::service_access::ServiceAuth`]).
 pub async fn signup_grant(
     State(state): State<Arc<AppState>>,
-    _auth: crate::auth::ServiceAuth,
+    _auth: crate::service_access::ServiceAuth,
     Json(body): Json<SignupGrantRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let user_id: UserId = body
@@ -832,10 +833,11 @@ pub struct DailyGrantRequest {
 /// Explicitly trigger a daily grant for a user.
 ///
 /// Idempotent — safe to call multiple times per day.
-/// Requires service-to-service auth via `X-API-Key` header.
+/// Requires an allowed service caller's zauth token
+/// ([`crate::service_access::ServiceAuth`]).
 pub async fn daily_grant(
     State(state): State<Arc<AppState>>,
-    _auth: crate::auth::ServiceAuth,
+    _auth: crate::service_access::ServiceAuth,
     Json(body): Json<DailyGrantRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let user_id = body
@@ -891,10 +893,11 @@ pub struct ReferralGrantRequest {
 ///
 /// Both parties receive a flat 5,000 credits ($50) regardless of tier.
 ///
-/// Requires service-to-service auth via `X-API-Key` header.
+/// Requires an allowed service caller's zauth token
+/// ([`crate::service_access::ServiceAuth`]).
 pub async fn referral_grant(
     State(state): State<Arc<AppState>>,
-    _auth: crate::auth::ServiceAuth,
+    _auth: crate::service_access::ServiceAuth,
     Json(body): Json<ReferralGrantRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let inviter_id: z_billing_core::UserId = body

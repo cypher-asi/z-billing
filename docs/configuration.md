@@ -32,12 +32,13 @@ operator console's readiness check still use them.
 | `AUTH_ISSUER` | `auth_issuer` | `None` (= `AUTH_BASE_URL`) | zauth's production `JWT_ISSUER` is not in any repo; see "Still unknown". |
 | `AUTH_AUDIENCE` | `auth_audience` | `z-billing` | zpay's token audience (docs/operator-identity.md). |
 | `OPERATOR_IDENTITY_IDS` | `operator_identity_ids` | **PLACEHOLDER** `[]`: nobody is an operator | Only the user knows who operates billing. |
+| Service callers (replaces the `ZPAY_API_KEY` secret) | `service_callers` | `[AURA_GATEWAY]`, with `AURA_GATEWAY.identity_id` **PLACEHOLDER** `None`: no service gets in | aura-gateway is the only service that calls zpay; its zauth identity does not exist yet (see [aura-gateway: calling zpay](#aura-gateway-calling-zpay)). |
 | `ZERO_SIGN_IN_*` | `zero_sign_in_redirect` | Off | zauth does not serve `/oauth/authorize` yet. The agreed values are ready in `ZAUTH_REDIRECT_SIGN_IN` (`https://zauth.zero.tech/oauth/authorize`, `zpay-operator`, `https://zpay.zero.tech/operator/api/sign-in/callback`); switch it on when zauth ships the flow. |
 | `FRONTEND_URL` | `frontend_url` | `https://zpay.zero.tech` | zpay's public URL; zpay serves the Checkout return pages `/checkout/success` and `/checkout/cancelled` and the Customer Portal return page `/portal/returned` itself. |
 | `CORS_ORIGINS` | `cors_origins` | `[]`: no cross-origin access | The operator console is same-origin. Production answered no origin before this change either (preflights from zero.tech, zos, aura and wilderworld origins got no `Access-Control-Allow-Origin`). |
 | Plan products and prices (formerly `STRIPE_PRICE_PRO`, `STRIPE_PRICE_PRO_LEGACY`, `STRIPE_PRICE_CRUSADER`, `STRIPE_PRICE_SAGE`, `STRIPE_TEST_PRICE_PRO`) | `stripe_plans` (`STRIPE_PLANS`) | Plan keys and names only, no Stripe ids | Looked up in Stripe; see [Stripe plans](#stripe-plans). |
 | `BILLING_CHECK_ENABLED` + `BILLING_CHECK_ORIGIN` | `billing_check_origin` | `None`: page not mounted | Production returned 404 for `/operator/billing-check` before this change. Set an `https` origin to mount it. |
-| `ZOS_API_URL` | `zos_api_url` | `https://zosapi.zero.tech` | The zOS API used across the org (aura-os and zos hard-code it). Calls are made only when the secret `ZOS_API_INTERNAL_TOKEN` is set. |
+| `ZOS_API_URL` | `zos_api_url` | `https://zosapi.zero.tech` | The zOS API used across the org (zos hard-codes it). Calls are made only when the secret `ZOS_API_INTERNAL_TOKEN` is set. |
 | `LISTEN_ADDR` | `listen_addr` | `0.0.0.0:8080` | The previous default; the Vercel function binds Vercel's port instead. |
 | `MAX_BODY_BYTES` | `max_body_bytes` | 1 MiB | The previous default. |
 | `REQUEST_TIMEOUT_SECONDS` | `request_timeout_seconds` | 30 | The previous default. |
@@ -45,6 +46,10 @@ operator console's readiness check still use them.
 ### What a placeholder does
 
 - **No operators:** every operator console and catalog write route answers 403.
+- **No service caller identity:** every service endpoint (`/v1/usage/*`,
+  `/v1/credits/*-grant`) answers 403 to a valid zauth token and 401 to
+  anything else. Before this change they answered 401 in production too,
+  because `ZPAY_API_KEY` was never set.
 
 To fill one in, edit `PRODUCTION` in `settings.rs`, run
 `cargo test -p z-billing-service --lib settings` and ship it.
@@ -141,7 +146,6 @@ These are the only variables the service reads. Set them in Vercel
 | Variable | Needed | Purpose |
 |---|---|---|
 | `DATABASE_URL` | Yes: the service refuses to start without it | PostgreSQL connection string |
-| `ZPAY_API_KEY` | Yes, for service callers | Shared secret callers such as aura-router send in `X-API-Key`. The deprecated `SERVICE_API_KEY` is read when it is unset or empty |
 | `STRIPE_API_KEY` | For payments | Live Stripe secret key (or `.secrets/stripe.json`) |
 | `STRIPE_WEBHOOK_SECRET` | For payments | Signing secret of `POST /webhooks/stripe` |
 | `STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET` | No | The separate Stripe test account (docs/operator-stripe-modes.md) |
@@ -155,6 +159,113 @@ These are the only variables the service reads. Set them in Vercel
 | `WILDER_PACKS_FULFILLMENT_WEBHOOK_SECRET` | For Wilder fulfilment | Signs fulfilment webhooks |
 
 Platform variables (`RUST_LOG`, `VERCEL_*`) are not zpay settings.
+
+No variable lets a service in. `ZPAY_API_KEY` and `SERVICE_API_KEY` are no
+longer read, and an `X-API-Key` header grants nothing; services use zauth
+tokens (next section). Remove both variables from the Vercel project.
+
+## aura-gateway: calling zpay
+
+aura-gateway ([cypher-asi/aura-gateway](https://github.com/cypher-asi/aura-gateway))
+is the only service that calls zpay. It authenticates with a **zauth access
+token**, never a shared secret. This section is the contract for its side.
+
+### What aura-gateway sends
+
+| | |
+|---|---|
+| Header | `Authorization: Bearer <zauth access token>`, exactly one. No `X-API-Key`, no `X-Service-Name` (both are ignored), no cookie. |
+| Issuer | `https://zauth.zero.tech` (zpay's `AUTH_BASE_URL` / `AUTH_ISSUER`) |
+| Audience | `z-billing`: the token's `aud` must contain it and must not contain `zero-vault` |
+| Subject | aura-gateway's own zauth identity UUID, the value in `AURA_GATEWAY.identity_id` |
+| Lifetime | At most 900 seconds (`exp - iat`), on an active zauth session |
+
+zpay checks it exactly like an operator console token
+([operator-sign-in.md](operator-sign-in.md), `zero_sign_in.rs`): EdDSA
+signature against zauth's `/.well-known/jwks.json`, issuer, audience, time
+window, every zauth claim present, then `POST /v1/auth/introspect` to confirm
+the session is not revoked. Only then does it compare `sub` with the allowed
+service callers in `settings.rs`.
+
+### Endpoints
+
+| Endpoint | Used by aura-gateway for |
+|---|---|
+| `POST /v1/usage/check` | The credit pre-check before each provider request (synchronous) |
+| `POST /v1/usage` | Debiting the actual cost after the request (background) |
+| `POST /v1/usage/batch`, `POST /v1/usage/quote` | Available; same auth |
+| `POST /v1/credits/signup-grant`, `/daily-grant`, `/referral-grant` | Available; same auth |
+
+Request and response bodies are unchanged. The usage source recorded for
+its events is `aura-gateway`, and its `metadata.cost_observability` is
+trusted for analytics because the name now comes from its verified identity,
+not from a header.
+
+| zpay answers | Meaning | aura-gateway should |
+|---|---|---|
+| `401` | No token, or a token that is malformed, forged, expired, for another audience or issuer, or on a revoked session | Get a new token once and retry once; then treat billing as unavailable |
+| `403` | A valid zauth token whose identity is not an allowed service caller | Not retry: the identity in zpay's `settings.rs` is missing or different |
+| `503` | zpay could not reach zauth to check the token | Treat billing as unavailable (`BILLING_UNAVAILABLE`) |
+
+### Getting a token
+
+Keep one token in memory, renew it about 60 seconds before its `exp`, and
+never send one with less than 30 seconds left. The credential aura-gateway
+holds is its own signing key for zauth, not anything zpay knows.
+
+**What zauth supports today** (checked at zauth `07a7dc6`): a non-person can
+already hold a zauth session through the **machine-key login**. An identity
+with an enrolled Ed25519 machine key calls
+`GET /v1/auth/challenge?machine_id=<uuid>`, signs the returned challenge with
+the machine key and sends `POST /v1/auth/login/machine`
+`{"challenge_id", "machine_id", "signature"}` (hex signature). The answer has
+an EdDSA `access_token` (900 s, with every claim zpay checks), a
+`refresh_token` for `POST /v1/auth/refresh`, and the `session_id`. No shared
+secret is involved.
+
+**Why zpay cannot accept those tokens yet:** zauth stamps every token with
+one server-wide `JWT_AUDIENCE` (default `zero-vault`), and its own token
+check (used by `/v1/auth/introspect` and every authenticated route) accepts
+only that audience. zpay requires `z-billing` and refuses `zero-vault` on
+purpose, so a token for another service never works here. zauth has no
+`client_credentials` grant, and its integrations
+(`/v1/admin/integrations`) are API keys for zauth's own event stream, not
+tokens for other services.
+
+**What zauth has to add** (in the zauth repo, not here):
+
+1. **A service caller for aura-gateway.** A zid identity that belongs to the
+   aura-gateway service (not a person), with one enrolled Ed25519 machine key
+   whose private half only aura-gateway holds. zauth should mark it as a
+   service identity so it cannot be used to sign in to apps as a person.
+2. **Tokens for the `z-billing` audience.** The machine-key login (and
+   `/v1/auth/refresh` on that session) issues `aud: ["z-billing"]` for that
+   identity, for example through an `audience` field that zauth allows per
+   identity or client. An OAuth 2.0 `client_credentials` grant at
+   `POST /v1/oauth/token` with a `private_key_jwt` client assertion
+   (RFC 7523) is an equivalent alternative. Either way: EdDSA, zauth's normal
+   claim set (`sub` = the service identity, `session_id`, `machine_id`,
+   `namespace_id`, `jti`, `iat` = `nbf`, `exp` at most 900 s later), a real
+   session so it can be revoked.
+3. **Introspection that accepts it.** `POST /v1/auth/introspect` (and the
+   bearer check in front of it) must accept tokens whose audience is
+   `z-billing`, answering `{"active": true, "identity_id": "<sub>"}` while the
+   session is live and `active: false` once it is revoked. The operator
+   redirect flow needs the same change (operator-sign-in.md, "What zauth has
+   to add").
+4. **The same issuer and keys** as zpay's `AUTH_BASE_URL` / `AUTH_ISSUER`.
+
+### Turning it on
+
+1. zauth ships the items above and creates aura-gateway's identity.
+2. Put that identity UUID in `AURA_GATEWAY.identity_id` in
+   `crates/z-billing-service/src/settings.rs`, run
+   `cargo test -p z-billing-service --lib settings` and ship.
+3. aura-gateway replaces `Z_BILLING_API_KEY` and its `x-api-key` header with
+   the bearer token above, and deploys.
+
+Until step 2 every service endpoint refuses aura-gateway with 403, which is
+no worse than today's 401.
 
 ## Not moved yet
 
@@ -176,6 +287,22 @@ or change what customers are charged or granted:
 
 ## Decisions
 
+- **zauth is the only way a service gets in; no backdoor between services.**
+  zpay used to let in any request whose `X-API-Key` matched `ZPAY_API_KEY`
+  (or `SERVICE_API_KEY`). A shared secret like that is a second, weaker door
+  next to zauth: it never expires, cannot be revoked per caller, names no
+  caller (anyone could send any `X-Service-Name`), and leaks with every copy
+  of the deployment's environment. It is removed. A service now proves who it
+  is to zauth with its own key and presents a short-lived, revocable zauth
+  token for zpay's audience, checked exactly like an operator's. The allowed
+  service identities are code in `settings.rs`, reviewed like any change;
+  nothing in the environment or the request can add one.
+- **Same audience as the operator console, separate allowlists.** Service
+  tokens use zpay's audience `z-billing`. An operator identity is not a
+  service caller and a service identity is not an operator unless it is
+  listed in both, which nobody should do.
+- **aura-router, aura-os and aura-swarm are deprecated.** aura-gateway is the
+  only caller; the allowlist holds only `AURA_GATEWAY`.
 - **Compile-time profile, not a runtime switch.** `local-dev` is a Cargo
   feature, so production cannot be pointed at other settings by an
   environment variable. Tests build `ServiceConfig` directly.

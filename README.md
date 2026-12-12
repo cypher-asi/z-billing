@@ -6,7 +6,7 @@
 
 ## Overview
 
-zpay is the billing service for AURA. It handles credit accounts, usage-based billing, and payment processing. Users purchase Z Credits which are spent on LLM inference, compute resources, and API calls. aura-router calls zpay to check balances and debit credits on every LLM request.
+zpay is the billing service for AURA. It handles credit accounts, usage-based billing, and payment processing. Users purchase Z Credits which are spent on LLM inference, compute resources, and API calls. aura-gateway calls zpay to check balances and debit credits on every LLM request.
 
 Repository: [cypher-asi/zpay](https://github.com/cypher-asi/zpay)
 
@@ -53,7 +53,6 @@ Only secrets are environment variables:
 | Variable | Required | Description |
 |---|---|---|
 | `DATABASE_URL` | Yes | PostgreSQL connection string; the service refuses to start without it |
-| `ZPAY_API_KEY` | Yes | Service-to-service auth key, the shared secret callers such as aura-router send in `X-API-Key`. The deprecated name `SERVICE_API_KEY` is read when `ZPAY_API_KEY` is unset or empty |
 | `STRIPE_API_KEY` | For payments | Stripe secret key |
 | `STRIPE_WEBHOOK_SECRET` | For payments | Stripe webhook signing secret |
 | `STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET` | No | Separate Stripe test account for the operator console |
@@ -77,7 +76,6 @@ lists them.
 | `AUTH_AUDIENCE` | No | JWT audience (default: `z-billing`); never `zero-vault` |
 | `OPERATOR_IDENTITY_IDS` | No | Comma-separated zero sign in identity UUIDs allowed to use the operator console (default: nobody). See [docs/operator-identity.md](docs/operator-identity.md) |
 | `AUTH_COOKIE_SECRET` | No | Shared secret for HS256 token validation (same as aura-network); not accepted for operator sessions |
-| `ZPAY_API_KEY` | Yes | Service-to-service auth key, the shared secret callers such as aura-router send in `X-API-Key`. The deprecated name `SERVICE_API_KEY` is read when `ZPAY_API_KEY` is unset or empty |
 | `ADMIN_API_KEY` | No | Admin key for manual credit operations |
 | `STRIPE_API_KEY` | No | Stripe secret key for payment processing |
 | `STRIPE_WEBHOOK_SECRET` | No | Stripe webhook signing secret |
@@ -96,7 +94,7 @@ lists them.
 
 **User endpoints** (balance, purchases) accept a JWT in the `Authorization: Bearer <token>` header. Both RS256 (Auth0 JWKS) and HS256 (shared secret) tokens are accepted — same token format as aura-network and aura-storage.
 
-**Service endpoints** (usage reporting) use `X-API-Key` and `X-Service-Name` headers. aura-router uses this to check balances and report usage. `X-API-Key` must equal `ZPAY_API_KEY`.
+**Service endpoints** (`POST /v1/usage`, `/v1/usage/batch`, `/v1/usage/quote`, `/v1/usage/check`, and `POST /v1/credits/signup-grant`, `/v1/credits/daily-grant`, `/v1/credits/referral-grant`) accept only `Authorization: Bearer <token>`, where the token is a zero sign in ([zauth](https://zauth.zero.tech)) access token for zpay's audience `z-billing`. It is verified like an operator console token (EdDSA via the zauth JWKS, issuer, audience, at most 900 s lifetime, introspection), and its identity (`sub`) must be an allowed service caller in [`settings.rs`](crates/z-billing-service/src/settings.rs). The only caller is aura-gateway (`AURA_GATEWAY`); its identity is a placeholder until filled in, so no service gets in yet. A missing, invalid, expired, wrong-audience or revoked token gets 401, a valid token from another identity gets 403, and 503 means zauth could not be reached. There is no shared secret: `X-API-Key` and `X-Service-Name` grant nothing. See [docs/configuration.md](docs/configuration.md#aura-gateway-calling-zpay) ("aura-gateway: calling zpay" and its [Decisions](docs/configuration.md#decisions)).
 
 **Admin endpoints** (manual credit operations) use `X-Admin-Key` header.
 

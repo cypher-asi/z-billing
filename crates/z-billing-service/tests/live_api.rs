@@ -1,7 +1,9 @@
 //! Live API integration tests.
 //!
 //! These tests run against a real running zpay service instance.
-//! Set the `Z_BILLING_URL` environment variable to the service URL.
+//! Set the `Z_BILLING_URL` environment variable to the service URL, and
+//! `ZPAY_LIVE_SERVICE_TOKEN` to aura-gateway's zauth access token for the
+//! tests that call the service endpoints.
 //!
 //! Run with: cargo test --test live_api -- --nocapture --ignored
 
@@ -13,14 +15,14 @@ fn get_base_url() -> String {
     std::env::var("Z_BILLING_URL").unwrap_or_else(|_| "http://localhost:8081".to_string())
 }
 
-/// The service key: `ZPAY_API_KEY`, else the older `Z_BILLING_SERVICE_KEY`,
-/// else the local test key. An empty value counts as unset.
-fn get_service_api_key() -> String {
-    ["ZPAY_API_KEY", "Z_BILLING_SERVICE_KEY"]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok())
-        .find(|value| !value.is_empty())
-        .unwrap_or_else(|| "test-service-key".to_string())
+/// A zauth access token for audience `z-billing` issued to an allowed service
+/// caller (aura-gateway), from `ZPAY_LIVE_SERVICE_TOKEN`. zpay has no service
+/// key; see docs/configuration.md, "aura-gateway: calling zpay".
+fn get_service_token() -> String {
+    std::env::var("ZPAY_LIVE_SERVICE_TOKEN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .expect("ZPAY_LIVE_SERVICE_TOKEN holds aura-gateway's zauth access token")
 }
 
 fn generate_test_user_id() -> String {
@@ -220,7 +222,7 @@ async fn live_usage_flow() {
     let base_url = get_base_url();
     let user_id = generate_test_user_id();
     let auth = user_auth_header(&user_id);
-    let service_api_key = get_service_api_key();
+    let service_token = get_service_token();
 
     // 1. Create account and fund it
     client
@@ -247,8 +249,7 @@ async fn live_usage_flow() {
     // 3. Check balance (service auth)
     let response = client
         .post(format!("{base_url}/v1/usage/check"))
-        .header("X-API-Key", &service_api_key)
-        .header("X-Service-Name", "live-test")
+        .bearer_auth(&service_token)
         .json(&json!({
             "user_id": user_id,
             "required_cents": 1000
@@ -264,8 +265,7 @@ async fn live_usage_flow() {
     let event_id = format!("live-test-{}", Uuid::new_v4());
     let response = client
         .post(format!("{base_url}/v1/usage"))
-        .header("X-API-Key", &service_api_key)
-        .header("X-Service-Name", "aura-runtime")
+        .bearer_auth(&service_token)
         .json(&json!({
             "event_id": event_id,
             "user_id": user_id,
@@ -296,8 +296,7 @@ async fn live_usage_flow() {
     let event_id = format!("live-test-{}", Uuid::new_v4());
     let response = client
         .post(format!("{base_url}/v1/usage"))
-        .header("X-API-Key", &service_api_key)
-        .header("X-Service-Name", "aura-runtime")
+        .bearer_auth(&service_token)
         .json(&json!({
             "event_id": event_id,
             "user_id": user_id,
@@ -341,7 +340,7 @@ async fn live_batch_usage() {
     let base_url = get_base_url();
     let user_id = generate_test_user_id();
     let auth = user_auth_header(&user_id);
-    let service_api_key = get_service_api_key();
+    let service_token = get_service_token();
 
     // Setup account
     client
@@ -366,8 +365,7 @@ async fn live_batch_usage() {
     // Batch usage
     let response = client
         .post(format!("{base_url}/v1/usage/batch"))
-        .header("X-API-Key", &service_api_key)
-        .header("X-Service-Name", "aura-runtime")
+        .bearer_auth(&service_token)
         .json(&json!({
             "events": [
                 {
@@ -432,7 +430,7 @@ async fn live_full_e2e_flow() {
     let base_url = get_base_url();
     let user_id = generate_test_user_id();
     let auth = user_auth_header(&user_id);
-    let service_api_key = get_service_api_key();
+    let service_token = get_service_token();
 
     println!("=== zpay E2E Test ===");
     println!("Base URL: {base_url}");
@@ -492,8 +490,7 @@ async fn live_full_e2e_flow() {
         let event_id = format!("e2e-session-{i}-{}", Uuid::new_v4());
         let response = client
             .post(format!("{base_url}/v1/usage"))
-            .header("X-API-Key", &service_api_key)
-            .header("X-Service-Name", "aura-runtime")
+            .bearer_auth(&service_token)
             .json(&json!({
                 "event_id": event_id,
                 "user_id": user_id,

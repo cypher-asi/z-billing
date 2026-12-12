@@ -13,8 +13,8 @@ use z_billing_core::{
 };
 use z_billing_store::Store;
 
-use crate::auth::ServiceAuth;
 use crate::error::ApiError;
+use crate::service_access::ServiceAuth;
 use crate::state::AppState;
 use crate::stripe::StripeClient;
 
@@ -552,7 +552,7 @@ mod tests {
         });
         let mut props = serde_json::json!({ "billed_cost_cents": 10 });
 
-        append_cost_observability_properties(&mut props, &metadata, 10, "aura-router");
+        append_cost_observability_properties(&mut props, &metadata, 10, "aura-gateway");
 
         assert_eq!(props["estimated_provider_cost_cents"], 8.0);
         assert_eq!(props["estimated_gross_margin_cents"], 2.0);
@@ -763,10 +763,11 @@ fn append_cost_observability_properties(
     billed_cost_cents: i64,
     service_name: &str,
 ) {
-    // Cost telemetry is a trusted contract with aura-router. Do not flatten
-    // arbitrary service metadata into Mixpanel, where it could create an
-    // unbounded property schema or spoof financial metrics.
-    if service_name != "aura-router" {
+    // Cost telemetry is a trusted contract with aura-gateway, whose name
+    // comes from its verified zauth identity. Do not flatten arbitrary
+    // service metadata into Mixpanel, where it could create an unbounded
+    // property schema or spoof financial metrics.
+    if service_name != crate::settings::AURA_GATEWAY.name {
         return;
     }
     let Some(target) = props.as_object_mut() else {

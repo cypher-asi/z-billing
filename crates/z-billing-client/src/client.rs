@@ -1,6 +1,7 @@
 //! zpay HTTP client implementation.
 
 use reqwest::Client;
+use std::fmt;
 use std::time::Duration;
 
 use crate::error::ClientError;
@@ -13,12 +14,25 @@ use crate::types::{
 /// zpay API client.
 ///
 /// Provides methods for reporting usage and checking balances.
-#[derive(Debug, Clone)]
+///
+/// Service requests are authenticated with `Authorization: Bearer <token>`,
+/// where the token is a zauth access token for audience `z-billing`. zauth
+/// access tokens are short-lived (at most 900 seconds), so callers should
+/// swap in a refreshed token with [`ZBillingClient::with_access_token`].
+#[derive(Clone)]
 pub struct ZBillingClient {
     client: Client,
     base_url: String,
-    api_key: String,
-    service_name: String,
+    access_token: String,
+}
+
+impl fmt::Debug for ZBillingClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ZBillingClient")
+            .field("base_url", &self.base_url)
+            .field("access_token", &"<redacted>")
+            .finish_non_exhaustive()
+    }
 }
 
 impl ZBillingClient {
@@ -27,26 +41,32 @@ impl ZBillingClient {
     /// # Arguments
     ///
     /// * `base_url` - Base URL of the zpay service (e.g., `"http://z-billing:8080"`)
-    /// * `api_key` - Service API key for authentication
+    /// * `access_token` - zauth access token for audience `z-billing`
     ///
     /// # Errors
     ///
     /// Returns an error if the HTTP client cannot be built.
     pub fn new(
         base_url: impl Into<String>,
-        api_key: impl Into<String>,
+        access_token: impl Into<String>,
     ) -> Result<Self, ClientError> {
-        Self::with_options(base_url, api_key, ClientOptions::default())
+        Self::with_options(base_url, access_token, ClientOptions::default())
     }
 
     /// Create a new zpay client with custom options.
+    ///
+    /// # Arguments
+    ///
+    /// * `base_url` - Base URL of the zpay service (e.g., `"http://z-billing:8080"`)
+    /// * `access_token` - zauth access token for audience `z-billing`
+    /// * `options` - Client options
     ///
     /// # Errors
     ///
     /// Returns an error if the HTTP client cannot be built.
     pub fn with_options(
         base_url: impl Into<String>,
-        api_key: impl Into<String>,
+        access_token: impl Into<String>,
         options: ClientOptions,
     ) -> Result<Self, ClientError> {
         let client = Client::builder()
@@ -57,9 +77,18 @@ impl ZBillingClient {
         Ok(Self {
             client,
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            api_key: api_key.into(),
-            service_name: options.service_name,
+            access_token: access_token.into(),
         })
+    }
+
+    /// Replace the zauth access token (audience `z-billing`) used for service requests.
+    ///
+    /// zauth access tokens live at most 900 seconds; use this to swap in a
+    /// refreshed token while reusing the underlying HTTP client.
+    #[must_use]
+    pub fn with_access_token(mut self, access_token: impl Into<String>) -> Self {
+        self.access_token = access_token.into();
+        self
     }
 
     /// Report LLM usage.
@@ -125,8 +154,7 @@ impl ZBillingClient {
         let response = self
             .client
             .post(&url)
-            .header("x-api-key", &self.api_key)
-            .header("x-service-name", &self.service_name)
+            .bearer_auth(&self.access_token)
             .json(&request)
             .send()
             .await?;
@@ -148,8 +176,7 @@ impl ZBillingClient {
         let response = self
             .client
             .post(&url)
-            .header("x-api-key", &self.api_key)
-            .header("x-service-name", &self.service_name)
+            .bearer_auth(&self.access_token)
             .json(&request)
             .send()
             .await?;
@@ -197,8 +224,7 @@ impl ZBillingClient {
         let response = self
             .client
             .post(&url)
-            .header("x-api-key", &self.api_key)
-            .header("x-service-name", &self.service_name)
+            .bearer_auth(&self.access_token)
             .json(&request)
             .send()
             .await?;
@@ -227,8 +253,7 @@ impl ZBillingClient {
         let response = self
             .client
             .post(&url)
-            .header("x-api-key", &self.api_key)
-            .header("x-service-name", &self.service_name)
+            .bearer_auth(&self.access_token)
             .json(&request)
             .send()
             .await?;
@@ -258,8 +283,7 @@ impl ZBillingClient {
         let response = self
             .client
             .post(&url)
-            .header("x-api-key", &self.api_key)
-            .header("x-service-name", &self.service_name)
+            .bearer_auth(&self.access_token)
             .json(&request)
             .send()
             .await?;
@@ -267,7 +291,7 @@ impl ZBillingClient {
         self.handle_response(response).await
     }
 
-    /// Get a user's current balance (requires user JWT, not service API key).
+    /// Get a user's current balance (requires a user JWT, not the service access token).
     ///
     /// This method is typically used by the user-facing dashboard, not by services.
     ///
@@ -349,30 +373,16 @@ impl ZBillingClient {
 }
 
 /// Client options for customization.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct ClientOptions {
     /// Request timeout in seconds (default: 30).
     pub timeout_seconds: u64,
-    /// Service name to include in requests.
-    pub service_name: String,
 }
 
 impl Default for ClientOptions {
     fn default() -> Self {
         Self {
             timeout_seconds: 30,
-            service_name: "unknown".to_string(),
-        }
-    }
-}
-
-impl ClientOptions {
-    /// Create options with a service name.
-    #[must_use]
-    pub fn with_service_name(name: impl Into<String>) -> Self {
-        Self {
-            service_name: name.into(),
-            ..Self::default()
         }
     }
 }
@@ -380,23 +390,132 @@ impl ClientOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const TEST_TOKEN: &str = "test-zauth-access-token";
 
     #[test]
     fn client_creation() {
-        let client = ZBillingClient::new("http://localhost:8080", "test-api-key").unwrap();
+        let client = ZBillingClient::new("http://localhost:8080", TEST_TOKEN).unwrap();
         assert_eq!(client.base_url, "http://localhost:8080");
+        assert_eq!(client.access_token, TEST_TOKEN);
     }
 
     #[test]
     fn client_trims_trailing_slash() {
-        let client = ZBillingClient::new("http://localhost:8080/", "test-api-key").unwrap();
+        let client = ZBillingClient::new("http://localhost:8080/", TEST_TOKEN).unwrap();
         assert_eq!(client.base_url, "http://localhost:8080");
     }
 
     #[test]
     fn client_options() {
-        let options = ClientOptions::with_service_name("aura-runtime");
-        let client = ZBillingClient::with_options("http://localhost:8080", "key", options).unwrap();
-        assert_eq!(client.service_name, "aura-runtime");
+        let options = ClientOptions { timeout_seconds: 5 };
+        let client =
+            ZBillingClient::with_options("http://localhost:8080", TEST_TOKEN, options).unwrap();
+        assert_eq!(client.base_url, "http://localhost:8080");
+        assert_eq!(client.access_token, TEST_TOKEN);
+    }
+
+    #[test]
+    fn with_access_token_replaces_token() {
+        let client = ZBillingClient::new("http://localhost:8080", TEST_TOKEN)
+            .unwrap()
+            .with_access_token("refreshed-token");
+        assert_eq!(client.access_token, "refreshed-token");
+        assert_eq!(client.base_url, "http://localhost:8080");
+    }
+
+    #[test]
+    fn debug_redacts_access_token() {
+        let client = ZBillingClient::new("http://localhost:8080", TEST_TOKEN).unwrap();
+        let debug = format!("{client:?}");
+        assert!(
+            !debug.contains(TEST_TOKEN),
+            "token leaked in Debug: {debug}"
+        );
+        assert!(debug.contains("<redacted>"));
+        assert!(debug.contains("http://localhost:8080"));
+    }
+
+    #[tokio::test]
+    async fn service_requests_send_bearer_token_without_api_key() {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/usage"))
+            .and(header("authorization", format!("Bearer {TEST_TOKEN}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "success": true,
+                "balance_cents": 900,
+                "cost_cents": 100,
+                "transaction_id": "txn_1",
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/usage/check"))
+            .and(header("authorization", format!("Bearer {TEST_TOKEN}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sufficient": true,
+                "balance_cents": 900,
+                "required_cents": 50,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = ZBillingClient::new(server.uri(), TEST_TOKEN).unwrap();
+
+        let usage = client
+            .report_llm_usage(LlmUsageEvent {
+                event_id: "evt_1".to_string(),
+                user_id: "user-1".to_string(),
+                agent_id: None,
+                provider: "anthropic".to_string(),
+                model: "claude-3-5-sonnet".to_string(),
+                input_tokens: 10,
+                output_tokens: 5,
+                metadata: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(usage.transaction_id, "txn_1");
+
+        let check = client.check_balance("user-1", 50).await.unwrap();
+        assert!(check.sufficient);
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in &requests {
+            assert!(request.headers.get("x-api-key").is_none());
+            assert!(request.headers.get("x-service-name").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn refreshed_token_is_used_for_requests() {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/v1/usage/check"))
+            .and(header("authorization", "Bearer refreshed-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sufficient": false,
+                "balance_cents": 0,
+                "required_cents": 50,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = ZBillingClient::new(server.uri(), TEST_TOKEN)
+            .unwrap()
+            .with_access_token("refreshed-token");
+
+        let check = client.check_balance("user-1", 50).await.unwrap();
+        assert!(!check.sufficient);
     }
 }
