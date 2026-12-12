@@ -6,6 +6,7 @@ use z_billing_store::Store;
 
 use crate::config::ServiceConfig;
 use crate::lago::LagoClient;
+use crate::stripe::plans::{CatalogError, PlanCatalog, PlanMap};
 use crate::stripe::StripeClient;
 
 /// Application state shared across handlers.
@@ -35,6 +36,13 @@ pub struct AppState {
     /// Optional separate Stripe test account for the operator console. Live
     /// billing never uses it; see docs/operator-stripe-modes.md.
     pub stripe_test: Option<Arc<StripeClient>>,
+
+    /// Each plan's product and price in the live Stripe account, looked up
+    /// through [`Self::stripe`] when needed and cached.
+    pub plans: Arc<PlanCatalog>,
+
+    /// The same for the separate test account, through [`Self::stripe_test`].
+    pub test_plans: Arc<PlanCatalog>,
 
     /// Broadcast channel for real-time balance updates.
     pub balance_tx: tokio::sync::broadcast::Sender<String>,
@@ -101,6 +109,8 @@ impl AppState {
 
         Self {
             store,
+            plans: Arc::new(PlanCatalog::new(config.stripe_plans, "live")),
+            test_plans: Arc::new(PlanCatalog::new(config.stripe_plans, "test")),
             payments_auth: Arc::new(crate::compat::auth::PaymentsAuth::new(&config)),
             zero_sign_in: Arc::new(crate::zero_sign_in::ZeroSignIn::new(&config)),
             sign_in_redirect: sign_in_redirect(&config),
@@ -122,6 +132,22 @@ impl AppState {
     #[must_use]
     pub fn has_stripe(&self) -> bool {
         self.stripe.is_some()
+    }
+
+    /// The live account's plan products and prices, refreshed when stale.
+    ///
+    /// # Errors
+    /// When live Stripe is not configured or cannot be reached.
+    pub async fn live_plans(&self) -> Result<Arc<PlanMap>, CatalogError> {
+        self.plans.current(self.stripe.as_deref()).await
+    }
+
+    /// The separate test account's plan products and prices.
+    ///
+    /// # Errors
+    /// When the test account is not configured or cannot be reached.
+    pub async fn test_account_plans(&self) -> Result<Arc<PlanMap>, CatalogError> {
+        self.test_plans.current(self.stripe_test.as_deref()).await
     }
 }
 

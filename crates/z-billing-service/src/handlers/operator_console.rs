@@ -81,8 +81,8 @@ const CATALOG: &[Workflow] = &[
         title: "Check live billing settings",
         category: "Operations",
         kind: Kind::Read,
-        description: "Shows which settings the live actions need are present, by name only (no values): STRIPE_API_KEY (live mode), STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO and FRONTEND_URL.",
-        evidence: "ServiceConfig and the Stripe client mode; crates/z-billing-service/src/handlers/operator_console.rs.",
+        description: "Shows which settings the live actions need are present, by name only (no values): STRIPE_API_KEY (live mode), STRIPE_WEBHOOK_SECRET, the Pro price and FRONTEND_URL, plus the plan-to-product mapping zpay found in live Stripe (product and price ids, no secrets).",
+        evidence: "ServiceConfig, the Stripe client mode and the live plan products (stripe/plans.rs); crates/z-billing-service/src/handlers/operator_console.rs.",
         routes: ACTION,
     },
     Workflow {
@@ -100,7 +100,7 @@ const CATALOG: &[Workflow] = &[
         category: "Subscriptions",
         kind: Kind::Write,
         description: "Opens a live Stripe Checkout for Pro at USD 20.00 today and every month until cancelled, for the operator's own account. Real money and a recurring charge: cancel in the Customer Portal to stop renewal. Refused if the account already has a subscription.",
-        evidence: "StripeClient::live_checkout with STRIPE_PRICE_PRO checked at Stripe as an active live USD 20 monthly price; settled by POST /webhooks/stripe.",
+        evidence: "StripeClient::live_checkout with the default price of the live product tagged zpay_plan=pro, checked at Stripe as an active live USD 20 monthly price; settled by POST /webhooks/stripe.",
         routes: ACTION,
     },
     Workflow {
@@ -232,7 +232,7 @@ async fn action(
     let result = match workflow.id {
         "live-account" => read_account(&state, &account),
         "live-transactions" => read_transactions(&state, &account),
-        "live-readiness" => Ok(readiness(&state)),
+        "live-readiness" => Ok(readiness(&state).await),
         "live-credit-purchase" => checkout(&state, &account, false).await,
         "live-pro-subscription" => checkout(&state, &account, true).await,
         "live-billing-portal" => portal(&state, &account).await,
@@ -325,11 +325,10 @@ fn read_transactions(state: &AppState, id: &UserId) -> Result<Response, Fail> {
     ))
 }
 
-fn pro_price(state: &AppState) -> Option<String> {
-    state.config.stripe_prices.pro.clone()
-}
+/// What readiness and the Pro action call the Pro price.
+const PRO_PRICE: &str = "Pro price (live product zpay_plan=pro)";
 
-fn readiness(state: &AppState) -> Response {
+async fn readiness(state: &AppState) -> Response {
     let key = match state.config.stripe_api_key.as_deref() {
         Some(key) if crate::config::is_live_stripe_key(key) && state.stripe.is_some() => "live key set",
         Some(key) if !key.trim().is_empty() => "set, but NOT a live-mode key (live actions are off)",
@@ -337,10 +336,22 @@ fn readiness(state: &AppState) -> Response {
     };
     let set = |present: bool| if present { "set" } else { "missing" };
     let webhook = state.stripe.as_ref().is_some_and(|s| s.has_webhook_secret());
+    // Products are looked up only with a live key: never in another account.
+    let (pro_price, mapping) = if key == "live key set" {
+        match state.live_plans().await {
+            Ok(plans) => (plans.checkout_price("pro").is_ok(), plans.summary()),
+            Err(error) => {
+                tracing::error!(%error, "readiness could not look up the live plan products");
+                (false, "could not be looked up in Stripe (see the service log)".to_owned())
+            }
+        }
+    } else {
+        (false, "not looked up without a live STRIPE_API_KEY".to_owned())
+    };
     let missing = [
         (key != "live key set", "STRIPE_API_KEY"),
         (!webhook, "STRIPE_WEBHOOK_SECRET"),
-        (pro_price(state).is_none(), "STRIPE_PRICE_PRO"),
+        (!pro_price, PRO_PRICE),
         (state.config.frontend_url.is_none(), "FRONTEND_URL"),
     ]
     .iter()
@@ -355,14 +366,34 @@ fn readiness(state: &AppState) -> Response {
     done(
         status,
         format!(
-            "STRIPE_API_KEY: {key}. STRIPE_WEBHOOK_SECRET: {}. STRIPE_PRICE_PRO: {}. FRONTEND_URL: {}. The separate Stripe test account is {} and is never used by live actions.",
+            "STRIPE_API_KEY: {key}. STRIPE_WEBHOOK_SECRET: {}. {PRO_PRICE}: {}. FRONTEND_URL: {}. Live plan products: {mapping}. The separate Stripe test account is {} and is never used by live actions.",
             set(webhook),
-            set(pro_price(state).is_some()),
+            set(pro_price),
             set(state.config.frontend_url.is_some()),
             if state.stripe_test.is_some() { "configured" } else { "not configured" },
         ),
         None,
     )
+}
+
+/// The default price of the live Pro product, or the refusal naming why not.
+async fn live_pro_price(state: &AppState) -> Result<String, Fail> {
+    let plans = state.live_plans().await.map_err(|error| {
+        tracing::error!(%error, "the live Pro action is off: plan products could not be looked up");
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "price_unavailable",
+            "The Pro price could not be looked up in Stripe. The Pro action is off.",
+        )
+    })?;
+    plans.checkout_price("pro").map(str::to_owned).map_err(|reason| {
+        tracing::error!("the live Pro action is off: {reason}");
+        fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "price_unavailable",
+            format!("No {PRO_PRICE}: {reason}. The Pro action is off."),
+        )
+    })
 }
 
 /// The live Stripe client, refusing anything else. Payments must be able to
@@ -434,14 +465,6 @@ async fn ensure_customer(
 async fn checkout(state: &AppState, id: &UserId, subscription: bool) -> Result<Response, Fail> {
     let stripe = live_stripe(state)?;
     let base = return_base(state)?.to_owned();
-    let price = if subscription {
-        pro_price(state).ok_or_else(|| {
-            tracing::error!("STRIPE_PRICE_PRO is not set; the live Pro action is off");
-            fail(StatusCode::SERVICE_UNAVAILABLE, "price_unavailable", "STRIPE_PRICE_PRO is not set. The Pro action is off.")
-        })?
-    } else {
-        String::new()
-    };
     let account = load_account(state, id)?;
     if subscription && account.as_ref().is_some_and(|a| a.subscription.is_some()) {
         return Err(fail(
@@ -450,6 +473,11 @@ async fn checkout(state: &AppState, id: &UserId, subscription: bool) -> Result<R
             "This account already has a subscription. Use the Customer Portal to manage it.",
         ));
     }
+    let price = if subscription {
+        live_pro_price(state).await?
+    } else {
+        String::new()
+    };
     if subscription {
         // Check the price before touching the customer, so a bad price changes nothing.
         stripe.live_pro_terms(&price).await.map_err(|e| stripe_failed(&e))?;

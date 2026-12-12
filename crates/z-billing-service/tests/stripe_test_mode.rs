@@ -15,6 +15,8 @@ use z_billing_store::{Result, Store};
 
 #[path = "support/zauth.rs"]
 mod zauth;
+#[path = "support/stripe_plans.rs"]
+mod stripe_plans;
 
 /// The operator's own account: the page acts on the zero sign in identity.
 const ACCOUNT: &str = zauth::OPERATOR;
@@ -92,7 +94,11 @@ fn server(keys: Keys) -> TestServer {
         stripe_test_webhook_secret: keys.test_whsec.map(Into::into),
         ..Default::default()
     };
-    TestServer::new(create_router(AppState::new(Arc::new(FixtureStore), config))).unwrap()
+    let mut state = AppState::new(Arc::new(FixtureStore), config);
+    // Neither account lists a Pro product, so no price can be verified.
+    state.plans = stripe_plans::fixed(&[]);
+    state.test_plans = stripe_plans::fixed(&[]);
+    TestServer::new(create_router(state)).unwrap()
 }
 
 fn bearer() -> String {

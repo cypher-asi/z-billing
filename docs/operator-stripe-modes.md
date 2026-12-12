@@ -10,9 +10,10 @@ explains how the two are kept apart and how to turn test mode on.
   `/api/subscriptions/*`, the compatibility routes and `/webhooks/stripe`) uses
   `STRIPE_API_KEY` and `STRIPE_WEBHOOK_SECRET` exactly as before. Test mode adds
   nothing to those paths, and no live handler reads the test account.
-- **Test mode uses its own keys, webhook secret and price.**
-  `STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET` and `STRIPE_TEST_PRICE_PRO`
-  are separate from the live ones. If `STRIPE_TEST_API_KEY` isn't set, test mode
+- **Test mode uses its own keys, webhook secret and products.**
+  `STRIPE_TEST_API_KEY` and `STRIPE_TEST_WEBHOOK_SECRET` are separate from the
+  live ones, and the Pro price is looked up among the test account's own
+  products, the same way as live (configuration.md, "Stripe plans"). If `STRIPE_TEST_API_KEY` isn't set, test mode
   doesn't appear: no test route is mounted and nothing else changes. A key that
   isn't a test-mode key (`sk_test_` or `rk_test_`), or a test webhook secret equal
   to the live one, turns test mode off and logs which variable is wrong, never
@@ -49,7 +50,7 @@ explains how the two are kept apart and how to turn test mode on.
 | Stripe key | `STRIPE_API_KEY` | `STRIPE_TEST_API_KEY` (`sk_test_`/`rk_test_` only) |
 | Webhook endpoint | `POST /webhooks/stripe` | `POST /webhooks/stripe/test` |
 | Webhook secret | `STRIPE_WEBHOOK_SECRET` | `STRIPE_TEST_WEBHOOK_SECRET` (must differ) |
-| Pro price | `STRIPE_PRICE_PRO` | `STRIPE_TEST_PRICE_PRO` (checked at Stripe: active, `livemode: false`, USD 20.00 monthly) |
+| Pro price | Default price of the live product tagged `zpay_plan=pro` | Default price of the test account's product tagged `zpay_plan=pro` (checked at Stripe: active, `livemode: false`, USD 20.00 monthly) |
 | Data | live billing tables | `stripe_test_events`, `stripe_test_customers` (`livemode = false`) |
 | Console surface | `/operator/api/workflows`, `/operator/api/actions/:id`, labelled Mode: LIVE | `/operator/billing-check`, labelled Mode: TEST |
 | Who may use it | `Operator` check | `Operator` check |
@@ -66,7 +67,7 @@ explains how the two are kept apart and how to turn test mode on.
 - With the separate test account, `/operator/billing-check` (mounted by
   `BILLING_CHECK_ENABLED` and `BILLING_CHECK_ORIGIN`, opened only by the
   `Operator` check) uses only the test client:
-  - **Checkout** uses `STRIPE_TEST_PRICE_PRO` and the holder's test customer.
+  - **Checkout** uses the test account's Pro price and the holder's test customer.
   - **Portal** opens for that test customer.
   - **Readback** lists only test-mode records.
   - It never reads or changes the holder's native account, live Stripe
@@ -83,12 +84,13 @@ explains how the two are kept apart and how to turn test mode on.
 2. In the Stripe **test** dashboard, add a webhook endpoint for
    `https://<host>/webhooks/stripe/test` and create the USD 20.00 monthly Pro
    price. Configure the test Customer Portal.
-3. Set the two secrets in Vercel (Production):
+3. In the test account, give the Pro product (USD 20.00 monthly default
+   price) the metadata `zpay_plan` = `pro`. No price id is copied anywhere.
+4. Set the two secrets in Vercel (Production):
    - `STRIPE_TEST_API_KEY`
    - `STRIPE_TEST_WEBHOOK_SECRET`
-4. In `PRODUCTION` in `crates/z-billing-service/src/settings.rs`
+5. In `PRODUCTION` in `crates/z-billing-service/src/settings.rs`
    ([configuration.md](configuration.md)), set:
-   - `stripe_test_price_pro` (`STRIPE_TEST_PRICE_PRO`), the test price id
    - to show the page: `billing_check_origin` (`BILLING_CHECK_ENABLED` and
      `BILLING_CHECK_ORIGIN`), plus working zero sign in settings and the
      operator in `operator_identity_ids` ([operator-identity.md](operator-identity.md)).
