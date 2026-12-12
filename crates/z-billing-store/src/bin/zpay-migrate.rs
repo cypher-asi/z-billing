@@ -9,13 +9,19 @@
 //!
 //! The URL is never printed. Under GitHub Actions its host, user and password
 //! are masked before anything else is written, in case a server error quotes
-//! one of them. See docs/production-migrations.md.
+//! one of them.
+//!
+//! When a run fails it prints, on stderr after the error, read-only facts
+//! about the database it reached (`migrate::diagnose`): the shortened host
+//! and port, database, shortened user, schema, tables and every
+//! `_sqlx_migrations` row next to this build's checksums. The exit status is
+//! the same with or without them. See docs/production-migrations.md.
 
 use std::process::ExitCode;
 
 use sqlx::postgres::PgConnectOptions;
-use sqlx::{ConnectOptions, Connection};
-use z_billing_store::migrate;
+use sqlx::{ConnectOptions, Connection, PgConnection};
+use z_billing_store::migrate::{self, diagnose};
 
 const USAGE: &str =
     "usage: zpay-migrate apply [--dry-run] | zpay-migrate status (reads DATABASE_URL)";
@@ -73,10 +79,15 @@ async fn run(command: Command, url: &str) -> Result<String, String> {
     let options: PgConnectOptions = url
         .parse()
         .map_err(|error| format!("DATABASE_URL is not a valid PostgreSQL URL ({error})"))?;
-    let mut conn = options
-        .connect()
-        .await
-        .map_err(|error| format!("cannot connect to the database: {error}"))?;
+    let mut conn = match options.connect().await {
+        Ok(conn) => conn,
+        Err(error) => {
+            return Err(format!(
+                "cannot connect to the database: {error}\n{UNREACHED_HEADER}\n{}",
+                url_target(&options)
+            ))
+        }
+    };
     let output = match command {
         Command::Apply { dry_run } => migrate::upgrade(&mut conn, dry_run)
             .await
@@ -84,11 +95,54 @@ async fn run(command: Command, url: &str) -> Result<String, String> {
         Command::Status => migrate::status(&mut conn)
             .await
             .map(|status| status.to_string()),
-    }
-    .map_err(|error| format!("{error}\nnothing was changed (the upgrade runs in one transaction)"));
+    };
+    let output = match output {
+        Ok(output) => Ok(output),
+        Err(error) => Err(format!(
+            "{error}\nnothing was changed (the upgrade runs in one transaction)\n{}",
+            diagnostics(&mut conn, &options).await
+        )),
+    };
     // Closing politely is best effort; the result is already decided.
     let _ = conn.close().await;
     output
+}
+
+const UNREACHED_HEADER: &str =
+    "database DATABASE_URL names (not reached; the password and URL are never printed):";
+
+const DIAGNOSTICS_HEADER: &str =
+    "database this run reached (read-only diagnostics; the password and URL are never printed):";
+
+/// Read-only facts about the database `conn` reached, for a failed run.
+/// They never change the outcome: if they cannot be read, they say so.
+async fn diagnostics(conn: &mut PgConnection, options: &PgConnectOptions) -> String {
+    let facts = match migrate::diagnose(conn).await {
+        Ok(diagnosis) => diagnosis.to_string(),
+        Err(error) => format!(
+            "  diagnostics unavailable: {}\n",
+            diagnose::escape(&error.to_string())
+        ),
+    };
+    format!(
+        "{DIAGNOSTICS_HEADER}\n  host {}, port {} (from DATABASE_URL, host shortened)\n{}",
+        diagnose::shorten_host(options.get_host()),
+        options.get_port(),
+        facts.trim_end()
+    )
+}
+
+/// What the URL names, for a run that could not connect.
+fn url_target(options: &PgConnectOptions) -> String {
+    format!(
+        "  host {}, port {}, database {}, user {} (host and user shortened)",
+        diagnose::shorten_host(options.get_host()),
+        options.get_port(),
+        options
+            .get_database()
+            .map_or_else(|| "(not set)".to_owned(), diagnose::escape),
+        diagnose::shorten(options.get_username())
+    )
 }
 
 /// The parts of a PostgreSQL URL worth masking: host, user and password,

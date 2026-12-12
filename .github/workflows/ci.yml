@@ -335,7 +335,10 @@ jobs:
       # the database is unchanged and nothing is deployed. The tool prints
       # one line per migration (the production migration state) and never the
       # URL; under Actions it masks the URL's host, user and password first.
-      # Those mask commands stay out of the run summary.
+      # Those mask commands stay out of the run summary. When it refuses or
+      # fails, it also prints read-only facts about the database it reached
+      # (database, shortened host and user, tables, _sqlx_migrations rows next
+      # to the expected checksums); they never change the exit status.
       # See docs/production-migrations.md.
       - name: Migrate production database
         if: ${{ steps.tip.outputs.proceed == 'true' }}

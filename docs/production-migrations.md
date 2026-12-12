@@ -85,6 +85,8 @@ and `migrate/catalog.rs`). The binary is
 - **It never prints the URL.** Under GitHub Actions it first masks the URL's
   host, user and password, in case a server error quotes one of them.
   Connection errors never include the URL.
+- **A failed run says which database it reached.** See
+  [When the migrate step fails](#when-the-migrate-step-fails).
 
 Other modes: `zpay-migrate apply --dry-run` does the same work and rolls it
 back. `zpay-migrate status` only reads `_sqlx_migrations`, in a read-only
@@ -113,6 +115,54 @@ next release fails at the migrate step and nothing is deployed.
   migrations". Every release prints them, including one that changes nothing.
 - **By hand**, with the URL in your environment and never in a file:
   `DATABASE_URL=... cargo run -p z-billing-store --bin zpay-migrate -- status`.
+
+## When the migrate step fails
+
+When `zpay-migrate` refuses or fails, it prints the error and then read-only
+facts about the database it reached, on stderr, in the step log and in the
+run summary. These facts tell a `DATABASE_URL` that names the wrong database
+apart from a database that holds another app's migrations. A refusal looks
+like this (placeholders in angle brackets):
+
+```text
+zpay-migrate: migration 0001 (create accounts): recorded with another checksum (an earlier version of the file), and its schema cannot confirm the current version
+nothing was changed (the upgrade runs in one transaction)
+database this run reached (read-only diagnostics; the password and URL are never printed):
+  host <ep-…abcd>.<region>.aws.neon.tech, port <5432> (from DATABASE_URL, host shortened)
+  database <database>, user <use…ner>, server version <16.x>
+  current schema <public>, search_path <"$user", public>
+  schemas: <public> (<N> tables)
+  tables in <public> (<N>): <table>, <table>, …, and <M> more
+  _sqlx_migrations in <public>: <K> rows
+    <0001> <description>, success <true>, checksum <12 hex>; this build expects 0001 create accounts, checksum <12 hex> (<matches|differs>)
+    <version> <description>, success <true>, checksum <12 hex>; unknown to this build
+  this build's migrations with no row: <0002 create processed webhooks>, …
+```
+
+- **Where they come from.** The facts are read in a separate `READ ONLY`
+  transaction with a 10 s statement timeout, which is rolled back afterwards:
+  `current_database()`, `current_user`, `server_version`, `current_schema()`,
+  `search_path`, the non-system schemas and their table counts, the first 40
+  tables of the current schema, and every `_sqlx_migrations` row (up to 500).
+  Each row is shown with the first 12 hex digits of its checksum, next to the
+  checksum this build expects for that version. The code is
+  `crates/z-billing-store/src/migrate/diagnose.rs`.
+- **What stays hidden.** The password and the URL are never read into the
+  output. The host and user are shortened, for example
+  `ep-…c3d4.eu-central-1.aws.neon.tech` and `zpa…wner`, because the job masks
+  them in full and a full value would show only as `***`. The shortened form
+  is still enough to compare with the Neon console. Text from the database is
+  printed with control characters escaped, so it cannot start a log line of
+  its own.
+- **Reading them.** If the database name or the shortened host is not
+  `zpay_production_db` on zpay's Neon endpoint, the secret names another
+  database. If they match but the tables and `_sqlx_migrations` descriptions
+  belong to another app, the database itself holds something else.
+- **What they do not change.** The exit status and the outcome of the run
+  are the same with or without them. If they cannot be read, one line says
+  so. A run that succeeds prints nothing new. If the tool cannot connect at
+  all, it prints only what the URL names: shortened host, port, database name
+  and shortened user.
 
 ## Adding a migration
 
@@ -155,6 +205,11 @@ disposable server (`#[ignore = "requires disposable PostgreSQL ..."]`, run by
 - an unknown record from a newer release
 - two upgrades at once
 - `status`
+- another app's database: refused, and the diagnostics report its tables and
+  records and change nothing
+- the `zpay-migrate` binary on that database: it exits 1, prints the
+  diagnostics and never prints the URL or password; on success it prints
+  none
 
 The tests also check that billing rows stay byte for byte the same and that
 sqlx's own migrator accepts the result. The planner's unit tests are in
