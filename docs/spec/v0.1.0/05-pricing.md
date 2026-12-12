@@ -139,13 +139,13 @@ pub struct LlmPricing {
 | (default)  | unknown models               | 100            | 300             | $1.00     | $3.00      |
 
 `*` The integer fallback rounds DeepSeek V4 Pro's $0.435 input rate to 44 Z
-credits per million. aura-router's normal detailed-cost path retains the exact
+credits per million. aura-gateway's normal detailed-cost path retains the exact
 provider price before rounding the final request debit.
 
 Claude Fable 5.1 and Claude Mythos 5.1 require at least 512 prompt tokens for
 prompt caching. Their cache reads are the Anthropic pricing exception at
 $0.25 per million tokens (0.025× base input); 5-minute and 1-hour cache writes
-cost $12.50 and $20 per million tokens. Aura Router supplies the cache-aware
+cost $12.50 and $20 per million tokens. aura-gateway supplies the cache-aware
 `cost_cents` override, while this table provides z-billing's uncached fallback.
 
 For GPT-5.6, GPT-5.5, and GPT-5.4, prompts above 272,000 input tokens price the
@@ -157,14 +157,14 @@ xAI prompts at or above 200,000 tokens use 2x input and output rates. Gemini
 3.1 Pro and 2.5 Pro prompts above 200,000 tokens use 2x input and 1.5x output.
 
 Grok 4.6 cached input is $0.50 per million tokens below the threshold and
-$1.00 per million at or above it. aura-router reports cache-aware xAI usage
+$1.00 per million at or above it. aura-gateway reports cache-aware xAI usage
 to z-billing as an explicit precomputed cost override.
 
-GPT-5.6 cache writes are billed by aura-router at 1.25x the uncached input
+GPT-5.6 cache writes are billed by aura-gateway at 1.25x the uncached input
 rate and cache reads at the discounted cached-input rate. Cache-aware usage
 is reported to z-billing as an explicit precomputed cost override.
 
-Kimi K3 cache hits are $0.30 per million input tokens. aura-router reports
+Kimi K3 cache hits are $0.30 per million input tokens. aura-gateway reports
 cache-aware K3 requests with the same explicit precomputed cost override.
 
 ## Cost Calculation

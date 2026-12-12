@@ -1,19 +1,21 @@
 //! Service configuration: the non-secret settings in code
 //! ([`crate::settings`]) plus secrets from the environment.
 //!
-//! Only secrets are environment variables: `DATABASE_URL`, `ZPAY_API_KEY`
-//! (deprecated `SERVICE_API_KEY`), `STRIPE_API_KEY`, `STRIPE_WEBHOOK_SECRET`,
+//! Only secrets are environment variables: `DATABASE_URL`,
+//! `STRIPE_API_KEY`, `STRIPE_WEBHOOK_SECRET`,
 //! `STRIPE_TEST_API_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`,
 //! `PAYMENTS_INTERNAL_TOKEN`, `INTERNAL_SERVICE_TOKEN`,
 //! `ZOS_API_INTERNAL_TOKEN`, `ADMIN_API_KEY`, `AUTH_COOKIE_SECRET`,
 //! `MIXPANEL_PROJECT_TOKEN`, `ANTHROPIC_ADMIN_API_KEY` and the Lago
-//! credentials.
+//! credentials. Services authenticate with zauth tokens, not a shared secret
+//! ([`crate::service_access`]).
 
 use serde::Deserialize;
 use std::path::Path;
 use z_billing_core::PricingConfig;
 
 use crate::operator_access::OperatorGrants;
+use crate::service_access::ServiceCallers;
 use crate::settings::{Settings, StripePlan};
 use crate::sign_in_redirect::RedirectSignInConfig;
 
@@ -44,9 +46,9 @@ pub struct ServiceConfig {
     /// Shared secret for HS256 token validation (same as aura-network/zOS).
     pub auth_cookie_secret: Option<String>,
 
-    /// Service API key for service-to-service auth, read from `ZPAY_API_KEY`
-    /// (or the deprecated `SERVICE_API_KEY` when that is unset or empty).
-    pub service_api_key: Option<String>,
+    /// zauth identities allowed to call the service endpoints, from the
+    /// `service_callers` setting.
+    pub service_callers: ServiceCallers,
 
     /// Dedicated credential for the payments internal API; not the usage service key.
     pub payments_internal_token: Option<String>,
@@ -155,10 +157,6 @@ impl ServiceConfig {
         Self {
             database_url: secret("DATABASE_URL"),
             auth_cookie_secret: secret("AUTH_COOKIE_SECRET"),
-            service_api_key: first_non_empty(
-                std::env::var("ZPAY_API_KEY").ok(),
-                std::env::var("SERVICE_API_KEY").ok(),
-            ),
             payments_internal_token: secret("PAYMENTS_INTERNAL_TOKEN")
                 .or_else(|| secret("INTERNAL_SERVICE_TOKEN")),
             admin_api_key: secret("ADMIN_API_KEY"),
@@ -191,6 +189,7 @@ impl ServiceConfig {
             auth_audience: settings.auth_audience.to_owned(),
             auth_issuer: settings.auth_issuer.map(str::to_owned),
             operator_grants: OperatorGrants::from_ids(settings.operator_identity_ids),
+            service_callers: ServiceCallers::from_settings(settings.service_callers),
             zero_sign_in_redirect: RedirectSignInConfig::configured(
                 &settings.zero_sign_in_redirect,
                 settings.auth_base_url,
@@ -303,14 +302,6 @@ pub fn is_exact_origin(value: &str) -> bool {
     })
 }
 
-/// Return the preferred value, or the fallback when the preferred one is
-/// unset or empty. An empty value counts as unset for both.
-fn first_non_empty(preferred: Option<String>, fallback: Option<String>) -> Option<String> {
-    preferred
-        .filter(|value| !value.is_empty())
-        .or_else(|| fallback.filter(|value| !value.is_empty()))
-}
-
 /// Load Lago secrets from file or environment.
 fn load_lago_secrets() -> (
     Option<String>,
@@ -407,7 +398,7 @@ impl Default for ServiceConfig {
             operator_grants: OperatorGrants::default(),
             zero_sign_in_redirect: None,
             auth_cookie_secret: None,
-            service_api_key: None,
+            service_callers: ServiceCallers::default(),
             payments_internal_token: None,
             admin_api_key: None,
             lago_api_url: None,
@@ -435,7 +426,7 @@ impl Default for ServiceConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{cors_origins_from_list, first_non_empty, validate_frontend_url};
+    use super::{cors_origins_from_list, validate_frontend_url};
 
     #[test]
     fn frontend_url_has_no_fallback_and_never_localhost_with_a_live_key() {
@@ -476,28 +467,5 @@ mod tests {
             cors_origins_from_list(&[" https://a.zero.tech", "*", "https://b.zero.tech/", "http://localhost:3000 ", "bad"]),
             vec!["https://a.zero.tech".to_owned(), "http://localhost:3000".to_owned()]
         );
-    }
-
-    #[test]
-    fn first_non_empty_prefers_the_first_value_and_treats_empty_as_unset() {
-        let cases = [
-            (Some("new"), Some("old"), Some("new")),
-            (Some("new"), None, Some("new")),
-            (Some("new"), Some(""), Some("new")),
-            (None, Some("old"), Some("old")),
-            (Some(""), Some("old"), Some("old")),
-            (None, None, None),
-            (Some(""), Some(""), None),
-            (None, Some(""), None),
-        ];
-
-        for (preferred, fallback, expected) in cases {
-            let chosen = first_non_empty(preferred.map(String::from), fallback.map(String::from));
-            assert_eq!(
-                chosen.as_deref(),
-                expected,
-                "preferred {preferred:?}, fallback {fallback:?}"
-            );
-        }
     }
 }

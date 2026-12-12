@@ -50,14 +50,14 @@ fn tagged_products_resolve_by_metadata() {
     let sage = found(&map, "sage");
     assert_eq!(sage.id, SAGE_PRODUCT);
     assert_eq!(sage.matched_by, MatchedBy::Metadata);
-    // legacy_pro is untagged: unresolved, never sold, blocks nothing.
+    // og_pro is untagged: unresolved, never sold, blocks nothing.
     assert_eq!(
-        map.checkout_price("legacy_pro"),
-        Err(PlanUnavailable::NotOffered("legacy_pro".into()))
+        map.checkout_price("og_pro"),
+        Err(PlanUnavailable::NotOffered("og_pro".into()))
     );
     let summary = map.summary();
     assert!(summary.contains(&format!("sage -> {SAGE_PRODUCT} \"Z Sage\" (by metadata), price price_sage_200")), "{summary}");
-    assert!(summary.contains("legacy_pro -> no product (optional"), "{summary}");
+    assert!(summary.contains("og_pro -> no product (optional"), "{summary}");
 }
 
 #[test]
@@ -77,13 +77,13 @@ fn metadata_is_compared_exactly_after_trimming() {
 fn untagged_products_resolve_by_name_ignoring_case() {
     let products = [
         product("prod_sage", "  z SAGE ", None, price("price_sage_200", 20000)),
-        product("prod_old_pro", "legacy pro", None, json!("price_old_pro")),
+        product("prod_old_pro", "og pro", None, json!("price_old_pro")),
     ];
     let map = PlanMap::resolve(STRIPE_PLANS, &products);
     let sage = found(&map, "sage");
     assert_eq!((sage.id.as_str(), sage.matched_by), ("prod_sage", MatchedBy::Name));
     assert_eq!(map.checkout_price("sage"), Ok("price_sage_200"));
-    assert_eq!(found(&map, "legacy_pro").price.as_deref(), Some("price_old_pro"));
+    assert_eq!(found(&map, "og_pro").price.as_deref(), Some("price_old_pro"));
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn a_product_without_an_active_default_price_is_not_sold_but_still_maps() {
 #[test]
 fn prices_map_back_to_plans_by_product() {
     let mut products = live_products();
-    products.push(product("prod_old_pro", "Legacy Pro", None, price("price_pro_15", 1500)));
+    products.push(product("prod_old_pro", "OG Pro", None, price("price_pro_15", 1500)));
     let map = PlanMap::resolve(STRIPE_PLANS, &products);
     let cases = [
         // An earlier price of the Pro product is still Pro.

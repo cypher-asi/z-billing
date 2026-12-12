@@ -1,7 +1,7 @@
 //! Non-secret settings, kept in code.
 //!
 //! zpay reads only secrets from the environment (Stripe keys and webhook
-//! secrets, `ZPAY_API_KEY`, `DATABASE_URL`, internal tokens; see
+//! secrets, `DATABASE_URL`, internal tokens; see
 //! [`crate::config`]). Everything else is a constant here, reviewed and
 //! deployed like any other code change.
 //!
@@ -22,6 +22,7 @@
 
 use z_billing_core::Plan;
 
+use crate::service_access::ServiceCaller;
 use crate::sign_in_redirect::RawRedirectSignIn;
 
 // Deploy builds are release builds; developer settings never reach them.
@@ -49,6 +50,10 @@ pub struct Settings {
     /// `OPERATOR_IDENTITY_IDS`: zero sign in identity UUIDs allowed to use the
     /// operator console. Empty means nobody.
     pub operator_identity_ids: &'static [&'static str],
+    /// The services allowed to call the service endpoints (`/v1/usage/*`,
+    /// `/v1/credits/*-grant`) with a zauth token for `auth_audience`. Empty
+    /// means no service. Replaces the `ZPAY_API_KEY` shared secret.
+    pub service_callers: &'static [ServiceCaller],
     /// `ZERO_SIGN_IN_*`: the cross-site redirect sign-in. All `None` keeps it
     /// off; the console then offers its token sign-in only.
     pub zero_sign_in_redirect: RawRedirectSignIn<'static>,
@@ -94,13 +99,13 @@ pub const PLAN_METADATA_KEY: &str = "zpay_plan";
 
 /// The plans zpay sells, agreed with the user (docs/configuration.md, "Stripe
 /// plans"). The live products are tagged `pro` (USD 20 a month), `crusader`
-/// (USD 60) and `sage` (USD 200). `legacy_pro` is untagged and optional: it
+/// (USD 60) and `sage` (USD 200). `og_pro` is untagged and optional: it
 /// only maps subscriptions on an earlier Pro product, if one exists, to Pro.
 pub const STRIPE_PLANS: &[StripePlan] = &[
     StripePlan { key: "pro", name: "Pro", plan: Plan::Pro, checkout: true },
     StripePlan { key: "crusader", name: "Crusader", plan: Plan::Crusader, checkout: true },
     StripePlan { key: "sage", name: "Z Sage", plan: Plan::Sage, checkout: true },
-    StripePlan { key: "legacy_pro", name: "Legacy Pro", plan: Plan::Pro, checkout: false },
+    StripePlan { key: "og_pro", name: "OG Pro", plan: Plan::Pro, checkout: false },
 ];
 
 /// Nothing set: the redirect sign-in is off.
@@ -122,6 +127,16 @@ pub const ZAUTH_REDIRECT_SIGN_IN: RawRedirectSignIn<'static> = RawRedirectSignIn
     token_url: None,
 };
 
+/// aura-gateway, the only service that calls zpay (docs/configuration.md,
+/// "aura-gateway: calling zpay"). It authenticates with a zauth token whose
+/// `sub` is this identity.
+pub const AURA_GATEWAY: ServiceCaller = ServiceCaller {
+    name: "aura-gateway",
+    // PLACEHOLDER: aura-gateway's zauth identity UUID. `None` keeps it out
+    // until zauth issues it a `z-billing` token and the UUID is filled in.
+    identity_id: None,
+};
+
 /// What <https://zpay.zero.tech> runs.
 pub const PRODUCTION: Settings = Settings {
     listen_addr: "0.0.0.0:8080",
@@ -134,6 +149,7 @@ pub const PRODUCTION: Settings = Settings {
     // PLACEHOLDER: the operators' zero sign in identity UUIDs. Empty means
     // nobody may use the operator console.
     operator_identity_ids: &[],
+    service_callers: &[AURA_GATEWAY],
     zero_sign_in_redirect: REDIRECT_SIGN_IN_OFF,
     // zpay itself serves /checkout/success, /checkout/cancelled and the
     // Customer Portal's /portal/returned.
@@ -169,10 +185,11 @@ pub const fn active() -> &'static Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, LOCAL, PRODUCTION, STRIPE_PLANS, ZAUTH_REDIRECT_SIGN_IN};
+    use super::{Settings, AURA_GATEWAY, LOCAL, PRODUCTION, STRIPE_PLANS, ZAUTH_REDIRECT_SIGN_IN};
     use z_billing_core::Plan;
     use crate::config::{is_exact_origin, ServiceConfig};
     use crate::operator_access::OperatorGrants;
+    use crate::service_access::ServiceCallers;
     use crate::sign_in_redirect::RedirectSignInConfig;
 
     /// Every value in a settings constant passes the checks the service
@@ -182,6 +199,10 @@ mod tests {
         assert!(
             OperatorGrants::parse(&settings.operator_identity_ids.join(",")).is_ok(),
             "{name}: operator_identity_ids"
+        );
+        assert!(
+            ServiceCallers::parse(settings.service_callers).is_ok(),
+            "{name}: service_callers"
         );
         for origin in settings.cors_origins {
             assert!(is_exact_origin(origin), "{name}: cors origin {origin}");
@@ -227,7 +248,7 @@ mod tests {
                 ("pro", "Pro", Plan::Pro, true),
                 ("crusader", "Crusader", Plan::Crusader, true),
                 ("sage", "Z Sage", Plan::Sage, true),
-                ("legacy_pro", "Legacy Pro", Plan::Pro, false),
+                ("og_pro", "OG Pro", Plan::Pro, false),
             ]
         );
         assert_eq!(PRODUCTION.stripe_plans, STRIPE_PLANS);
@@ -246,6 +267,18 @@ mod tests {
         assert_eq!(PRODUCTION.frontend_url, Some("https://zpay.zero.tech"));
         assert_eq!(PRODUCTION.cors_origins.len(), 0);
         assert!(PRODUCTION.billing_check_origin.is_none());
+    }
+
+    #[test]
+    fn production_lets_in_only_aura_gateway() {
+        assert_eq!(PRODUCTION.service_callers, &[AURA_GATEWAY]);
+        assert_eq!(AURA_GATEWAY.name, "aura-gateway");
+        // Until its zauth identity is filled in, no service gets in.
+        let config = ServiceConfig::from_settings(&PRODUCTION, false);
+        assert_eq!(
+            config.service_callers.is_empty(),
+            AURA_GATEWAY.identity_id.is_none()
+        );
     }
 
     #[test]

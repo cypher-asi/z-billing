@@ -4,7 +4,7 @@ This document specifies the usage event system for tracking resource consumption
 
 ## Overview
 
-Usage events are reported by services (aura-runtime, aura-swarm) to z-billing for:
+Usage events are reported by services (aura-gateway) to z-billing for:
 
 1. **Credit deduction**: Immediate balance reduction
 2. **Analytics forwarding**: Usage data sent to Lago for dashboards
@@ -77,9 +77,6 @@ The service that generated the usage event.
 
 ```rust
 pub enum UsageSource {
-    /// Aura Swarm agent orchestration.
-    AuraSwarm,
-
     /// Aura Runtime code execution.
     AuraRuntime,
 
@@ -92,9 +89,11 @@ pub enum UsageSource {
 
 | Variant              | String Value    |
 |----------------------|-----------------|
-| `AuraSwarm`          | `"aura_swarm"`  |
 | `AuraRuntime`        | `"aura_runtime"`|
 | `Custom("my-svc")`   | `"my-svc"`      |
+
+Events reported over HTTP are recorded as `Custom(<service name>)`, where the
+name comes from the caller's verified zauth identity (`aura-gateway`).
 
 ## UsageMetric
 
@@ -245,11 +244,11 @@ Second request: event_id="evt_123" → Rejected as duplicate, no charge
 
   ┌──────────────────┐
   │  Service         │
-  │  (aura-runtime)  │
+  │  (aura-gateway)  │
   └────────┬─────────┘
            │
            │ POST /v1/usage
-           │ X-API-Key: <service_key>
+           │ Authorization: Bearer <zauth token>
            │
            ▼
   ┌──────────────────┐
@@ -305,8 +304,7 @@ Second request: event_id="evt_123" → Rejected as duplicate, no charge
 
 ```http
 POST /v1/usage
-X-API-Key: <service_api_key>
-X-Service-Name: aura-runtime
+Authorization: Bearer <zauth access token, aud z-billing>
 Content-Type: application/json
 
 {
@@ -331,8 +329,7 @@ Content-Type: application/json
 
 ```http
 POST /v1/usage/batch
-X-API-Key: <service_api_key>
-X-Service-Name: aura-swarm
+Authorization: Bearer <zauth access token, aud z-billing>
 Content-Type: application/json
 
 {
@@ -398,7 +395,7 @@ Services can check if a user has sufficient balance before starting work:
 
 ```http
 POST /v1/usage/check
-X-API-Key: <service_api_key>
+Authorization: Bearer <zauth access token, aud z-billing>
 Content-Type: application/json
 
 {

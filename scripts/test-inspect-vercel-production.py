@@ -184,7 +184,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {'id': SERVING, 'readyState': 'READY', 'target': 'production', 'source': 'git',
                                     'projectId': PROJECT,
                                     'createdAt': 1796650000000, 'url': PLANTED['deployment-url'],
-                                    'env': ['SERVICE_API_KEY', 'SOMETHING_ELSE', PLANTED['log-line']],
+                                    'env': ['SERVICE_API_KEY', 'STRIPE_WEBHOOK_SECRET', 'SOMETHING_ELSE',
+                                            PLANTED['log-line']],
                                     'projectSettings': {'rootDirectory': None},
                                     'meta': {'githubCommitSha': 'a' * 40, 'githubCommitRef': 'main'}})
         if path[:2] in (['v9', 'projects'], ['v10', 'projects'], ['v1', 'projects']) and path[2:3] != [PROJECT]:
@@ -264,10 +265,9 @@ def cases(tmp, port):
         'The project has 2 domains (names not shown); 1 unverified, 1 redirecting',
         'host is a domain of this project: verified yes, redirects elsewhere no',
         'host is aliased to deployment dpl_SERVINGa, which belongs to this project',
-        'It was created with 3 environment variable names, 1 of them among the project\'s 3 today. '
-        # The deployment has only the deprecated name of ZPAY_API_KEY, which still supplies the key.
-        'Has: `SERVICE_API_KEY`. Does not have: `DATABASE_URL`, `STRIPE_API_KEY`, `STRIPE_WEBHOOK_SECRET`.',
-        'Not set for Production: `ZPAY_API_KEY`',
+        'It was created with 4 environment variable names, 1 of them among the project\'s 3 today. '
+        # The old service key name SERVICE_API_KEY is no longer a setting and is not reported.
+        'Has: `STRIPE_WEBHOOK_SECRET`. Does not have: `DATABASE_URL`, `STRIPE_API_KEY`.',
         '`GET /health` on the production host answered 500, `x-vercel-error: FUNCTION_INVOCATION_FAILED`',
         'Runtime log of the serving deployment: 5 lines in 2 seconds (error 3, info 1, other 1)',
         'Recognised cause: **`DATABASE_URL` is not set for the function** (x2)',
@@ -280,7 +280,8 @@ def cases(tmp, port):
         '3 variables; 2 are read by the code', '`STRIPE_API_KEY`: sensitive, production',
         '**Preview deployments use the same `DATABASE_URL` variable as Production**',
         'Blocks a release: `GET /health` on the production host did not answer 200 with status ok (3 of 3 requests).',
-    ), absent=('SOMETHING_ELSE', 'Could not read', 'Every section was read', *NO_DATABASE_CHECK))
+    ), absent=('SOMETHING_ELSE', 'SERVICE_API_KEY', 'ZPAY_API_KEY', 'Not set for Production', 'Could not read',
+               'Every section was read', *NO_DATABASE_CHECK))
 
     STUB.health = 200
     check('healthy function', inspect(tmp, port), 0, absent=('Blocks a release', *NO_DATABASE_CHECK), present=(
@@ -329,6 +330,7 @@ def cases(tmp, port):
     STUB.database_url = DATABASE_URL
     STUB.database_targets = ['preview']
     check('no Production DATABASE_URL', inspect(tmp, port), 1, absent=NO_DATABASE_CHECK, present=(
+        'Not set for Production: `DATABASE_URL`',
         '**`DATABASE_URL` has no Production value**, so the function cannot start there.',
         'Could not read: database (no Production DATABASE_URL on the project).'))
     STUB.database_targets = ['production', 'preview']

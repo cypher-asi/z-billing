@@ -17,7 +17,7 @@ http://localhost:8080/
 
 See [08-authentication.md](08-authentication.md) for details on:
 - ZID JWT tokens for end-user requests
-- Service API Keys for service-to-service requests
+- zauth service tokens for service-to-service requests (aura-gateway)
 
 ## Routes Overview
 
@@ -31,11 +31,11 @@ See [08-authentication.md](08-authentication.md) for details on:
 | GET    | `/v1/credits/transactions`  | ZID JWT         | List transactions          |
 | POST   | `/v1/credits/purchase`      | ZID JWT         | Initiate purchase          |
 | POST   | `/v1/credits/auto-refill`   | ZID JWT         | Configure auto-refill      |
-| POST   | `/v1/credits/add`           | Service API Key | Admin add credits          |
+| POST   | `/v1/credits/add`           | `X-Admin-Key`   | Admin add credits          |
 | GET    | `/v1/payments`              | ZID JWT         | List payment history       |
-| POST   | `/v1/usage`                 | Service API Key | Report usage event         |
-| POST   | `/v1/usage/batch`           | Service API Key | Report multiple events     |
-| POST   | `/v1/usage/check`           | Service API Key | Check balance sufficiency  |
+| POST   | `/v1/usage`                 | zauth service token | Report usage event     |
+| POST   | `/v1/usage/batch`           | zauth service token | Report multiple events |
+| POST   | `/v1/usage/check`           | zauth service token | Check balance sufficiency |
 | POST   | `/webhooks/stripe`          | Stripe Signature| Stripe webhook             |
 | POST   | `/webhooks/lago`            | Lago Signature  | Lago webhook               |
 
@@ -234,7 +234,7 @@ Configure automatic credit refill.
 
 ### POST /v1/credits/add (Admin)
 
-Add credits to a user account (bonus/promo). Requires Service API Key.
+Add credits to a user account (bonus/promo). Requires the `X-Admin-Key` header.
 
 **Request:**
 ```json
@@ -291,12 +291,12 @@ List payment history from Stripe.
 
 ### POST /v1/usage
 
-Report a single usage event. Requires Service API Key.
+Report a single usage event. Requires a zauth service token from an allowed
+service caller (see [08-authentication.md](08-authentication.md)).
 
 **Headers:**
 ```
-X-API-Key: <service_api_key>
-X-Service-Name: aura-runtime
+Authorization: Bearer <zauth access token, aud z-billing>
 ```
 
 **Request:**

@@ -69,14 +69,13 @@ fn set_plan(harness: &TestHarness, plan: Plan) {
 
 #[tokio::test]
 async fn report_llm_usage_success() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_001",
             "user_id": harness.test_user_id.to_string(),
@@ -99,14 +98,13 @@ async fn report_llm_usage_success() {
 
 #[tokio::test]
 async fn report_llm_usage_applies_standard_markup_for_zero_pro_entitlement() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_pro_markup",
             "user_id": harness.test_user_id.to_string(),
@@ -129,15 +127,14 @@ async fn report_llm_usage_applies_standard_markup_for_zero_pro_entitlement() {
 
 #[tokio::test]
 async fn report_llm_usage_keeps_twenty_percent_markup_without_zero_pro_entitlement() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
     set_plan(&harness, Plan::Pro);
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_standard_markup",
             "user_id": harness.test_user_id.to_string(),
@@ -159,15 +156,14 @@ async fn report_llm_usage_keeps_twenty_percent_markup_without_zero_pro_entitleme
 
 #[tokio::test]
 async fn report_llm_usage_reads_zero_pro_from_metadata_alias() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
     set_plan(&harness, Plan::Standard);
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_zero_pro_metadata",
             "user_id": harness.test_user_id.to_string(),
@@ -192,14 +188,13 @@ async fn report_llm_usage_reads_zero_pro_from_metadata_alias() {
 
 #[tokio::test]
 async fn report_xai_llm_usage_uses_grok_rates_and_provider() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-router")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_xai_grok",
             "user_id": harness.test_user_id.to_string(),
@@ -237,14 +232,13 @@ async fn report_xai_llm_usage_uses_grok_rates_and_provider() {
 
 #[tokio::test]
 async fn report_moonshot_llm_usage_uses_kimi_k3_rates_and_provider() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-router")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_moonshot_kimi_k3",
             "user_id": harness.test_user_id.to_string(),
@@ -282,14 +276,13 @@ async fn report_moonshot_llm_usage_uses_kimi_k3_rates_and_provider() {
 
 #[tokio::test]
 async fn report_compute_usage_success() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_002",
             "user_id": harness.test_user_id.to_string(),
@@ -308,14 +301,13 @@ async fn report_compute_usage_success() {
 
 #[tokio::test]
 async fn report_api_calls_usage_success() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_003",
             "user_id": harness.test_user_id.to_string(),
@@ -331,8 +323,8 @@ async fn report_api_calls_usage_success() {
 }
 
 #[tokio::test]
-async fn report_usage_without_api_key_fails() {
-    let harness = TestHarness::new();
+async fn report_usage_without_a_token_fails() {
+    let harness = TestHarness::with_zauth().await;
 
     let response = harness
         .server
@@ -353,15 +345,14 @@ async fn report_usage_without_api_key_fails() {
 
 #[tokio::test]
 async fn report_usage_insufficient_credits_fails() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     // Create account with zero balance
     create_funded_account(&harness, 0).await;
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_005",
             "user_id": harness.test_user_id.to_string(),
@@ -386,7 +377,7 @@ async fn report_usage_insufficient_credits_fails() {
 
 #[tokio::test]
 async fn report_usage_duplicate_event_fails() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
 
     let event_id = "evt_duplicate_test";
@@ -395,8 +386,7 @@ async fn report_usage_duplicate_event_fails() {
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": event_id,
             "user_id": harness.test_user_id.to_string(),
@@ -413,8 +403,7 @@ async fn report_usage_duplicate_event_fails() {
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": event_id,
             "user_id": harness.test_user_id.to_string(),
@@ -436,14 +425,13 @@ async fn report_usage_duplicate_event_fails() {
 
 #[tokio::test]
 async fn report_usage_nonexistent_account_creates_account_then_fails_for_insufficient_credits() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     // Don't create an account
 
     let response = harness
         .server
         .post("/v1/usage")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "event_id": "evt_test_nonexistent",
             "user_id": harness.test_user_id.to_string(),
@@ -469,14 +457,13 @@ async fn report_usage_nonexistent_account_creates_account_then_fails_for_insuffi
 
 #[tokio::test]
 async fn report_usage_batch_success() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 50000).await;
 
     let response = harness
         .server
         .post("/v1/usage/batch")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "events": [
                 {
@@ -513,14 +500,13 @@ async fn report_usage_batch_success() {
 
 #[tokio::test]
 async fn check_balance_sufficient() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 10000).await;
 
     let response = harness
         .server
         .post("/v1/usage/check")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "user_id": harness.test_user_id.to_string(),
             "required_cents": 1000
@@ -535,14 +521,13 @@ async fn check_balance_sufficient() {
 
 #[tokio::test]
 async fn check_balance_insufficient() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
     create_funded_account(&harness, 500).await;
 
     let response = harness
         .server
         .post("/v1/usage/check")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-runtime")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "user_id": harness.test_user_id.to_string(),
             "required_cents": 1000
@@ -557,13 +542,12 @@ async fn check_balance_insufficient() {
 
 #[tokio::test]
 async fn quote_usage_calculates_llm_cost_without_account_mutation() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
 
     let response = harness
         .server
         .post("/v1/usage/quote")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-os-server")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "metric": {
                 "type": "llm_tokens",
@@ -589,13 +573,12 @@ async fn quote_usage_calculates_llm_cost_without_account_mutation() {
 
 #[tokio::test]
 async fn quote_usage_calculates_cheaper_xai_grok_build_cost() {
-    let harness = TestHarness::new();
+    let harness = TestHarness::with_zauth().await;
 
     let response = harness
         .server
         .post("/v1/usage/quote")
-        .add_header("x-api-key", &harness.service_api_key)
-        .add_header("x-service-name", "aura-router")
+        .add_header("authorization", harness.service_auth_header())
         .json(&json!({
             "metric": {
                 "type": "llm_tokens",

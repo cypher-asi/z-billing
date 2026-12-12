@@ -112,8 +112,8 @@ async fn checkout_sells_the_default_price_stripe_lists_for_the_plan() {
     let response = checkout(&app, &UserId::generate(), "sage").await;
     response.assert_status_ok();
     assert_eq!(response.json::<Value>()["url"], "https://checkout.stripe.com/c/pay/cs_fixture");
-    // legacy_pro maps subscriptions only; it is never sold.
-    checkout(&app, &UserId::generate(), "legacy_pro").await.assert_status(StatusCode::BAD_REQUEST);
+    // og_pro maps subscriptions only; it is never sold.
+    checkout(&app, &UserId::generate(), "og_pro").await.assert_status(StatusCode::BAD_REQUEST);
     stripe.verify().await;
 }
 

@@ -50,10 +50,14 @@ const API_MAX_CONCURRENT_REQUESTS: usize = 50;
 /// - `POST /v1/credits/purchase` - Initiate credit purchase
 /// - `POST /v1/credits/auto-refill` - Configure auto-refill
 ///
-/// ## Usage (Service API Key auth, rate-limited)
+/// ## Usage (zauth service token from an allowed service caller, rate-limited)
 /// - `POST /v1/usage` - Report usage event
 /// - `POST /v1/usage/batch` - Report multiple usage events
 /// - `POST /v1/usage/quote` - Quote usage cost without debiting an account
+/// - `POST /v1/usage/check` - Check a user's balance before a request
+///
+/// ## Credit grants (zauth service token from an allowed service caller)
+/// - `POST /v1/credits/signup-grant`, `/daily-grant`, `/referral-grant`
 ///
 /// ## Webhooks (Signature verification)
 /// - `POST /webhooks/stripe` - Stripe webhooks
@@ -175,8 +179,6 @@ fn build_cors_layer(origins: &[String]) -> CorsLayer {
         header::AUTHORIZATION,
         header::CONTENT_TYPE,
         header::ACCEPT,
-        header::HeaderName::from_static("x-api-key"),
-        header::HeaderName::from_static("x-service-name"),
         header::HeaderName::from_static("x-admin-key"),
         header::HeaderName::from_static("x-internal-token"),
         header::HeaderName::from_static("x-app-platform"),
