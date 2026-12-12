@@ -339,5 +339,39 @@
       "GET /operator/api/workflows",
       "POST /operator/api/actions/:id"
     ]
+  },
+  {
+    "id": "billing-catalog-read",
+    "title": "Billing catalog (public reads)",
+    "category": "Catalog",
+    "kind": "protocol",
+    "description": "Reference only: public, read-only views of the billing catalog: product types, projects and the products under each project (ZERO Pro under ZERO, Wilder Packs under Wilder World). No sign in; answers are plain JSON. The fixture console does not proxy them.",
+    "evidence": "crates/z-billing-service/src/handlers/catalog.rs routes(): GET /v1/catalog/product-types, /v1/catalog/projects, /v1/catalog/projects/:slug, /v1/catalog/products, /v1/catalog/products/:slug; store in crates/z-billing-store/src/catalog.rs; see docs/billing-catalog.md.",
+    "routes": [
+      "GET /v1/catalog/product-types",
+      "GET /v1/catalog/projects",
+      "GET /v1/catalog/projects/:slug",
+      "GET /v1/catalog/products",
+      "GET /v1/catalog/products/:slug"
+    ]
+  },
+  {
+    "id": "billing-catalog-admin",
+    "title": "Billing catalog (operator writes)",
+    "category": "Catalog",
+    "kind": "protocol",
+    "description": "Reference only: operator-only edits to the billing catalog: create product types, create and update projects and products, set and remove the links that tie existing billing records (Stripe prices, plans, transaction types, orders) to products, and count the records each product's links reach. Every call passes the operator check first (401/403/503 as the session route) and answers no-store. The fixture console does not proxy them.",
+    "evidence": "crates/z-billing-service/src/handlers/catalog.rs routes(): /operator/api/catalog/* guarded by the Operator extractor (operator_access.rs); see docs/billing-catalog.md.",
+    "routes": [
+      "POST /operator/api/catalog/product-types",
+      "POST /operator/api/catalog/projects",
+      "PATCH /operator/api/catalog/projects/:slug",
+      "POST /operator/api/catalog/products",
+      "PATCH /operator/api/catalog/products/:slug",
+      "GET /operator/api/catalog/links",
+      "PUT /operator/api/catalog/links",
+      "DELETE /operator/api/catalog/links/:source/:key",
+      "GET /operator/api/catalog/records"
+    ]
   }
 ]
