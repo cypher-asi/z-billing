@@ -1,0 +1,3479 @@
+From 853ce181c3ffd65078eec02de06cdca49f8f4172 Mon Sep 17 00:00:00 2001
+From: aura engineer ENG184 <aura-eng184@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 23:49:01 +0000
+Subject: [PATCH] Sign in to zpay's operator console with zauth: authorization
+ code + PKCE
+
+zauth becomes an OAuth 2.0 authorization server (RFC 6749 authorization
+code grant, RFC 7636 PKCE S256) for registered zero.tech apps. The first,
+zpay-operator, may only be sent to
+https://zpay.zero.tech/operator/api/sign-in/callback (exact match) and gets
+z-billing tokens of at most 900 s on the approving zauth session.
+
+- OAUTH_CLIENTS registry (default: zpay-operator) with an exact-match
+  redirect allowlist; invalid registrations stop startup.
+- /oauth/authorize web page, GET /v1/oauth/authorize/check,
+  POST /v1/oauth/authorize, POST /v1/oauth/token (RFC 6749 errors).
+- Single-use 60 s codes stored as SHA-256, bound to client, redirect URI,
+  PKCE challenge and session; swept by the cleanup cron.
+- Client tokens are refused everywhere but /v1/auth/introspect, so zpay can
+  check the session is still active.
+- docs/integration/oauth-clients.md, README row.
+---
+ Cargo.lock                                    |   1 +
+ README.md                                     |   1 +
+ crates/zid-server/Cargo.toml                  |   4 +
+ crates/zid-server/src/api/cron/maintenance.rs |   2 +
+ crates/zid-server/src/api/mod.rs              |   1 +
+ crates/zid-server/src/api/oauth_server/mod.rs | 148 ++++++
+ .../zid-server/src/api/oauth_server/params.rs | 301 ++++++++++++
+ .../zid-server/src/api/oauth_server/token.rs  | 149 ++++++
+ crates/zid-server/src/api/sessions.rs         |  10 +-
+ crates/zid-server/src/config.rs               |   7 +
+ crates/zid-server/src/extractors.rs           | 102 ++--
+ crates/zid-server/src/lib.rs                  |  12 +
+ crates/zid-server/src/oauth_clients.rs        | 183 +++++++
+ crates/zid-server/src/oauth_clients_tests.rs  | 157 ++++++
+ crates/zid-server/src/state.rs                |  27 +-
+ crates/zid-sessions/src/errors.rs             |   6 +
+ crates/zid-sessions/src/lib.rs                |   4 +-
+ .../src/service/authorization_codes.rs        | 180 +++++++
+ crates/zid-sessions/src/service/cleanup.rs    |  12 +-
+ .../zid-sessions/src/service/introspection.rs |  26 +-
+ crates/zid-sessions/src/service/mod.rs        |  21 +
+ crates/zid-sessions/src/service/pkce.rs       |  92 ++++
+ crates/zid-sessions/src/service/tokens.rs     |  29 +-
+ .../src/tests/authorization_codes.rs          | 340 +++++++++++++
+ crates/zid-sessions/src/tests/mod.rs          |   1 +
+ crates/zid-sessions/src/types.rs              |  50 ++
+ crates/zid-storage/src/column_families.rs     |   6 +
+ docs/integration/oauth-clients.md             | 153 ++++++
+ tests/Cargo.toml                              |   5 +
+ tests/integration/oauth_authorize.rs          | 462 ++++++++++++++++++
+ tests/integration/stored_types.rs             |   3 +
+ .../stored_types/oauth_code_records.rs        |  34 ++
+ web/src/App.tsx                               |   2 +
+ web/src/api/oauthAuthorize.test.ts            |  33 ++
+ web/src/api/oauthAuthorize.ts                 |  75 +++
+ web/src/lib/authorizeRequest.test.ts          |  67 +++
+ web/src/lib/authorizeRequest.ts               |  54 ++
+ web/src/pages/OAuthAuthorize.tsx              | 143 ++++++
+ 38 files changed, 2849 insertions(+), 54 deletions(-)
+ create mode 100644 crates/zid-server/src/api/oauth_server/mod.rs
+ create mode 100644 crates/zid-server/src/api/oauth_server/params.rs
+ create mode 100644 crates/zid-server/src/api/oauth_server/token.rs
+ create mode 100644 crates/zid-server/src/oauth_clients.rs
+ create mode 100644 crates/zid-server/src/oauth_clients_tests.rs
+ create mode 100644 crates/zid-sessions/src/service/authorization_codes.rs
+ create mode 100644 crates/zid-sessions/src/service/pkce.rs
+ create mode 100644 crates/zid-sessions/src/tests/authorization_codes.rs
+ create mode 100644 docs/integration/oauth-clients.md
+ create mode 100644 tests/integration/oauth_authorize.rs
+ create mode 100644 tests/integration/stored_types/oauth_code_records.rs
+ create mode 100644 web/src/api/oauthAuthorize.test.ts
+ create mode 100644 web/src/api/oauthAuthorize.ts
+ create mode 100644 web/src/lib/authorizeRequest.test.ts
+ create mode 100644 web/src/lib/authorizeRequest.ts
+ create mode 100644 web/src/pages/OAuthAuthorize.tsx
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 6e5ea63..f96bebf 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -8330,6 +8330,7 @@ dependencies = [
+  "axum",
+  "base64 0.21.7",
+  "chrono",
++ "form_urlencoded",
+  "futures",
+  "hex",
+  "rand 0.8.8",
+diff --git a/README.md b/README.md
+index d85b10f..b864f0b 100644
+--- a/README.md
++++ b/README.md
+@@ -610,6 +610,7 @@ The server starts on `http://127.0.0.1:9999` by default.
+ | `REFRESH_TOKEN_EXPIRY_SECONDS` | No | `2592000` (30 days) | Refresh token lifetime |
+ | `CORS_ALLOWED_ORIGINS` | No | `http://localhost:3000` | Allowed CORS origins (comma-separated) |
+ | `TRUSTED_PROXIES` | No | (empty) | Trusted proxy addresses for X-Forwarded-For |
++| `OAUTH_CLIENTS` | No | `zpay-operator` | Apps that may sign users in through `/oauth/authorize` (authorization code + PKCE S256). Unset registers zpay's operator console (audience `z-billing`, redirect URI `https://zpay.zero.tech/operator/api/sign-in/callback`); `none` registers none; otherwise a JSON array. See [docs/integration/oauth-clients.md](docs/integration/oauth-clients.md) |
+ 
+ ### Using the CLI Client
+ 
+diff --git a/crates/zid-server/Cargo.toml b/crates/zid-server/Cargo.toml
+index 2c8bcfd..7bf5cb3 100644
+--- a/crates/zid-server/Cargo.toml
++++ b/crates/zid-server/Cargo.toml
+@@ -59,6 +59,10 @@ zeroize.workspace = true
+ # features as zid-methods, so the hosted image builds no second TLS stack.
+ reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ 
++# Parsing the urlencoded OAuth authorize query and token form, rejecting
++# repeated parameters (already in the tree through reqwest/url)
++form_urlencoded = "1"
++
+ # Validation
+ validator.workspace = true
+ zxcvbn.workspace = true
+diff --git a/crates/zid-server/src/api/cron/maintenance.rs b/crates/zid-server/src/api/cron/maintenance.rs
+index f66a02d..24cf3af 100644
+--- a/crates/zid-server/src/api/cron/maintenance.rs
++++ b/crates/zid-server/src/api/cron/maintenance.rs
+@@ -90,6 +90,7 @@ pub struct CleanupResponse {
+     sessions_removed: usize,
+     refresh_tokens_removed: usize,
+     signing_keys_removed: usize,
++    authorization_codes_removed: usize,
+     webhook_logs_removed: usize,
+     events_removed: usize,
+     processed_event_ids_removed: usize,
+@@ -118,6 +119,7 @@ impl CleanupResponse {
+             sessions_removed: sessions.sessions_removed,
+             refresh_tokens_removed: sessions.refresh_tokens_removed,
+             signing_keys_removed: sessions.signing_keys_removed,
++            authorization_codes_removed: sessions.authorization_codes_removed,
+             webhook_logs_removed: integrations.webhook_logs_removed,
+             events_removed: integrations.events_removed,
+             processed_event_ids_removed: integrations.processed_event_ids_removed,
+diff --git a/crates/zid-server/src/api/mod.rs b/crates/zid-server/src/api/mod.rs
+index 75ebef0..bde822e 100644
+--- a/crates/zid-server/src/api/mod.rs
++++ b/crates/zid-server/src/api/mod.rs
+@@ -15,5 +15,6 @@ pub mod namespace_invites;
+ pub mod namespaces;
+ pub mod oauth_providers;
+ pub mod profile;
++pub mod oauth_server;
+ pub mod sessions;
+ pub mod wallet_proof;
+diff --git a/crates/zid-server/src/api/oauth_server/mod.rs b/crates/zid-server/src/api/oauth_server/mod.rs
+new file mode 100644
+index 0000000..bc6b09f
+--- /dev/null
++++ b/crates/zid-server/src/api/oauth_server/mod.rs
+@@ -0,0 +1,148 @@
++//! zauth as an OAuth 2.0 authorization server for registered zero.tech
++//! apps (RFC 6749 authorization code grant with RFC 7636 PKCE S256).
++//!
++//! The flow, for zpay's operator console:
++//! 1. zpay redirects the browser to zauth's web page `/oauth/authorize`.
++//! 2. The page asks `GET /v1/oauth/authorize/check`. An unknown client or a
++//!    redirect URI that is not exactly registered is answered without any
++//!    URI, and the page shows an error: nothing is ever redirected there.
++//! 3. A signed-in user's page posts the same parameters to
++//!    `POST /v1/oauth/authorize` with its zauth access token. zauth stores a
++//!    code bound to the client, redirect URI, PKCE challenge and that
++//!    session, and answers the exact redirect URI with `code` and `state`.
++//!    Cancelling sends the user to the redirect URI with
++//!    `error=access_denied` and `state`.
++//! 4. zpay's server posts the code and its PKCE verifier to
++//!    `POST /v1/oauth/token` and gets a token for the client's audience.
++//!
++//! No CORS: step 4 is server to server and steps 2 and 3 are same-origin
++//! calls from zauth's own page. No cookie is set anywhere.
++
++mod params;
++mod token;
++
++use std::sync::Arc;
++
++use axum::{
++    extract::{RawQuery, State},
++    http::{header, HeaderValue, StatusCode},
++    response::{IntoResponse, Response},
++    Json,
++};
++use serde_json::{json, Value};
++use zid_sessions::{NewAuthorizationCode, SessionError};
++
++use crate::{
++    error::ApiError,
++    extractors::{AuthenticatedUser, JsonWithErrors},
++    state::AppState,
++};
++
++pub use params::AuthorizeParams;
++use params::{check_authorize, parse_params, Checked};
++pub use token::token;
++
++/// `GET /v1/oauth/authorize/check`: whether the authorize page may go on.
++///
++/// 200 `{client_id, client_name, deny_url}`; 400 `{error,
++/// error_description}` plus `error_url` only when the client and its exact
++/// redirect URI are known.
++pub async fn authorize_check(
++    State(state): State<Arc<AppState>>,
++    RawQuery(query): RawQuery,
++) -> Response {
++    let params = match parse_params(query.as_deref().unwrap_or_default()) {
++        Ok(map) => AuthorizeParams::from_map(map),
++        Err(problem) => return oauth_json(StatusCode::BAD_REQUEST, fatal_body(problem)),
++    };
++    match check_authorize(&state.config.oauth_clients, &params) {
++        Checked::Fatal(fatal) => oauth_json(StatusCode::BAD_REQUEST, fatal_body(fatal.0)),
++        Checked::Redirectable(client, problem) => oauth_json(
++            StatusCode::BAD_REQUEST,
++            json!({
++                "error": problem.error,
++                "error_description": problem.description,
++                "error_url": client.error_url(problem.error, problem.description),
++            }),
++        ),
++        Checked::Valid(valid) => oauth_json(
++            StatusCode::OK,
++            json!({
++                "client_id": valid.client.client.client_id,
++                "client_name": valid.client.client.name,
++                "deny_url": valid
++                    .client
++                    .error_url("access_denied", "The user cancelled the sign-in"),
++            }),
++        ),
++    }
++}
++
++/// `POST /v1/oauth/authorize`: the signed-in user approves; answers
++/// `{redirect_to}`, the exact redirect URI with `code` and `state`.
++pub async fn authorize_approve(
++    State(state): State<Arc<AppState>>,
++    auth: AuthenticatedUser,
++    JsonWithErrors(params): JsonWithErrors<AuthorizeParams>,
++) -> Result<Response, ApiError> {
++    let valid = match check_authorize(&state.config.oauth_clients, &params) {
++        Checked::Fatal(fatal) => {
++            return Ok(oauth_json(StatusCode::BAD_REQUEST, fatal_body(fatal.0)))
++        }
++        Checked::Redirectable(_, problem) => {
++            return Ok(oauth_json(
++                StatusCode::BAD_REQUEST,
++                json!({ "error": problem.error, "error_description": problem.description }),
++            ))
++        }
++        Checked::Valid(valid) => valid,
++    };
++    let request = NewAuthorizationCode {
++        client_id: valid.client.client.client_id.clone(),
++        redirect_uri: valid.client.redirect_uri.clone(),
++        code_challenge: valid.code_challenge.clone(),
++        audience: valid.client.client.audience.clone(),
++        session_id: auth.claims.session_id,
++    };
++    let code = state
++        .session_service
++        .create_authorization_code(request)
++        .await
++        .map_err(approval_error)?;
++    tracing::info!(
++        client_id = %valid.client.client.client_id,
++        session_id = %auth.claims.session_id,
++        "OAuth authorization code issued"
++    );
++    Ok(oauth_json(
++        StatusCode::OK,
++        json!({ "redirect_to": valid.client.code_url(&code) }),
++    ))
++}
++
++/// A session that can no longer approve is 401 (sign in again); anything
++/// else is internal.
++fn approval_error(error: SessionError) -> ApiError {
++    match error {
++        SessionError::SessionRevoked { .. }
++        | SessionError::SessionExpired { .. }
++        | SessionError::SessionNotFound(_)
++        | SessionError::IdentityNotActive
++        | SessionError::IdentityFrozen
++        | SessionError::MachineRevoked => ApiError::Unauthorized,
++        other => ApiError::Internal(anyhow::anyhow!("issuing an authorization code: {other}")),
++    }
++}
++
++fn fatal_body(description: &str) -> Value {
++    json!({ "error": "invalid_request", "error_description": description })
++}
++
++/// A JSON answer that is never cached (RFC 6749 5.1).
++pub(super) fn oauth_json(status: StatusCode, body: Value) -> Response {
++    let mut response = (status, Json(body)).into_response();
++    let headers = response.headers_mut();
++    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
++    headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
++    response
++}
+diff --git a/crates/zid-server/src/api/oauth_server/params.rs b/crates/zid-server/src/api/oauth_server/params.rs
+new file mode 100644
+index 0000000..3018bad
+--- /dev/null
++++ b/crates/zid-server/src/api/oauth_server/params.rs
+@@ -0,0 +1,301 @@
++//! Parsing and checking an authorize request (RFC 6749 4.1.1, 4.1.2.1;
++//! RFC 7636 4.3).
++//!
++//! Errors come in two kinds. A missing or unknown `client_id`, or a
++//! `redirect_uri` that is not exactly registered for it, is *fatal*: the
++//! user is told and never redirected anywhere. Any other problem is
++//! *redirectable*: it may be reported to the client's own exact redirect
++//! URI as `error`, `error_description` and `state`.
++
++use std::collections::HashMap;
++
++use serde::Deserialize;
++use zid_sessions::is_valid_code_challenge;
++
++use crate::oauth_clients::{OAuthClient, OAuthClients};
++
++/// Longest `state` echoed back; longer ones are refused.
++const MAX_STATE_LEN: usize = 512;
++
++/// The parameters of an authorize request, from the query or a JSON body.
++#[derive(Debug, Default, Clone, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct AuthorizeParams {
++    pub response_type: Option<String>,
++    pub client_id: Option<String>,
++    pub redirect_uri: Option<String>,
++    pub state: Option<String>,
++    pub code_challenge: Option<String>,
++    pub code_challenge_method: Option<String>,
++}
++
++impl AuthorizeParams {
++    /// The authorize parameters of a parsed query; others are ignored.
++    pub fn from_map(mut map: HashMap<String, String>) -> Self {
++        let mut take = |name: &str| map.remove(name);
++        Self {
++            response_type: take("response_type"),
++            client_id: take("client_id"),
++            redirect_uri: take("redirect_uri"),
++            state: take("state"),
++            code_challenge: take("code_challenge"),
++            code_challenge_method: take("code_challenge_method"),
++        }
++    }
++}
++
++/// A urlencoded query or form as a map; a repeated name is refused
++/// (RFC 6749 3.1, 3.2).
++pub(super) fn parse_params(raw: &str) -> Result<HashMap<String, String>, &'static str> {
++    let mut map = HashMap::new();
++    for (name, value) in form_urlencoded::parse(raw.as_bytes()) {
++        if map.insert(name.into_owned(), value.into_owned()).is_some() {
++            return Err("a parameter is repeated");
++        }
++    }
++    Ok(map)
++}
++
++/// A problem that must not be redirected: its description.
++pub(super) struct Fatal(pub &'static str);
++
++/// A problem that may be reported to the client.
++pub(super) struct Problem {
++    pub error: &'static str,
++    pub description: &'static str,
++}
++
++/// A registered client and one of its exact redirect URIs.
++pub(super) struct RegisteredRedirect<'a> {
++    pub client: &'a OAuthClient,
++    pub redirect_uri: String,
++    state: Option<String>,
++}
++
++impl RegisteredRedirect<'_> {
++    /// The redirect URI reporting `error` (with `state`).
++    pub fn error_url(&self, error: &str, description: &str) -> String {
++        self.with_query(&[("error", error), ("error_description", description)])
++    }
++
++    /// The redirect URI carrying `code` (with `state`).
++    pub fn code_url(&self, code: &str) -> String {
++        self.with_query(&[("code", code)])
++    }
++
++    fn with_query(&self, pairs: &[(&str, &str)]) -> String {
++        let mut query = form_urlencoded::Serializer::new(String::new());
++        for (name, value) in pairs {
++            query.append_pair(name, value);
++        }
++        if let Some(state) = &self.state {
++            query.append_pair("state", state);
++        }
++        let separator = if self.redirect_uri.contains('?') {
++            '&'
++        } else {
++            '?'
++        };
++        format!("{}{separator}{}", self.redirect_uri, query.finish())
++    }
++}
++
++/// A request that may be approved.
++pub(super) struct Valid<'a> {
++    pub client: RegisteredRedirect<'a>,
++    pub code_challenge: String,
++}
++
++/// The outcome of [`check_authorize`].
++pub(super) enum Checked<'a> {
++    Fatal(Fatal),
++    Redirectable(RegisteredRedirect<'a>, Problem),
++    Valid(Valid<'a>),
++}
++
++/// Check `params` against the registry.
++pub(super) fn check_authorize<'a>(
++    clients: &'a OAuthClients,
++    params: &AuthorizeParams,
++) -> Checked<'a> {
++    let Some(client) = params.client_id.as_deref().and_then(|id| clients.get(id)) else {
++        return Checked::Fatal(Fatal("client_id is missing or not registered"));
++    };
++    let Some(redirect_uri) = params
++        .redirect_uri
++        .as_deref()
++        .filter(|uri| client.allows_redirect_uri(uri))
++    else {
++        return Checked::Fatal(Fatal(
++            "redirect_uri is missing or not registered for this client",
++        ));
++    };
++    let state = params
++        .state
++        .clone()
++        .filter(|state| !state.is_empty() && state.len() <= MAX_STATE_LEN);
++    let target = RegisteredRedirect {
++        client,
++        redirect_uri: redirect_uri.to_string(),
++        state: state.clone(),
++    };
++    let problem = |error, description| Problem { error, description };
++    let found = match params.response_type.as_deref() {
++        None | Some("") => Err(problem("invalid_request", "response_type is required")),
++        Some("code") => Ok(()),
++        Some(_) => Err(problem(
++            "unsupported_response_type",
++            "only response_type=code is supported",
++        )),
++    }
++    .and_then(|()| match state {
++        Some(_) => Ok(()),
++        None => Err(problem(
++            "invalid_request",
++            "state is required (at most 512 characters)",
++        )),
++    })
++    .and_then(|()| match params.code_challenge_method.as_deref() {
++        Some("S256") => Ok(()),
++        _ => Err(problem(
++            "invalid_request",
++            "code_challenge_method must be S256",
++        )),
++    })
++    .and_then(|()| match params.code_challenge.as_deref() {
++        Some(challenge) if is_valid_code_challenge(challenge) => Ok(challenge.to_string()),
++        _ => Err(problem(
++            "invalid_request",
++            "code_challenge must be an S256 challenge",
++        )),
++    });
++    match found {
++        Ok(code_challenge) => Checked::Valid(Valid {
++            client: target,
++            code_challenge,
++        }),
++        Err(problem) => Checked::Redirectable(target, problem),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const REDIRECT: &str = "https://zpay.zero.tech/operator/api/sign-in/callback";
++    const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
++
++    fn valid() -> AuthorizeParams {
++        AuthorizeParams {
++            response_type: Some("code".into()),
++            client_id: Some("zpay-operator".into()),
++            redirect_uri: Some(REDIRECT.into()),
++            state: Some("st/a te&x".into()),
++            code_challenge: Some(CHALLENGE.into()),
++            code_challenge_method: Some("S256".into()),
++        }
++    }
++
++    /// A change to a valid request and the error it must produce.
++    type Change = (fn(&mut AuthorizeParams), &'static str);
++
++    fn outcome(params: &AuthorizeParams) -> Result<String, (Option<String>, &'static str)> {
++        let clients = OAuthClients::zero_tech_defaults();
++        match check_authorize(&clients, params) {
++            Checked::Fatal(Fatal(description)) => Err((None, description)),
++            Checked::Redirectable(target, problem) => Err((
++                Some(target.error_url(problem.error, problem.description)),
++                problem.error,
++            )),
++            Checked::Valid(valid) => Ok(valid.client.code_url("the-code")),
++        }
++    }
++
++    #[test]
++    fn a_valid_request_gets_the_exact_uri_with_code_and_state() {
++        let url = outcome(&valid()).unwrap();
++        assert_eq!(url, format!("{REDIRECT}?code=the-code&state=st%2Fa+te%26x"));
++    }
++
++    #[test]
++    fn unknown_clients_and_inexact_uris_are_never_redirected() {
++        let mut cases = Vec::new();
++        for client_id in [None, Some("unknown"), Some("ZPAY-OPERATOR")] {
++            let mut p = valid();
++            p.client_id = client_id.map(Into::into);
++            cases.push(p);
++        }
++        for uri in [
++            None,
++            Some("https://zpay.zero.tech/operator"),
++            Some("https://zpay.zero.tech/operator/api/sign-in/callback/"),
++            Some("https://evil.com/"),
++        ] {
++            let mut p = valid();
++            p.redirect_uri = uri.map(Into::into);
++            cases.push(p);
++        }
++        for params in cases {
++            let (url, _) = outcome(&params).unwrap_err();
++            assert!(url.is_none(), "{params:?}");
++        }
++    }
++
++    #[test]
++    fn other_problems_go_back_to_the_client_with_state() {
++        let changes: [Change; 6] = [
++            (
++                |p| p.response_type = Some("token".into()),
++                "unsupported_response_type",
++            ),
++            (|p| p.response_type = None, "invalid_request"),
++            (
++                |p| p.code_challenge_method = Some("plain".into()),
++                "invalid_request",
++            ),
++            (|p| p.code_challenge_method = None, "invalid_request"),
++            (
++                |p| p.code_challenge = Some("short".into()),
++                "invalid_request",
++            ),
++            (|p| p.code_challenge = None, "invalid_request"),
++        ];
++        for (change, error) in changes {
++            let mut params = valid();
++            change(&mut params);
++            let (url, got) = outcome(&params).unwrap_err();
++            assert_eq!(got, error);
++            let url = url.expect("redirectable");
++            assert!(
++                url.starts_with(&format!("{REDIRECT}?error={error}&")),
++                "{url}"
++            );
++            assert!(url.ends_with("&state=st%2Fa+te%26x"), "{url}");
++        }
++    }
++
++    #[test]
++    fn a_missing_or_huge_state_is_refused_without_echo() {
++        for state in [
++            None,
++            Some(String::new()),
++            Some("s".repeat(MAX_STATE_LEN + 1)),
++        ] {
++            let mut params = valid();
++            params.state = state;
++            let (url, error) = outcome(&params).unwrap_err();
++            assert_eq!(error, "invalid_request");
++            assert!(!url.unwrap().contains("state="));
++        }
++    }
++
++    #[test]
++    fn repeated_parameters_are_refused() {
++        assert!(parse_params("a=1&b=2").is_ok());
++        assert!(parse_params("a=1&a=1").is_err());
++        assert!(parse_params("redirect_uri=x&redirect_uri=y").is_err());
++        let map = parse_params("client_id=zpay-operator&utm=x").unwrap();
++        let params = AuthorizeParams::from_map(map);
++        assert_eq!(params.client_id.as_deref(), Some("zpay-operator"));
++    }
++}
+diff --git a/crates/zid-server/src/api/oauth_server/token.rs b/crates/zid-server/src/api/oauth_server/token.rs
+new file mode 100644
+index 0000000..1355766
+--- /dev/null
++++ b/crates/zid-server/src/api/oauth_server/token.rs
+@@ -0,0 +1,149 @@
++//! `POST /v1/oauth/token`: the authorization code grant (RFC 6749 4.1.3,
++//! RFC 7636 4.5), called server to server by a registered public client.
++//!
++//! Answers 200 `{access_token, token_type: "Bearer", expires_in}`, or an
++//! RFC 6749 5.2 error: 400 `invalid_request`, `unsupported_grant_type` or
++//! `invalid_grant`, 401 `invalid_client`. The code, verifier and token are
++//! never logged.
++
++use std::sync::Arc;
++
++use axum::{
++    extract::State,
++    http::{header, HeaderMap, StatusCode},
++    response::Response,
++};
++use serde_json::json;
++use zid_sessions::{CodeExchange, SessionError};
++
++use super::{oauth_json, params::parse_params};
++use crate::state::AppState;
++
++const FORM: &str = "application/x-www-form-urlencoded";
++
++/// The token endpoint.
++pub async fn token(
++    State(state): State<Arc<AppState>>,
++    headers: HeaderMap,
++    body: String,
++) -> Response {
++    match exchange(&state, &headers, &body).await {
++        Ok(response) => response,
++        Err(error) => error.response(),
++    }
++}
++
++async fn exchange(
++    state: &AppState,
++    headers: &HeaderMap,
++    body: &str,
++) -> Result<Response, TokenError> {
++    let is_form = headers
++        .get(header::CONTENT_TYPE)
++        .and_then(|value| value.to_str().ok())
++        .and_then(|value| value.split(';').next())
++        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case(FORM));
++    if !is_form {
++        return Err(TokenError::InvalidRequest(
++            "the body must be application/x-www-form-urlencoded",
++        ));
++    }
++    let params = parse_params(body).map_err(TokenError::InvalidRequest)?;
++    let get = |name: &str| {
++        params
++            .get(name)
++            .map(String::as_str)
++            .filter(|v| !v.is_empty())
++    };
++    match get("grant_type") {
++        Some("authorization_code") => {}
++        None => return Err(TokenError::InvalidRequest("grant_type is required")),
++        Some(_) => return Err(TokenError::UnsupportedGrantType),
++    }
++    let (Some(code), Some(redirect_uri), Some(client_id), Some(code_verifier)) = (
++        get("code"),
++        get("redirect_uri"),
++        get("client_id"),
++        get("code_verifier"),
++    ) else {
++        return Err(TokenError::InvalidRequest(
++            "code, redirect_uri, client_id and code_verifier are required",
++        ));
++    };
++    if state.config.oauth_clients.get(client_id).is_none() {
++        tracing::warn!("OAuth token request from an unknown client");
++        return Err(TokenError::InvalidClient);
++    }
++    let exchange = CodeExchange {
++        code,
++        client_id,
++        redirect_uri,
++        code_verifier,
++    };
++    let issued = state
++        .session_service
++        .redeem_authorization_code(exchange)
++        .await
++        .map_err(|error| match error {
++            SessionError::InvalidGrant(reason) => {
++                tracing::warn!(client_id, reason, "OAuth authorization code refused");
++                TokenError::InvalidGrant
++            }
++            other => {
++                tracing::error!(client_id, error = %other, "OAuth token request failed");
++                TokenError::Server
++            }
++        })?;
++    tracing::info!(client_id, "OAuth access token issued");
++    Ok(oauth_json(
++        StatusCode::OK,
++        json!({
++            "access_token": issued.access_token,
++            "token_type": "Bearer",
++            "expires_in": issued.expires_in,
++        }),
++    ))
++}
++
++/// An RFC 6749 5.2 error answer.
++enum TokenError {
++    InvalidRequest(&'static str),
++    UnsupportedGrantType,
++    InvalidClient,
++    InvalidGrant,
++    Server,
++}
++
++impl TokenError {
++    fn response(&self) -> Response {
++        let (status, error, description) = match self {
++            Self::InvalidRequest(description) => {
++                (StatusCode::BAD_REQUEST, "invalid_request", *description)
++            }
++            Self::UnsupportedGrantType => (
++                StatusCode::BAD_REQUEST,
++                "unsupported_grant_type",
++                "only authorization_code is supported",
++            ),
++            Self::InvalidClient => (
++                StatusCode::UNAUTHORIZED,
++                "invalid_client",
++                "unknown client_id",
++            ),
++            Self::InvalidGrant => (
++                StatusCode::BAD_REQUEST,
++                "invalid_grant",
++                "the code is invalid, expired, already used, or does not match this request",
++            ),
++            Self::Server => (
++                StatusCode::INTERNAL_SERVER_ERROR,
++                "server_error",
++                "the token could not be issued",
++            ),
++        };
++        oauth_json(
++            status,
++            json!({ "error": error, "error_description": description }),
++        )
++    }
++}
+diff --git a/crates/zid-server/src/api/sessions.rs b/crates/zid-server/src/api/sessions.rs
+index 19a512b..ff4aea1 100644
+--- a/crates/zid-server/src/api/sessions.rs
++++ b/crates/zid-server/src/api/sessions.rs
+@@ -6,7 +6,7 @@ use zid_sessions::SessionManager;
+ 
+ use crate::{
+     error::{ApiError, MapServiceErr},
+-    extractors::AuthenticatedUser,
++    extractors::{AuthenticatedUser, IntrospectionCaller},
+     state::AppState,
+ };
+ 
+@@ -147,15 +147,19 @@ pub async fn revoke_all_sessions(
+ /// Ownership is checked whether or not the token is still active: only its
+ /// owner sees its details. Another identity's active token is refused; its
+ /// expired or revoked token is answered like an unreadable one.
++///
++/// Both the caller's token and the token asked about may be a registered
++/// OAuth client's (a `z-billing` token from `/v1/oauth/token`): that is how
++/// zpay checks its operator's zauth session is still active.
+ pub async fn introspect_token(
+     State(state): State<Arc<AppState>>,
+-    auth: AuthenticatedUser,
++    auth: IntrospectionCaller,
+     Json(req): Json<IntrospectTokenRequest>,
+ ) -> Result<Json<IntrospectTokenResponse>, ApiError> {
+     let requester_identity_id = auth.claims.identity_id()?;
+     let Ok(result) = state
+         .session_service
+-        .introspect_token(req.token.clone(), None)
++        .introspect_token_any_audience(req.token.clone())
+         .await
+     else {
+         // Invalid or expired beyond reading: nothing to tell.
+diff --git a/crates/zid-server/src/config.rs b/crates/zid-server/src/config.rs
+index 87be176..46791dc 100644
+--- a/crates/zid-server/src/config.rs
++++ b/crates/zid-server/src/config.rs
+@@ -73,6 +73,9 @@ pub struct Config {
+ 
+     /// Email provider and link base for verification and reset emails
+     pub email: crate::email::EmailConfig,
++
++    /// Apps that may use `/oauth/authorize` (`OAUTH_CLIENTS`)
++    pub oauth_clients: crate::oauth_clients::OAuthClients,
+ }
+ 
+ impl std::fmt::Debug for Config {
+@@ -95,6 +98,7 @@ impl std::fmt::Debug for Config {
+             deployment,
+             wallet_auth,
+             email,
++            oauth_clients,
+         } = self;
+         f.debug_struct("Config")
+             .field("bind_address", bind_address)
+@@ -112,6 +116,7 @@ impl std::fmt::Debug for Config {
+             .field("deployment", deployment)
+             .field("wallet_auth", wallet_auth)
+             .field("email", email)
++            .field("oauth_clients", oauth_clients)
+             .finish()
+     }
+ }
+@@ -168,6 +173,7 @@ impl Config {
+         let (oauth_google, oauth_x, oauth_epic) = Self::load_oauth_configs();
+         let cors_allowed_origins = Self::load_cors_allowed_origins();
+         let trusted_proxies = Self::load_trusted_proxies();
++        let oauth_clients = crate::oauth_clients::OAuthClients::from_env(&jwt_audience)?;
+ 
+         Ok(Config {
+             bind_address,
+@@ -188,6 +194,7 @@ impl Config {
+                 |name| std::env::var(name).ok(),
+                 run_mode == RunMode::Dev,
+             )?,
++            oauth_clients,
+         })
+     }
+ 
+diff --git a/crates/zid-server/src/extractors.rs b/crates/zid-server/src/extractors.rs
+index 8d67acd..a9e7653 100644
+--- a/crates/zid-server/src/extractors.rs
++++ b/crates/zid-server/src/extractors.rs
+@@ -87,47 +87,85 @@ impl FromRequestParts<Arc<AppState>> for AuthenticatedUser {
+         parts: &mut Parts,
+         state: &Arc<AppState>,
+     ) -> Result<Self, Self::Rejection> {
+-        // Extract Authorization header
+-        let auth_header = parts
+-            .headers
+-            .get("Authorization")
+-            .and_then(|h| h.to_str().ok())
+-            .ok_or(ApiError::Unauthorized)?;
+-
+-        // Parse Bearer token
+-        let token = auth_header
+-            .strip_prefix("Bearer ")
+-            .ok_or(ApiError::Unauthorized)?;
+-
+-        // CRITICAL: Use session service to properly verify JWT signature
++        let token = bearer_token(parts)?;
++        // CRITICAL: Use session service to properly verify JWT signature.
++        // Only the server's own audience: tokens issued to registered OAuth
++        // clients (e.g. `z-billing`) are refused here.
+         let introspection = state
+             .session_service
+             .introspect_token(token.to_string(), None)
+-            .await
+-            .map_err(|e| {
+-                tracing::warn!("Token introspection failed: {}", e);
+-                ApiError::Unauthorized
+-            })?;
++            .await;
++        authenticated(state, introspection).await
++    }
++}
+ 
+-        // Check if token is active
+-        if !introspection.active {
+-            tracing::warn!("Token is not active");
+-            return Err(ApiError::Unauthorized);
+-        }
++/// Like [`AuthenticatedUser`], but also accepts a token issued to a
++/// registered OAuth client (audience such as `z-billing`). Only for
++/// `/v1/auth/introspect`, so such a client can ask whether its own token's
++/// session is still active; every other route takes [`AuthenticatedUser`]
++/// and refuses client tokens.
++pub struct IntrospectionCaller {
++    pub claims: JwtClaims,
++}
+ 
+-        // Convert introspection to claims format
+-        // Note: Revocation epoch validation already performed in introspect_token
+-        let claims = JwtClaims {
+-            sub: introspection.identity_id.to_string(),
+-            machine_id: introspection.machine_id,
+-            session_id: introspection.session_id,
+-        };
++#[async_trait]
++impl FromRequestParts<Arc<AppState>> for IntrospectionCaller {
++    type Rejection = ApiError;
+ 
+-        check_identity_limit(state, introspection.identity_id).await?;
+-        Ok(AuthenticatedUser { claims })
++    async fn from_request_parts(
++        parts: &mut Parts,
++        state: &Arc<AppState>,
++    ) -> Result<Self, Self::Rejection> {
++        let token = bearer_token(parts)?;
++        let introspection = state
++            .session_service
++            .introspect_token_any_audience(token.to_string())
++            .await;
++        let user = authenticated(state, introspection).await?;
++        Ok(IntrospectionCaller {
++            claims: user.claims,
++        })
+     }
+ }
+ 
++/// The token of `Authorization: Bearer <token>`.
++fn bearer_token(parts: &Parts) -> Result<&str, ApiError> {
++    parts
++        .headers
++        .get("Authorization")
++        .and_then(|h| h.to_str().ok())
++        .and_then(|h| h.strip_prefix("Bearer "))
++        .ok_or(ApiError::Unauthorized)
++}
++
++/// The caller of an introspected bearer token, if it is active.
++async fn authenticated(
++    state: &AppState,
++    introspection: zid_sessions::Result<zid_sessions::TokenIntrospection>,
++) -> Result<AuthenticatedUser, ApiError> {
++    let introspection = introspection.map_err(|e| {
++        tracing::warn!("Token introspection failed: {}", e);
++        ApiError::Unauthorized
++    })?;
++
++    // Check if token is active
++    if !introspection.active {
++        tracing::warn!("Token is not active");
++        return Err(ApiError::Unauthorized);
++    }
++
++    // Convert introspection to claims format
++    // Note: Revocation epoch validation already performed in introspect_token
++    let claims = JwtClaims {
++        sub: introspection.identity_id.to_string(),
++        machine_id: introspection.machine_id,
++        session_id: introspection.session_id,
++    };
++
++    check_identity_limit(state, introspection.identity_id).await?;
++    Ok(AuthenticatedUser { claims })
++}
++
+ /// Count the request against the identity's global request limit (one
+ /// count shared by every instance); 429 with `X-RateLimit-*` when used up.
+ async fn check_identity_limit(state: &AppState, identity_id: Uuid) -> Result<(), ApiError> {
+diff --git a/crates/zid-server/src/lib.rs b/crates/zid-server/src/lib.rs
+index 5c58817..86f3d3f 100644
+--- a/crates/zid-server/src/lib.rs
++++ b/crates/zid-server/src/lib.rs
+@@ -1,6 +1,7 @@
+ pub mod config;
+ pub mod deployment;
+ pub mod email;
++pub mod oauth_clients;
+ pub mod state;
+ pub mod web_app;
+ 
+@@ -188,6 +189,16 @@ pub fn create_router(state: Arc<AppState>) -> Router {
+             "/v1/auth/oauth/:provider/callback",
+             post(api::auth::oauth_complete),
+         )
++        // zauth as an authorization server for registered apps (zpay)
++        .route(
++            "/v1/oauth/authorize/check",
++            get(api::oauth_server::authorize_check),
++        )
++        .route(
++            "/v1/oauth/authorize",
++            post(api::oauth_server::authorize_approve),
++        )
++        .route("/v1/oauth/token", post(api::oauth_server::token))
+         // Email verification, password reset and change
+         .route(
+             "/v1/auth/email/verify",
+@@ -427,6 +438,7 @@ pub fn embedded_config(
+         deployment: deployment::DeploymentConfig::self_hosted(),
+         wallet_auth: zid_methods::WalletAuthConfig::default(),
+         email: email::EmailConfig::log(),
++        oauth_clients: oauth_clients::OAuthClients::zero_tech_defaults(),
+     }
+ }
+ 
+diff --git a/crates/zid-server/src/oauth_clients.rs b/crates/zid-server/src/oauth_clients.rs
+new file mode 100644
+index 0000000..c8e06b0
+--- /dev/null
++++ b/crates/zid-server/src/oauth_clients.rs
+@@ -0,0 +1,183 @@
++//! The apps that may sign users in through zauth's `/oauth/authorize`
++//! (`OAUTH_CLIENTS`), and the exact-match redirect allowlist.
++//!
++//! Invariants:
++//! - A redirect URI is allowed only when it equals a registered one byte for
++//!   byte: no prefix matching, wildcards, normalization or case folding. So
++//!   zauth can never be used as an open redirector.
++//! - Registered URIs are absolute `https` URLs (plain `http` only for a
++//!   loopback host) with a lowercase host and no userinfo, fragment,
++//!   wildcard, backslash, whitespace or dot segments. Anything else stops
++//!   startup, as do duplicate client ids, unknown fields and a client
++//!   audience equal to `JWT_AUDIENCE` (a client token must never double as a
++//!   full zauth token).
++//! - Unset, the registry holds zpay's operator console only; `none` holds
++//!   nothing and turns the authorization server off.
++
++use anyhow::{bail, Context, Result};
++use serde::Deserialize;
++
++/// Environment variable holding the registry (JSON array, or `none`).
++pub const OAUTH_CLIENTS_ENV: &str = "OAUTH_CLIENTS";
++
++/// Client id of zpay's operator console.
++pub const ZPAY_OPERATOR_CLIENT_ID: &str = "zpay-operator";
++
++/// One registered app: a public client that must use PKCE S256.
++#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct OAuthClient {
++    /// `[a-z0-9-]`, sent as `client_id`.
++    pub client_id: String,
++    /// Shown on the authorize page ("Continue to …").
++    pub name: String,
++    /// The only addresses a code or error is ever sent to, matched exactly.
++    pub redirect_uris: Vec<String>,
++    /// The `aud` of the tokens issued to this client (e.g. `z-billing`).
++    pub audience: String,
++}
++
++impl OAuthClient {
++    /// Whether `uri` is exactly one of this client's redirect URIs.
++    pub fn allows_redirect_uri(&self, uri: &str) -> bool {
++        self.redirect_uris.iter().any(|allowed| allowed == uri)
++    }
++}
++
++/// The registry of [`OAuthClient`]s.
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct OAuthClients {
++    clients: Vec<OAuthClient>,
++}
++
++impl OAuthClients {
++    /// The built-in registry: zpay's operator console.
++    pub fn zero_tech_defaults() -> Self {
++        Self {
++            clients: vec![OAuthClient {
++                client_id: ZPAY_OPERATOR_CLIENT_ID.to_string(),
++                name: "zpay operator console".to_string(),
++                redirect_uris: vec![
++                    "https://zpay.zero.tech/operator/api/sign-in/callback".to_string()
++                ],
++                audience: "z-billing".to_string(),
++            }],
++        }
++    }
++
++    /// A checked registry; `jwt_audience` is the server's own audience.
++    pub fn new(clients: Vec<OAuthClient>, jwt_audience: &str) -> Result<Self> {
++        let registry = Self { clients };
++        registry.validate(jwt_audience)?;
++        Ok(registry)
++    }
++
++    /// The registry from [`OAUTH_CLIENTS_ENV`].
++    pub fn from_env(jwt_audience: &str) -> Result<Self> {
++        let raw = std::env::var(OAUTH_CLIENTS_ENV).ok();
++        Self::from_value(raw.as_deref(), jwt_audience)
++    }
++
++    /// The registry from the variable's value: unset is the default, `none`
++    /// is empty, anything else a JSON array of clients.
++    pub fn from_value(raw: Option<&str>, jwt_audience: &str) -> Result<Self> {
++        let clients = match raw.map(str::trim) {
++            None => Self::zero_tech_defaults().clients,
++            Some("none") => Vec::new(),
++            Some(json) => serde_json::from_str(json)
++                .with_context(|| format!("{OAUTH_CLIENTS_ENV} is not a JSON array of clients"))?,
++        };
++        Self::new(clients, jwt_audience)
++    }
++
++    /// The client with exactly this id.
++    pub fn get(&self, client_id: &str) -> Option<&OAuthClient> {
++        self.clients.iter().find(|c| c.client_id == client_id)
++    }
++
++    /// Every client audience, once each.
++    pub fn audiences(&self) -> Vec<String> {
++        let mut audiences: Vec<String> = Vec::new();
++        for client in &self.clients {
++            if !audiences.contains(&client.audience) {
++                audiences.push(client.audience.clone());
++            }
++        }
++        audiences
++    }
++
++    fn validate(&self, jwt_audience: &str) -> Result<()> {
++        for (index, client) in self.clients.iter().enumerate() {
++            let id = &client.client_id;
++            if id.is_empty()
++                || !id
++                    .bytes()
++                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
++            {
++                bail!("{OAUTH_CLIENTS_ENV}: client_id {id:?} must be [a-z0-9-]");
++            }
++            if self.clients[..index].iter().any(|c| &c.client_id == id) {
++                bail!("{OAUTH_CLIENTS_ENV}: client_id {id} is registered twice");
++            }
++            if client.name.trim().is_empty() || client.audience.trim().is_empty() {
++                bail!("{OAUTH_CLIENTS_ENV}: client {id} needs a name and an audience");
++            }
++            if client.audience == jwt_audience {
++                bail!(
++                    "{OAUTH_CLIENTS_ENV}: client {id} has audience {:?}, the same as \
++                     JWT_AUDIENCE; its tokens would be full zauth tokens. Change \
++                     JWT_AUDIENCE or set {OAUTH_CLIENTS_ENV}",
++                    client.audience
++                );
++            }
++            if client.redirect_uris.is_empty() {
++                bail!("{OAUTH_CLIENTS_ENV}: client {id} has no redirect_uris");
++            }
++            for uri in &client.redirect_uris {
++                check_redirect_uri(uri)
++                    .with_context(|| format!("{OAUTH_CLIENTS_ENV}: client {id}: {uri:?}"))?;
++            }
++        }
++        Ok(())
++    }
++}
++
++/// Whether `uri` may be registered as a redirect URI.
++fn check_redirect_uri(uri: &str) -> Result<()> {
++    if uri
++        .chars()
++        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '*' | '#' | '\\'))
++    {
++        bail!("no whitespace, wildcards, fragments or backslashes");
++    }
++    let (scheme, rest) = uri.split_once("://").context("must be an absolute URL")?;
++    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
++    let host = authority
++        .rsplit_once(':')
++        .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
++        .map_or(authority, |(host, _)| host);
++    if authority.contains('@') {
++        bail!("no userinfo");
++    }
++    if host.is_empty() || host != host.to_ascii_lowercase() {
++        bail!("needs a lowercase host");
++    }
++    let loopback = matches!(host, "127.0.0.1" | "localhost" | "[::1]");
++    match scheme {
++        "https" => {}
++        "http" if loopback => {}
++        _ => bail!("must be https (http only for a loopback host)"),
++    }
++    let lower = path.to_ascii_lowercase();
++    let dot_segment = lower
++        .split(['/', '?'])
++        .any(|segment| matches!(segment, "." | ".." | "%2e" | "%2e%2e" | ".%2e" | "%2e."));
++    if dot_segment {
++        bail!("no dot segments");
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++#[path = "oauth_clients_tests.rs"]
++mod tests;
+diff --git a/crates/zid-server/src/oauth_clients_tests.rs b/crates/zid-server/src/oauth_clients_tests.rs
+new file mode 100644
+index 0000000..2c3bae1
+--- /dev/null
++++ b/crates/zid-server/src/oauth_clients_tests.rs
+@@ -0,0 +1,157 @@
++use super::*;
++
++const EXACT: &str = "https://zpay.zero.tech/operator/api/sign-in/callback";
++
++fn zpay() -> OAuthClient {
++    OAuthClients::zero_tech_defaults()
++        .get(ZPAY_OPERATOR_CLIENT_ID)
++        .cloned()
++        .expect("zpay-operator is registered by default")
++}
++
++fn client(redirect_uri: &str) -> OAuthClient {
++    OAuthClient {
++        client_id: "app".to_string(),
++        name: "App".to_string(),
++        redirect_uris: vec![redirect_uri.to_string()],
++        audience: "app-audience".to_string(),
++    }
++}
++
++#[test]
++fn the_default_registry_is_zpay_operator_for_z_billing() {
++    let registry = OAuthClients::from_value(None, "zero-vault").unwrap();
++    assert_eq!(registry, OAuthClients::zero_tech_defaults());
++    let zpay = registry.get("zpay-operator").unwrap();
++    assert_eq!(zpay.redirect_uris, vec![EXACT.to_string()]);
++    assert_eq!(zpay.audience, "z-billing");
++    assert_eq!(registry.audiences(), vec!["z-billing".to_string()]);
++}
++
++#[test]
++fn the_exact_redirect_uri_is_accepted() {
++    assert!(zpay().allows_redirect_uri(EXACT));
++}
++
++#[test]
++fn near_miss_redirect_uris_are_refused() {
++    let near_misses = [
++        "https://zpay.zero.tech/operator",
++        "https://zpay.zero.tech/operator/",
++        "https://zpay.zero.tech/operator/api/sign-in/callback/",
++        "https://zpay.zero.tech/operator/api/sign-in/callbacks",
++        "https://zpay.zero.tech/operator/api/sign-in/callback?",
++        "https://zpay.zero.tech/operator/api/sign-in/callback?next=https://evil.com",
++        "https://zpay.zero.tech/operator/api/sign-in/callback#x",
++        "https://zpay.zero.tech/operator/api/sign-in/callback/../../evil",
++        "https://zpay.zero.tech/operator/api/sign-in/%63allback",
++        "https://zpay.zero.tech/Operator/api/sign-in/callback",
++        "http://zpay.zero.tech/operator/api/sign-in/callback",
++        "HTTPS://zpay.zero.tech/operator/api/sign-in/callback",
++        "https://ZPAY.zero.tech/operator/api/sign-in/callback",
++        "https://zpay.zero.tech:443/operator/api/sign-in/callback",
++        "https://zpay.zero.tech./operator/api/sign-in/callback",
++        "https://zpay.zero.tech.evil.com/operator/api/sign-in/callback",
++        "https://zpay.zero.tech@evil.com/operator/api/sign-in/callback",
++        "https://evil.com/zpay.zero.tech/operator/api/sign-in/callback",
++        "https://callback.evil.com/operator/api/sign-in/callback",
++        "https://zauth.zero.tech/operator/api/sign-in/callback",
++        "//zpay.zero.tech/operator/api/sign-in/callback",
++        "/operator/api/sign-in/callback",
++        " https://zpay.zero.tech/operator/api/sign-in/callback",
++        "https://zpay.zero.tech/operator/api/sign-in/callback ",
++        "https://zpay.zero.tech/operator/api/sign-in/callback\n",
++        "",
++    ];
++    let zpay = zpay();
++    for uri in near_misses {
++        assert!(!zpay.allows_redirect_uri(uri), "accepted {uri:?}");
++    }
++}
++
++#[test]
++fn another_clients_uri_is_not_accepted() {
++    let registry = OAuthClients::new(
++        vec![zpay(), client("https://app.zero.tech/callback")],
++        "zero-vault",
++    )
++    .unwrap();
++    let zpay = registry.get("zpay-operator").unwrap();
++    assert!(!zpay.allows_redirect_uri("https://app.zero.tech/callback"));
++    assert!(registry.get("unknown").is_none());
++    assert!(registry.get("ZPAY-OPERATOR").is_none());
++    assert!(registry.get("zpay-operator ").is_none());
++}
++
++#[test]
++fn none_and_an_empty_list_register_nothing() {
++    for raw in ["none", "[]", " none "] {
++        let registry = OAuthClients::from_value(Some(raw), "zero-vault").unwrap();
++        assert!(registry.get("zpay-operator").is_none(), "{raw}");
++        assert!(registry.audiences().is_empty());
++    }
++}
++
++#[test]
++fn a_json_registry_is_read() {
++    let raw = r#"[{"client_id":"app","name":"App","redirect_uris":["https://app.zero.tech/cb","http://127.0.0.1:8080/cb"],"audience":"app"}]"#;
++    let registry = OAuthClients::from_value(Some(raw), "zero-vault").unwrap();
++    assert!(registry
++        .get("app")
++        .unwrap()
++        .allows_redirect_uri("http://127.0.0.1:8080/cb"));
++}
++
++#[test]
++fn invalid_registrations_stop_startup() {
++    let bad_uris = [
++        "https://*.zero.tech/callback",
++        "https://app.zero.tech/*",
++        "http://app.zero.tech/callback",
++        "ftp://app.zero.tech/callback",
++        "app.zero.tech/callback",
++        "https://user@app.zero.tech/callback",
++        "https://app.zero.tech/callback#frag",
++        "https://App.zero.tech/callback",
++        "https:///callback",
++        "https://app.zero.tech/a/../callback",
++        "https://app.zero.tech/a/%2E%2E/callback",
++        "https://app.zero.tech/call back",
++        "https://app.zero.tech\\@evil.com/",
++    ];
++    for uri in bad_uris {
++        assert!(
++            OAuthClients::new(vec![client(uri)], "zero-vault").is_err(),
++            "registered {uri:?}"
++        );
++    }
++
++    let mut same_audience = client("https://app.zero.tech/cb");
++    same_audience.audience = "zero-vault".to_string();
++    let error = OAuthClients::new(vec![same_audience], "zero-vault").unwrap_err();
++    assert!(error.to_string().contains("JWT_AUDIENCE"), "{error}");
++
++    let twice = vec![
++        client("https://a.zero.tech/cb"),
++        client("https://b.zero.tech/cb"),
++    ];
++    assert!(OAuthClients::new(twice, "zero-vault").is_err());
++
++    let mut no_uris = client("https://app.zero.tech/cb");
++    no_uris.redirect_uris.clear();
++    assert!(OAuthClients::new(vec![no_uris], "zero-vault").is_err());
++
++    let mut bad_id = client("https://app.zero.tech/cb");
++    bad_id.client_id = "App Client".to_string();
++    assert!(OAuthClients::new(vec![bad_id], "zero-vault").is_err());
++
++    assert!(OAuthClients::from_value(Some("{not json"), "zero-vault").is_err());
++    let with_secret = r#"[{"client_id":"a","name":"A","redirect_uris":["https://a.zero.tech/cb"],"audience":"a","secret":"x"}]"#;
++    assert!(OAuthClients::from_value(Some(with_secret), "zero-vault").is_err());
++}
++
++#[test]
++fn the_default_registry_refuses_a_z_billing_server_audience() {
++    let error = OAuthClients::from_value(None, "z-billing").unwrap_err();
++    assert!(format!("{error:#}").contains("OAUTH_CLIENTS"), "{error:#}");
++}
+diff --git a/crates/zid-server/src/state.rs b/crates/zid-server/src/state.rs
+index 1250f4f..b1ce6f9 100644
+--- a/crates/zid-server/src/state.rs
++++ b/crates/zid-server/src/state.rs
+@@ -139,19 +139,22 @@ impl AppState {
+             .with_wallet_auth_config(config.wallet_auth.clone()),
+         );
+ 
+-        let session_service = Arc::new(SessionService::with_event_publisher(
+-            storage.clone(),
+-            identity_service.clone(),
+-            Arc::new(SessionEventBridge::new(
+-                integrations_service.clone(),
++        let session_service = Arc::new(
++            SessionService::with_event_publisher(
+                 storage.clone(),
+-            )),
+-            *keys.token_signing_key()?,
+-            config.jwt_issuer.clone(),
+-            vec![config.jwt_audience.clone()],
+-            config.access_token_expiry,
+-            config.refresh_token_expiry,
+-        ));
++                identity_service.clone(),
++                Arc::new(SessionEventBridge::new(
++                    integrations_service.clone(),
++                    storage.clone(),
++                )),
++                *keys.token_signing_key()?,
++                config.jwt_issuer.clone(),
++                vec![config.jwt_audience.clone()],
++                config.access_token_expiry,
++                config.refresh_token_expiry,
++            )
++            .with_client_audiences(config.oauth_clients.audiences()),
++        );
+         session_service.initialize().await?;
+ 
+         let mailer = crate::email::Mailer::from_config(&config.email)
+diff --git a/crates/zid-sessions/src/errors.rs b/crates/zid-sessions/src/errors.rs
+index 95db6fc..2151892 100644
+--- a/crates/zid-sessions/src/errors.rs
++++ b/crates/zid-sessions/src/errors.rs
+@@ -70,6 +70,12 @@ pub enum SessionError {
+         original_error: String,
+     },
+ 
++    /// An authorization code that cannot be exchanged: unknown, used,
++    /// expired, issued to another client or redirect URI, a failed PKCE
++    /// check, or a session that has ended. The reason is for logs only.
++    #[error("Invalid authorization grant: {0}")]
++    InvalidGrant(&'static str),
++
+     #[error("Invalid audience")]
+     InvalidAudience,
+ 
+diff --git a/crates/zid-sessions/src/lib.rs b/crates/zid-sessions/src/lib.rs
+index 8bb41e7..a82934f 100644
+--- a/crates/zid-sessions/src/lib.rs
++++ b/crates/zid-sessions/src/lib.rs
+@@ -8,7 +8,9 @@ mod tests;
+ 
+ pub use errors::*;
+ pub use service::{
+-    base64_url_encode, generate_random_bytes, sha256, SessionCleanupStats, SessionService,
++    base64_url_encode, generate_random_bytes, is_valid_code_challenge, s256_challenge, sha256,
++    verify_pkce, SessionCleanupStats, SessionService, AUTHORIZATION_CODE_TTL_SECS,
++    MAX_CLIENT_TOKEN_TTL_SECS,
+ };
+ pub use traits::*;
+ pub use types::*;
+diff --git a/crates/zid-sessions/src/service/authorization_codes.rs b/crates/zid-sessions/src/service/authorization_codes.rs
+new file mode 100644
+index 0000000..82b6e36
+--- /dev/null
++++ b/crates/zid-sessions/src/service/authorization_codes.rs
+@@ -0,0 +1,180 @@
++//! OAuth 2.0 authorization codes for registered clients (RFC 6749 4.1,
++//! RFC 7636), redeemed for short-lived access tokens of the client's
++//! audience.
++//!
++//! Invariants enforced here:
++//! - Only the SHA-256 of a code is stored; the code (32 random bytes,
++//!   base64url) exists only in the redirect to the client.
++//! - A code lives [`AUTHORIZATION_CODE_TTL_SECS`] and is redeemed at most
++//!   once across every server instance: the first redeem wins an atomic
++//!   `put_if_absent` on a marker in `CF_USED_NONCES`, and every redeem that
++//!   finds the code consumes it, whether or not its checks pass.
++//! - A redeem must repeat the exact client and redirect URI of the
++//!   authorize request and present the PKCE verifier of its S256 challenge.
++//! - The token rides on the session that approved the request: it is issued
++//!   only while that session is live (not revoked or expired, identity
++//!   active, machine not revoked), carries its `session_id`, and lives at
++//!   most [`MAX_CLIENT_TOKEN_TTL_SECS`]. No refresh token is issued.
++//!
++//! Failure modes: every refusal of a code is `SessionError::InvalidGrant`
++//! with a reason for logs; storage and signing failures pass through.
++
++use crate::{errors::*, types::*, EventPublisher};
++use uuid::Uuid;
++use zid_identity_core::IdentityCore;
++use zid_storage::{column_families::*, Storage};
++
++use super::pkce::{is_valid_code_challenge, verify_pkce};
++use super::{base64_url_encode, generate_random_bytes, sha256, SessionService};
++
++/// How long an authorization code can be exchanged.
++pub const AUTHORIZATION_CODE_TTL_SECS: u64 = 60;
++
++/// Longest lifetime of a token issued to a registered client.
++pub const MAX_CLIENT_TOKEN_TTL_SECS: u64 = 900;
++
++/// Prefix of the single-use markers kept in `CF_USED_NONCES`.
++const USED_CODE_MARKER_PREFIX: &str = "oauth_code:";
++
++/// Storage key of a code: the hex SHA-256 of the code.
++fn code_key(code: &str) -> String {
++    sha256(code.as_bytes())
++        .iter()
++        .map(|b| format!("{b:02x}"))
++        .collect()
++}
++
++impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
++    /// Issue a code for `request`, bound to its live session; returns the
++    /// code. The audience must be a registered client audience.
++    pub async fn create_authorization_code(&self, request: NewAuthorizationCode) -> Result<String> {
++        if !self.client_audiences.contains(&request.audience) {
++            return Err(SessionError::InvalidAudience);
++        }
++        if !is_valid_code_challenge(&request.code_challenge) {
++            return Err(SessionError::InvalidGrant("malformed code challenge"));
++        }
++        let session = self.live_session(request.session_id).await?;
++        let code = base64_url_encode(&generate_random_bytes::<32>());
++        let now = current_timestamp();
++        let record = AuthorizationCodeRecord {
++            client_id: request.client_id,
++            redirect_uri: request.redirect_uri,
++            code_challenge: request.code_challenge,
++            audience: request.audience,
++            session_id: session.session_id,
++            identity_id: session.identity_id,
++            created_at: now,
++            expires_at: now + AUTHORIZATION_CODE_TTL_SECS,
++        };
++        self.storage
++            .put(CF_OAUTH_AUTHORIZATION_CODES, &code_key(&code), &record)
++            .await?;
++        Ok(code)
++    }
++
++    /// Exchange a code for an access token of its client's audience.
++    pub async fn redeem_authorization_code(
++        &self,
++        exchange: CodeExchange<'_>,
++    ) -> Result<ClientAccessToken> {
++        let record = self.consume_code(exchange.code).await?;
++        if let Some(reason) = rejection_reason(&record, &exchange, current_timestamp()) {
++            return Err(SessionError::InvalidGrant(reason));
++        }
++        let session = self
++            .live_session(record.session_id)
++            .await
++            .map_err(|_| SessionError::InvalidGrant("session ended"))?;
++        if session.identity_id != record.identity_id {
++            return Err(SessionError::InvalidGrant("session identity changed"));
++        }
++        let expires_in = self.access_token_ttl.min(MAX_CLIENT_TOKEN_TTL_SECS);
++        let access_token = self
++            .issue_client_token(&session, &record.audience, expires_in)
++            .await?;
++        Ok(ClientAccessToken {
++            access_token,
++            expires_in,
++        })
++    }
++
++    /// Load the code's record and mark it used; only the first caller on
++    /// any instance gets it.
++    async fn consume_code(&self, code: &str) -> Result<AuthorizationCodeRecord> {
++        let key = code_key(code);
++        let record: AuthorizationCodeRecord = self
++            .storage
++            .get(CF_OAUTH_AUTHORIZATION_CODES, &key)
++            .await?
++            .ok_or(SessionError::InvalidGrant("unknown code"))?;
++        let marker = format!("{USED_CODE_MARKER_PREFIX}{key}");
++        let claimed = self
++            .storage
++            .put_if_absent(CF_USED_NONCES, &marker, &record.expires_at)
++            .await?;
++        // The marker enforces single use; deleting the row only tidies up,
++        // and the expiry sweep removes it if this fails.
++        if let Err(error) = self
++            .storage
++            .delete(CF_OAUTH_AUTHORIZATION_CODES, &key)
++            .await
++        {
++            tracing::warn!(%error, "Failed to delete a consumed authorization code");
++        }
++        if !claimed {
++            return Err(SessionError::InvalidGrant("code already used"));
++        }
++        Ok(record)
++    }
++
++    /// The session if it may still carry tokens: present, not revoked or
++    /// expired, its identity active and its machine not revoked.
++    async fn live_session(&self, session_id: Uuid) -> Result<Session> {
++        let session = self.get_session_internal(session_id).await?;
++        if session.revoked {
++            return Err(SessionError::SessionRevoked {
++                reason: "Session revoked".to_string(),
++            });
++        }
++        if session.expires_at < current_timestamp() {
++            return Err(SessionError::SessionExpired {
++                session_id,
++                expired_at: session.expires_at,
++            });
++        }
++        let identity = self.identity_core.get_identity(session.identity_id).await?;
++        if identity.status != zid_identity_core::IdentityStatus::Active {
++            return Err(SessionError::IdentityNotActive);
++        }
++        let machine = self
++            .identity_core
++            .get_machine_key(session.machine_id)
++            .await?;
++        if machine.revoked || machine.identity_id != session.identity_id {
++            return Err(SessionError::MachineRevoked);
++        }
++        Ok(session)
++    }
++}
++
++/// Why `record` cannot be exchanged by `exchange` at `now`, if it cannot.
++fn rejection_reason(
++    record: &AuthorizationCodeRecord,
++    exchange: &CodeExchange<'_>,
++    now: u64,
++) -> Option<&'static str> {
++    if record.expires_at <= now {
++        return Some("code expired");
++    }
++    if record.client_id != exchange.client_id {
++        return Some("client mismatch");
++    }
++    if record.redirect_uri != exchange.redirect_uri {
++        return Some("redirect_uri mismatch");
++    }
++    if !verify_pkce(exchange.code_verifier, &record.code_challenge) {
++        return Some("PKCE verifier mismatch");
++    }
++    None
++}
+diff --git a/crates/zid-sessions/src/service/cleanup.rs b/crates/zid-sessions/src/service/cleanup.rs
+index a210a3e..37806b1 100644
+--- a/crates/zid-sessions/src/service/cleanup.rs
++++ b/crates/zid-sessions/src/service/cleanup.rs
+@@ -22,6 +22,8 @@ pub struct SessionCleanupStats {
+     pub refresh_tokens_removed: usize,
+     /// Signing key rows removed.
+     pub signing_keys_removed: usize,
++    /// Expired OAuth authorization codes removed.
++    pub authorization_codes_removed: usize,
+     /// `false` when the deadline stopped the run before every family was done.
+     pub complete: bool,
+ }
+@@ -44,6 +46,13 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
+             removable_token_rows(record, now, revoked_token_retention_secs)
+         })
+         .await?;
++        let codes = sweep(
++            &*self.storage,
++            CF_OAUTH_AUTHORIZATION_CODES,
++            deadline,
++            |_, record: &AuthorizationCodeRecord| (record.expires_at <= now).then(Vec::new),
++        )
++        .await?;
+ 
+         let keys_done = Instant::now() < deadline;
+         let signing_keys_removed = if keys_done {
+@@ -56,7 +65,8 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
+             sessions_removed: sessions.removed,
+             refresh_tokens_removed: tokens.removed,
+             signing_keys_removed,
+-            complete: sessions.complete && tokens.complete && keys_done,
++            authorization_codes_removed: codes.removed,
++            complete: sessions.complete && tokens.complete && codes.complete && keys_done,
+         };
+         tracing::info!(?stats, "Session cleanup finished");
+         Ok(stats)
+diff --git a/crates/zid-sessions/src/service/introspection.rs b/crates/zid-sessions/src/service/introspection.rs
+index 99ddf61..66cc20c 100644
+--- a/crates/zid-sessions/src/service/introspection.rs
++++ b/crates/zid-sessions/src/service/introspection.rs
+@@ -8,14 +8,36 @@ use zid_storage::Storage;
+ use super::{base64_url_encode, keyring::kid_for_epoch, SessionService};
+ 
+ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
+-    /// Introspect a token and return its status and claims
++    /// Introspect a token of the default audience and return its status
++    /// and claims. Tokens of registered client audiences are inactive here.
+     pub(crate) async fn introspect_token_internal(
+         &self,
+         token: String,
+         audience: Option<String>,
++    ) -> Result<TokenIntrospection> {
++        let audiences = self.default_audience.clone();
++        self.introspect_for_audiences(token, audience, &audiences)
++            .await
++    }
++
++    /// Introspect a token of the default audience or of any registered
++    /// client audience (a `z-billing` token issued through
++    /// `/v1/oauth/token`). Only for callers that need nothing but the
++    /// session's status, such as `/v1/auth/introspect`.
++    pub async fn introspect_token_any_audience(&self, token: String) -> Result<TokenIntrospection> {
++        let mut audiences = self.default_audience.clone();
++        audiences.extend(self.client_audiences.iter().cloned());
++        self.introspect_for_audiences(token, None, &audiences).await
++    }
++
++    async fn introspect_for_audiences(
++        &self,
++        token: String,
++        audience: Option<String>,
++        audiences: &[String],
+     ) -> Result<TokenIntrospection> {
+         // Verify JWT signature
+-        let claims = match self.verify_jwt_internal(&token).await {
++        let claims = match self.verify_jwt_internal(&token, audiences).await {
+             Ok(claims) => claims,
+             Err(_) => {
+                 return Ok(build_inactive_introspection());
+diff --git a/crates/zid-sessions/src/service/mod.rs b/crates/zid-sessions/src/service/mod.rs
+index dc2e137..c096330 100644
+--- a/crates/zid-sessions/src/service/mod.rs
++++ b/crates/zid-sessions/src/service/mod.rs
+@@ -1,11 +1,13 @@
+ //! Session manager service implementation.
+ 
++mod authorization_codes;
+ mod cleanup;
+ mod index_keys;
+ mod introspection;
+ mod keyring;
+ mod keys;
+ mod lifecycle;
++mod pkce;
+ mod revocation;
+ mod tokens;
+ 
+@@ -20,7 +22,9 @@ use zeroize::Zeroizing;
+ use zid_identity_core::IdentityCore;
+ use zid_storage::{column_families::*, Storage};
+ 
++pub use authorization_codes::{AUTHORIZATION_CODE_TTL_SECS, MAX_CLIENT_TOKEN_TTL_SECS};
+ pub use cleanup::SessionCleanupStats;
++pub use pkce::{is_valid_code_challenge, s256_challenge, verify_pkce};
+ pub use tokens::{base64_url_encode, generate_random_bytes, sha256};
+ 
+ /// Session manager service implementation
+@@ -30,6 +34,11 @@ pub struct SessionService<S: Storage, I: IdentityCore, E: EventPublisher> {
+     pub(super) event_publisher: Arc<E>,
+     pub(super) issuer: String,
+     pub(super) default_audience: Vec<String>,
++    /// Audiences of registered OAuth clients (e.g. `z-billing`). Tokens for
++    /// them are accepted only where a caller asks for any audience
++    /// ([`SessionService::introspect_token_any_audience`]), never by the
++    /// default verification behind the account API.
++    pub(super) client_audiences: Vec<String>,
+     pub(super) access_token_ttl: u64,  // seconds
+     pub(super) refresh_token_ttl: u64, // seconds
+     /// Snapshot of the stored signing keys, reloaded so that rotations made
+@@ -87,6 +96,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
+             event_publisher,
+             issuer,
+             default_audience,
++            client_audiences: Vec::new(),
+             access_token_ttl,
+             refresh_token_ttl,
+             key_ring: Arc::new(RwLock::new(KeyRing::from_rows(Vec::new(), Instant::now()))),
+@@ -94,6 +104,17 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
+         }
+     }
+ 
++    /// Accept and issue tokens for these registered client audiences too.
++    /// The default audience is never one of them.
++    #[must_use]
++    pub fn with_client_audiences(mut self, audiences: Vec<String>) -> Self {
++        self.client_audiences = audiences
++            .into_iter()
++            .filter(|audience| !self.default_audience.contains(audience))
++            .collect();
++        self
++    }
++
+     /// Load the signing keys, creating the first one if storage has none.
+     pub async fn initialize(&self) -> Result<()> {
+         self.ensure_signing_key().await
+diff --git a/crates/zid-sessions/src/service/pkce.rs b/crates/zid-sessions/src/service/pkce.rs
+new file mode 100644
+index 0000000..451a302
+--- /dev/null
++++ b/crates/zid-sessions/src/service/pkce.rs
+@@ -0,0 +1,92 @@
++//! PKCE (RFC 7636) for the authorization codes zauth issues, S256 only.
++//!
++//! The client (zpay's server) keeps the verifier and sends only its S256
++//! challenge on the authorize request; the token request must present the
++//! verifier. A leaked or intercepted code is useless without it.
++
++use base64::engine::general_purpose::URL_SAFE_NO_PAD;
++use base64::Engine;
++use sha2::{Digest, Sha256};
++
++const VERIFIER_MIN_LEN: usize = 43;
++const VERIFIER_MAX_LEN: usize = 128;
++/// Length of `BASE64URL(SHA256(..))` without padding.
++const CHALLENGE_LEN: usize = 43;
++
++/// The S256 challenge for `verifier`: `BASE64URL(SHA256(verifier))`.
++pub fn s256_challenge(verifier: &str) -> String {
++    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
++}
++
++/// Whether `challenge` can be an S256 challenge: 43 base64url characters.
++pub fn is_valid_code_challenge(challenge: &str) -> bool {
++    challenge.len() == CHALLENGE_LEN
++        && challenge
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
++}
++
++/// Whether `verifier` is well formed (RFC 7636 section 4.1) and hashes to
++/// `challenge`. The comparison takes the same time wherever they differ.
++pub fn verify_pkce(verifier: &str, challenge: &str) -> bool {
++    if !is_valid_verifier(verifier) {
++        return false;
++    }
++    let expected = s256_challenge(verifier);
++    constant_time_eq(expected.as_bytes(), challenge.as_bytes())
++}
++
++/// 43 to 128 characters of `[A-Za-z0-9-._~]`.
++fn is_valid_verifier(verifier: &str) -> bool {
++    (VERIFIER_MIN_LEN..=VERIFIER_MAX_LEN).contains(&verifier.len())
++        && verifier
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~'))
++}
++
++fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
++    if a.len() != b.len() {
++        return false;
++    }
++    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
++    const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
++
++    #[test]
++    fn rfc7636_appendix_b_vector() {
++        assert_eq!(s256_challenge(VERIFIER), CHALLENGE);
++        assert!(verify_pkce(VERIFIER, CHALLENGE));
++        assert!(is_valid_code_challenge(CHALLENGE));
++    }
++
++    #[test]
++    fn wrong_or_malformed_verifiers_fail() {
++        let other = "eBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
++        let too_short = &VERIFIER[..42];
++        let too_long = "a".repeat(129);
++        let bad_char = format!("{}+", &VERIFIER[..42]);
++        for verifier in [other, too_short, too_long.as_str(), bad_char.as_str(), ""] {
++            assert!(!verify_pkce(verifier, CHALLENGE), "{verifier}");
++        }
++        // The plain method is not supported: the challenge must be the hash.
++        assert!(!verify_pkce(VERIFIER, VERIFIER));
++    }
++
++    #[test]
++    fn challenge_shape_is_checked() {
++        for challenge in [
++            "",
++            &CHALLENGE[..42],
++            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM=",
++            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw+cM",
++        ] {
++            assert!(!is_valid_code_challenge(challenge), "{challenge}");
++        }
++    }
++}
+diff --git a/crates/zid-sessions/src/service/tokens.rs b/crates/zid-sessions/src/service/tokens.rs
+index 0d26326..1767b15 100644
+--- a/crates/zid-sessions/src/service/tokens.rs
++++ b/crates/zid-sessions/src/service/tokens.rs
+@@ -96,8 +96,12 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
+         Ok(refresh_token)
+     }
+ 
+-    /// Verify JWT token
+-    pub(super) async fn verify_jwt_internal(&self, token: &str) -> Result<TokenClaims> {
++    /// Verify a JWT whose `aud` holds one of `audiences`.
++    pub(super) async fn verify_jwt_internal(
++        &self,
++        token: &str,
++        audiences: &[String],
++    ) -> Result<TokenClaims> {
+         // Step 1: Parse header WITHOUT verification
+         let header = jsonwebtoken::decode_header(token)?;
+ 
+@@ -117,7 +121,7 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
+         // Step 5: Configure strict validation
+         let mut validation = Validation::new(Algorithm::EdDSA);
+         validation.set_issuer(&[&self.issuer]);
+-        validation.set_audience(&self.default_audience);
++        validation.set_audience(audiences);
+         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+         validation.validate_exp = true;
+         validation.validate_nbf = true;
+@@ -131,6 +135,25 @@ impl<S: Storage, I: IdentityCore, E: EventPublisher> SessionService<S, I, E> {
+         Ok(token_data.claims)
+     }
+ 
++    /// Sign a token for a registered client: `aud` is `audience` alone, it
++    /// carries no capabilities or scope, and it rides on `session` (same
++    /// `session_id`), so revoking the session ends it.
++    pub(super) async fn issue_client_token(
++        &self,
++        session: &Session,
++        audience: &str,
++        ttl: u64,
++    ) -> Result<String> {
++        let machine = self
++            .identity_core
++            .get_machine_key(session.machine_id)
++            .await?;
++        let mut claims = self.build_token_claims(session, Vec::new(), Vec::new(), machine.epoch);
++        claims.aud = vec![audience.to_string()];
++        claims.exp = claims.iat + ttl;
++        self.sign_jwt_with_key(&claims).await
++    }
++
+     fn build_token_claims(
+         &self,
+         session: &Session,
+diff --git a/crates/zid-sessions/src/tests/authorization_codes.rs b/crates/zid-sessions/src/tests/authorization_codes.rs
+new file mode 100644
+index 0000000..65be782
+--- /dev/null
++++ b/crates/zid-sessions/src/tests/authorization_codes.rs
+@@ -0,0 +1,340 @@
++//! Authorization codes for registered OAuth clients: issue, single use,
++//! binding to client, redirect URI, PKCE and session, expiry and sweep, and
++//! the audience separation of the tokens they become.
++
++use super::helpers::*;
++use crate::*;
++use base64::engine::general_purpose::URL_SAFE_NO_PAD;
++use base64::Engine;
++use std::sync::Arc;
++use uuid::Uuid;
++use zid_storage::{column_families::CF_OAUTH_AUTHORIZATION_CODES, EncryptedStorage, Storage};
++
++const CLIENT: &str = "zpay-operator";
++const REDIRECT: &str = "https://zpay.zero.tech/operator/api/sign-in/callback";
++const AUDIENCE: &str = "z-billing";
++const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
++const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
++
++type Service = SessionService<EncryptedStorage, TestIdentityService, NoOpEventPublisher>;
++
++struct Fixture {
++    storage: Arc<EncryptedStorage>,
++    service: Service,
++    identity_id: Uuid,
++    session_id: Uuid,
++    access_token: String,
++}
++
++async fn fixture() -> Fixture {
++    let (storage, _dir) = create_test_storage();
++    let identity_core = create_test_identity_service(Arc::clone(&storage));
++    let service = SessionService::new(
++        Arc::clone(&storage),
++        Arc::clone(&identity_core),
++        [42u8; 32],
++        "zid.test".to_string(),
++        vec!["zero-vault.test".to_string()],
++    )
++    .with_client_audiences(vec![AUDIENCE.to_string()]);
++    service.initialize().await.unwrap();
++    let (identity_id, machine_id, namespace_id) =
++        create_test_identity_with_machine(&identity_core).await;
++    let tokens = service
++        .create_session(
++            identity_id,
++            machine_id,
++            namespace_id,
++            vec!["AUTHENTICATE".to_string()],
++            vec!["default".to_string()],
++        )
++        .await
++        .unwrap();
++    Fixture {
++        storage,
++        service,
++        identity_id,
++        session_id: tokens.session_id,
++        access_token: tokens.access_token,
++    }
++}
++
++fn new_code(session_id: Uuid) -> NewAuthorizationCode {
++    NewAuthorizationCode {
++        client_id: CLIENT.to_string(),
++        redirect_uri: REDIRECT.to_string(),
++        code_challenge: CHALLENGE.to_string(),
++        audience: AUDIENCE.to_string(),
++        session_id,
++    }
++}
++
++fn exchange(code: &str) -> CodeExchange<'_> {
++    CodeExchange {
++        code,
++        client_id: CLIENT,
++        redirect_uri: REDIRECT,
++        code_verifier: VERIFIER,
++    }
++}
++
++fn invalid_grant<T: std::fmt::Debug>(result: Result<T>) -> &'static str {
++    match result {
++        Err(SessionError::InvalidGrant(reason)) => reason,
++        other => panic!("expected InvalidGrant, got {other:?}"),
++    }
++}
++
++fn claims(token: &str) -> serde_json::Value {
++    let payload = token.split('.').nth(1).unwrap();
++    serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()
++}
++
++fn stored_key(code: &str) -> String {
++    sha256(code.as_bytes())
++        .iter()
++        .map(|b| format!("{b:02x}"))
++        .collect()
++}
++
++#[tokio::test]
++async fn code_redeems_once_for_a_client_token_on_the_same_session() {
++    let f = fixture().await;
++    let code = f
++        .service
++        .create_authorization_code(new_code(f.session_id))
++        .await
++        .unwrap();
++    // Only the hash of the code is stored.
++    assert!(f
++        .storage
++        .exists(CF_OAUTH_AUTHORIZATION_CODES, &stored_key(&code))
++        .await
++        .unwrap());
++    assert!(!f
++        .storage
++        .exists(CF_OAUTH_AUTHORIZATION_CODES, &code)
++        .await
++        .unwrap());
++
++    let issued = f
++        .service
++        .redeem_authorization_code(exchange(&code))
++        .await
++        .unwrap();
++    assert!(issued.expires_in <= MAX_CLIENT_TOKEN_TTL_SECS);
++    let c = claims(&issued.access_token);
++    assert_eq!(c["aud"], serde_json::json!([AUDIENCE]));
++    assert_eq!(c["sub"], f.identity_id.to_string());
++    assert_eq!(c["session_id"], f.session_id.to_string());
++    assert_eq!(c["capabilities"], serde_json::json!([]));
++    assert_eq!(c["scope"], serde_json::json!([]));
++    let lifetime = c["exp"].as_u64().unwrap() - c["iat"].as_u64().unwrap();
++    assert_eq!(lifetime, issued.expires_in);
++
++    let again = f.service.redeem_authorization_code(exchange(&code)).await;
++    assert_eq!(invalid_grant(again), "unknown code");
++    let unknown = f.service.redeem_authorization_code(exchange("nope")).await;
++    assert_eq!(invalid_grant(unknown), "unknown code");
++}
++
++#[tokio::test]
++async fn mismatched_exchanges_are_refused_and_burn_the_code() {
++    let f = fixture().await;
++    let other_verifier = "eBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
++    // (client_id, redirect_uri, code_verifier, expected reason)
++    let cases = [
++        ("other-client", REDIRECT, VERIFIER, "client mismatch"),
++        (
++            CLIENT,
++            "https://zpay.zero.tech/operator",
++            VERIFIER,
++            "redirect_uri mismatch",
++        ),
++        (CLIENT, REDIRECT, other_verifier, "PKCE verifier mismatch"),
++        (CLIENT, REDIRECT, CHALLENGE, "PKCE verifier mismatch"),
++        (CLIENT, REDIRECT, "short", "PKCE verifier mismatch"),
++    ];
++    for (client_id, redirect_uri, code_verifier, reason) in cases {
++        let code = f
++            .service
++            .create_authorization_code(new_code(f.session_id))
++            .await
++            .unwrap();
++        let wrong = CodeExchange {
++            code: &code,
++            client_id,
++            redirect_uri,
++            code_verifier,
++        };
++        let refused = f.service.redeem_authorization_code(wrong).await;
++        assert_eq!(invalid_grant(refused), reason);
++        // A failed attempt consumes the code: the right request fails too.
++        let retry = f.service.redeem_authorization_code(exchange(&code)).await;
++        assert_eq!(invalid_grant(retry), "unknown code", "{reason}");
++    }
++}
++
++#[tokio::test]
++async fn codes_need_a_live_session_registered_audience_and_s256_challenge() {
++    let f = fixture().await;
++    let mut other_audience = new_code(f.session_id);
++    other_audience.audience = "zero-vault.test".to_string();
++    assert!(matches!(
++        f.service.create_authorization_code(other_audience).await,
++        Err(SessionError::InvalidAudience)
++    ));
++    let mut plain = new_code(f.session_id);
++    plain.code_challenge = VERIFIER.to_string() + "x";
++    assert!(matches!(
++        f.service.create_authorization_code(plain).await,
++        Err(SessionError::InvalidGrant(_))
++    ));
++    assert!(f
++        .service
++        .create_authorization_code(new_code(Uuid::new_v4()))
++        .await
++        .is_err());
++
++    // A session revoked between approval and exchange gets no token.
++    let code = f
++        .service
++        .create_authorization_code(new_code(f.session_id))
++        .await
++        .unwrap();
++    f.service.revoke_session(f.session_id).await.unwrap();
++    let refused = f.service.redeem_authorization_code(exchange(&code)).await;
++    assert_eq!(invalid_grant(refused), "session ended");
++    assert!(f
++        .service
++        .create_authorization_code(new_code(f.session_id))
++        .await
++        .is_err());
++}
++
++#[tokio::test]
++async fn client_tokens_are_refused_by_default_verification() {
++    let f = fixture().await;
++    let code = f
++        .service
++        .create_authorization_code(new_code(f.session_id))
++        .await
++        .unwrap();
++    let token = f
++        .service
++        .redeem_authorization_code(exchange(&code))
++        .await
++        .unwrap()
++        .access_token;
++
++    // The account API's verification (default audience) refuses it.
++    let default = f
++        .service
++        .introspect_token(token.clone(), None)
++        .await
++        .unwrap();
++    assert!(!default.active);
++    // Introspection for any registered audience accepts it...
++    let any = f
++        .service
++        .introspect_token_any_audience(token.clone())
++        .await
++        .unwrap();
++    assert!(any.active);
++    assert_eq!(any.identity_id, f.identity_id);
++    assert_eq!(any.session_id, f.session_id);
++    // ...and the user's own token as before.
++    let own = f
++        .service
++        .introspect_token_any_audience(f.access_token.clone())
++        .await
++        .unwrap();
++    assert!(own.active);
++
++    // Revoking the zauth session ends the client token.
++    f.service.revoke_session(f.session_id).await.unwrap();
++    let after = f
++        .service
++        .introspect_token_any_audience(token)
++        .await
++        .unwrap();
++    assert!(!after.active);
++}
++
++#[tokio::test]
++async fn the_default_audience_is_never_a_client_audience() {
++    let f = fixture().await;
++    let service = SessionService::new(
++        Arc::clone(&f.storage),
++        create_test_identity_service(Arc::clone(&f.storage)),
++        [42u8; 32],
++        "zid.test".to_string(),
++        vec!["zero-vault.test".to_string()],
++    )
++    .with_client_audiences(vec!["zero-vault.test".to_string()]);
++    let mut request = new_code(f.session_id);
++    request.audience = "zero-vault.test".to_string();
++    assert!(matches!(
++        service.create_authorization_code(request).await,
++        Err(SessionError::InvalidAudience)
++    ));
++}
++
++#[tokio::test]
++async fn expired_codes_are_refused_and_swept() {
++    let f = fixture().await;
++    let redeemed_late = f
++        .service
++        .create_authorization_code(new_code(f.session_id))
++        .await
++        .unwrap();
++    let never_used = f
++        .service
++        .create_authorization_code(new_code(f.session_id))
++        .await
++        .unwrap();
++    let mut record: AuthorizationCodeRecord = f
++        .storage
++        .get(CF_OAUTH_AUTHORIZATION_CODES, &stored_key(&never_used))
++        .await
++        .unwrap()
++        .unwrap();
++    assert_eq!(
++        record.expires_at - record.created_at,
++        AUTHORIZATION_CODE_TTL_SECS
++    );
++    // Age both stored records past their lifetime.
++    record.expires_at = current_timestamp() - 1;
++    for code in [&redeemed_late, &never_used] {
++        f.storage
++            .put(CF_OAUTH_AUTHORIZATION_CODES, &stored_key(code), &record)
++            .await
++            .unwrap();
++    }
++
++    let refused = f
++        .service
++        .redeem_authorization_code(exchange(&redeemed_late))
++        .await;
++    assert_eq!(invalid_grant(refused), "code expired");
++
++    let stats = f
++        .service
++        .cleanup_expired(
++            current_timestamp(),
++            std::time::Instant::now() + std::time::Duration::from_secs(30),
++            0,
++        )
++        .await
++        .unwrap();
++    assert_eq!(
++        stats.authorization_codes_removed, 1,
++        "the unused stale code"
++    );
++    let left: Vec<(Vec<u8>, AuthorizationCodeRecord)> = f
++        .storage
++        .scan_all(CF_OAUTH_AUTHORIZATION_CODES)
++        .await
++        .unwrap();
++    assert!(left.is_empty());
++}
+diff --git a/crates/zid-sessions/src/tests/mod.rs b/crates/zid-sessions/src/tests/mod.rs
+index f5a302e..3c680ee 100644
+--- a/crates/zid-sessions/src/tests/mod.rs
++++ b/crates/zid-sessions/src/tests/mod.rs
+@@ -1,5 +1,6 @@
+ //! Session service tests.
+ 
++mod authorization_codes;
+ mod helpers;
+ mod identity_status;
+ mod jwt;
+diff --git a/crates/zid-sessions/src/types.rs b/crates/zid-sessions/src/types.rs
+index a915f4a..04139d4 100644
+--- a/crates/zid-sessions/src/types.rs
++++ b/crates/zid-sessions/src/types.rs
+@@ -89,6 +89,56 @@ pub struct SessionTokens {
+     pub token_type: String, // "Bearer"
+ }
+ 
++/// An OAuth authorization code waiting to be exchanged, stored under the
++/// hex SHA-256 of the code (the code itself is never stored).
++///
++/// It is bound to everything the authorize request named, so the token
++/// request must repeat the same client and redirect URI and prove PKCE.
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++pub struct AuthorizationCodeRecord {
++    /// Registered client the code was issued to.
++    pub client_id: String,
++    /// The exact redirect URI the code was sent to.
++    pub redirect_uri: String,
++    /// `BASE64URL(SHA256(code_verifier))` from the authorize request (S256).
++    pub code_challenge: String,
++    /// Audience of the token the code is exchanged for.
++    pub audience: String,
++    /// The zauth session that approved the request; the token rides on it.
++    pub session_id: Uuid,
++    /// The identity of that session.
++    pub identity_id: Uuid,
++    pub created_at: u64,
++    pub expires_at: u64,
++}
++
++/// What an authorize request binds a new code to.
++#[derive(Debug, Clone)]
++pub struct NewAuthorizationCode {
++    pub client_id: String,
++    pub redirect_uri: String,
++    pub code_challenge: String,
++    pub audience: String,
++    pub session_id: Uuid,
++}
++
++/// The parameters of a token request (`grant_type=authorization_code`).
++#[derive(Debug, Clone, Copy)]
++pub struct CodeExchange<'a> {
++    pub code: &'a str,
++    pub client_id: &'a str,
++    pub redirect_uri: &'a str,
++    pub code_verifier: &'a str,
++}
++
++/// An access token issued to a registered client: no refresh token.
++#[derive(Debug, Clone)]
++pub struct ClientAccessToken {
++    pub access_token: String,
++    /// Seconds until the token expires.
++    pub expires_in: u64,
++}
++
+ /// JWKS response for public key distribution
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+ pub struct JwksResponse {
+diff --git a/crates/zid-storage/src/column_families.rs b/crates/zid-storage/src/column_families.rs
+index 95ee074..92826d0 100644
+--- a/crates/zid-storage/src/column_families.rs
++++ b/crates/zid-storage/src/column_families.rs
+@@ -121,6 +121,11 @@ pub const CF_REFRESH_TOKENS: &str = "refresh_tokens";
+ /// Refresh tokens by family: (token_family_id, generation) → token_hash
+ pub const CF_REFRESH_TOKENS_BY_FAMILY: &str = "refresh_tokens_by_family";
+ 
++/// OAuth authorization codes issued to registered clients (zpay's operator
++/// console): hex SHA-256 of the code → AuthorizationCodeRecord (TTL: 60 s).
++/// The code itself is never stored.
++pub const CF_OAUTH_AUTHORIZATION_CODES: &str = "oauth_authorization_codes";
++
+ /// JWT signing keys: key_id → JwtSigningKey
+ pub const CF_SIGNING_KEYS: &str = "signing_keys";
+ 
+@@ -306,6 +311,7 @@ pub fn all_column_families() -> Vec<&'static str> {
+         CF_EMAIL_DELIVERY_STATUS,
+         CF_PROFILES,
+         CF_PROFILE_AVATARS,
++        CF_OAUTH_AUTHORIZATION_CODES,
+     ]
+ }
+ 
+diff --git a/docs/integration/oauth-clients.md b/docs/integration/oauth-clients.md
+new file mode 100644
+index 0000000..1ba75a9
+--- /dev/null
++++ b/docs/integration/oauth-clients.md
+@@ -0,0 +1,153 @@
++# Signing in to other zero.tech apps (OAuth clients)
++
++zauth is an OAuth 2.0 authorization server for a short list of registered
++zero.tech apps. A user signed in at zauth who opens such an app is signed in
++there without typing anything: the app sends the browser to zauth, zauth
++sends it back with a one-time code, and the app's server trades the code for
++a short-lived access token issued for that app alone.
++
++The first and only registered app is **zpay's operator console**
++(`https://zpay.zero.tech/operator`), client `zpay-operator`, audience
++`z-billing`.
++
++It follows RFC 6749 (authorization code grant) and RFC 7636 (PKCE, S256
++only), for public clients: no client secret.
++
++```mermaid
++sequenceDiagram
++  participant B as Browser
++  participant Z as zpay server
++  participant A as zauth
++  B->>Z: GET /operator/api/sign-in/start
++  Z-->>B: 303 zauth /oauth/authorize?response_type=code&client_id&redirect_uri&state&code_challenge&code_challenge_method=S256
++  B->>A: GET /oauth/authorize (web page)
++  A-->>B: page asks GET /v1/oauth/authorize/check
++  Note over B,A: not signed in: sign in here, then back to this page
++  B->>A: POST /v1/oauth/authorize (Bearer: the user's zauth token)
++  A-->>B: {redirect_to: redirect_uri?code&state}
++  B->>Z: GET /operator/api/sign-in/callback?code&state
++  Z->>A: POST /v1/oauth/token (form: grant_type, code, redirect_uri, client_id, code_verifier)
++  A-->>Z: {access_token (aud z-billing, <= 900 s), token_type: Bearer, expires_in}
++  Z->>A: POST /v1/auth/introspect (on each request: is the session still active?)
++```
++
++## Endpoints
++
++### `GET /oauth/authorize` (web page)
++
++The page zpay redirects to. Parameters: `response_type=code`, `client_id`,
++`redirect_uri`, `state`, `code_challenge`, `code_challenge_method=S256`.
++
++- **Unknown client or inexact redirect URI:** the page shows an error and a
++  link to zauth's home. It never redirects.
++- **Other invalid parameters** (with a registered client and its exact
++  redirect URI): the page shows an error and offers to return to the app
++  with `error=…&state=…`.
++- **Signed out:** "Sign in to continue", with Sign in (back to this page
++  afterwards) and Cancel.
++- **Signed in:** approves at once and replaces the location with the
++  redirect URI plus `code` and `state`. No consent click: only first-party
++  apps can be registered, and only by deployment config.
++- **Cancel:** the redirect URI with `error=access_denied` and `state`.
++
++### `GET /v1/oauth/authorize/check`
++
++The same query. No authentication.
++
++| Status | Body |
++|---|---|
++| 200 | `{client_id, client_name, deny_url}` |
++| 400 | `{error: "invalid_request", error_description}`: unknown client, a redirect URI that is not exactly registered, or a repeated parameter. No URL. |
++| 400 | `{error, error_description, error_url}`: a registered client and exact URI, but `response_type` is not `code` (`unsupported_response_type`), or `state` (at most 512 characters), `code_challenge` or `code_challenge_method=S256` is missing or malformed (`invalid_request`). |
++
++### `POST /v1/oauth/authorize`
++
++`Authorization: Bearer <the user's zauth access token>`, JSON body with the
++same six parameters. The check is repeated. On success, 200
++`{redirect_to}`: the redirect URI with `code` and `state`. 401 without a live
++zauth session. A token issued to an app (`z-billing`) cannot approve.
++
++### `POST /v1/oauth/token`
++
++Server to server, `application/x-www-form-urlencoded`:
++`grant_type=authorization_code`, `code`, `redirect_uri`, `client_id`,
++`code_verifier`. Answers carry `Cache-Control: no-store`.
++
++| Status | Body |
++|---|---|
++| 200 | `{access_token, token_type: "Bearer", expires_in}` |
++| 400 | `invalid_request`: not a form, a missing or repeated parameter |
++| 400 | `unsupported_grant_type`: anything but `authorization_code` |
++| 401 | `invalid_client`: unknown `client_id` |
++| 400 | `invalid_grant`: unknown, used or expired code; another client or redirect URI than the authorize request; `S256(code_verifier)` does not match; the zauth session ended |
++
++The access token is a normal zauth EdDSA JWT (same issuer, same
++`/.well-known/jwks.json`) with `aud: [<client audience>]`, empty
++`capabilities` and `scope`, the user's `sub`, and the `session_id` of the
++zauth session that approved it. It lives `min(ACCESS_TOKEN_EXPIRY_SECONDS,
++900)` seconds. No refresh token is issued; the app sends the user through
++the flow again.
++
++### `POST /v1/auth/introspect` for app tokens
++
++An app checks its token with the token itself as the bearer and in the body
++(`{"token": …}`), as zpay does. This route, and only this route, accepts app
++audiences. Once the zauth session is revoked or expired, the identity frozen
++or the device removed, the token is refused (401).
++
++## Security choices
++
++- **Exact redirect URIs.** A redirect URI must equal a registered one byte
++  for byte: no prefixes, wildcards, normalization or case folding. Registered
++  URIs must be `https` (plain `http` only for a loopback host), with a
++  lowercase host and no userinfo, fragment, wildcard or dot segments. An
++  unknown client or a near-miss URI is never redirected to, not even to
++  report the error (RFC 6749 4.1.2.1), so zauth is no open redirector. The
++  page also refuses to navigate anywhere that is not the request's own
++  redirect URI plus a query.
++- **PKCE S256 required.** `plain` is refused. The code is bound to the
++  challenge; an intercepted code is useless without the verifier, which only
++  zpay's server has.
++- **Codes.** 32 random bytes, single use across every instance (an atomic
++  marker in `used_nonces`; a failed attempt also burns the code), valid for
++  60 seconds, bound to client, redirect URI, challenge and session, and
++  stored only as their SHA-256. Expired ones are removed by the cleanup cron
++  (`authorization_codes_removed`).
++- **Audience separation.** App tokens carry only the app's audience. zauth's
++  own API (everything behind `AuthenticatedUser`) verifies its own
++  `JWT_AUDIENCE` only, so an app token cannot read or change the account. An
++  app audience equal to `JWT_AUDIENCE` stops startup.
++- **The user's zauth token never leaves zauth.** The app gets a new,
++  narrower token; never the `zero-vault` token or a refresh token.
++- **Same session.** The app token rides on the user's zauth session: signing
++  out of zauth, revoking the session or removing the device locks the app at
++  its next introspection.
++- **No CORS change, no shared cookie.** The token request is server to
++  server; the page calls zauth on its own origin. zauth sets no cookie.
++- **Known limit.** A reused code is refused and logged, but a token already
++  issued from it is not revoked; it expires within 900 seconds.
++
++## Configuration
++
++zauth: nothing to set for zpay; the default registry has `zpay-operator`.
++`JWT_AUDIENCE` must not be `z-billing` (startup fails if it is). No database
++migration: codes live in the existing `zid_kv` table. To change the registry,
++set `OAUTH_CLIENTS`:
++
++```
++OAUTH_CLIENTS='[{"client_id":"zpay-operator","name":"zpay operator console","redirect_uris":["https://zpay.zero.tech/operator/api/sign-in/callback"],"audience":"z-billing"}]'
++```
++
++`OAUTH_CLIENTS=none` turns the authorization server off.
++
++zpay (billing service):
++
++| Variable | Value |
++|---|---|
++| `ZERO_SIGN_IN_AUTHORIZE_URL` | `https://zauth.zero.tech/oauth/authorize` |
++| `ZERO_SIGN_IN_CLIENT_ID` | `zpay-operator` |
++| `ZERO_SIGN_IN_REDIRECT_URI` | `https://zpay.zero.tech/operator/api/sign-in/callback` |
++| `ZERO_SIGN_IN_TOKEN_URL` | unset (defaults to `AUTH_BASE_URL/v1/oauth/token`) |
++| `AUTH_BASE_URL` | `https://zauth.zero.tech` |
++| `AUTH_ISSUER` | zauth's `JWT_ISSUER` (default `https://zid.zero.tech`) |
++| `AUTH_AUDIENCE` | `z-billing` |
+diff --git a/tests/Cargo.toml b/tests/Cargo.toml
+index e6665a2..c70e050 100644
+--- a/tests/Cargo.toml
++++ b/tests/Cargo.toml
+@@ -157,3 +157,8 @@ harness = true
+ name = "profile"
+ path = "integration/profile.rs"
+ harness = true
++
++[[test]]
++name = "oauth_authorize"
++path = "integration/oauth_authorize.rs"
++harness = true
+diff --git a/tests/integration/oauth_authorize.rs b/tests/integration/oauth_authorize.rs
+new file mode 100644
+index 0000000..97454df
+--- /dev/null
++++ b/tests/integration/oauth_authorize.rs
+@@ -0,0 +1,462 @@
++//! zauth as an authorization server for zpay's operator console, over HTTP:
++//! the whole hand-off exactly as zpay calls it, then every refusal.
++//!
++//! Each test runs the real HTTP server in-process on an ephemeral port with
++//! its own fresh Postgres database (see `zid_storage::testing`).
++
++use base64::Engine;
++use reqwest::{Client, Method, StatusCode};
++use serde_json::{json, Value};
++use uuid::Uuid;
++use zid_crypto::{
++    canonicalize_challenge, canonicalize_identity_creation_message,
++    derive_identity_signing_keypair, derive_machine_keypair, generate_neural_key, sign_as_identity,
++    sign_as_machine, Challenge, MachineKeyCapabilities, MachineKeyPair, SignaturePurpose,
++};
++use zid_server::config::StorageConfig;
++
++type TestResult = Result<(), Box<dyn std::error::Error>>;
++
++const CLIENT: &str = "zpay-operator";
++const REDIRECT: &str = "https://zpay.zero.tech/operator/api/sign-in/callback";
++/// RFC 7636 Appendix B.
++const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
++const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
++const STATE: &str = "zpay-state-123";
++
++const CAPABILITIES: MachineKeyCapabilities =
++    MachineKeyCapabilities::AUTHENTICATE.union(MachineKeyCapabilities::SIGN);
++
++struct Server {
++    base: String,
++    http: Client,
++}
++
++/// A signed-in zauth user: access token and session.
++struct SignedIn {
++    identity_id: Uuid,
++    token: String,
++    session_id: String,
++}
++
++impl Server {
++    async fn start() -> Result<Self, Box<dyn std::error::Error>> {
++        let url = zid_storage::testing::fresh_database_url().await?;
++        let storage = StorageConfig::Postgres(zid_storage::testing::test_config(&url));
++        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
++        let address = listener.local_addr()?;
++        let config = zid_server::embedded_config(address, [7u8; 32], storage);
++        let server = zid_server::start(listener, config).await?;
++        tokio::spawn(server.run());
++        Ok(Self {
++            base: format!("http://{address}"),
++            http: Client::new(),
++        })
++    }
++
++    async fn send(
++        &self,
++        method: Method,
++        path: &str,
++        body: Option<&Value>,
++        token: Option<&str>,
++    ) -> (StatusCode, Value) {
++        let mut request = self.http.request(method, format!("{}{path}", self.base));
++        if let Some(body) = body {
++            request = request.json(body);
++        }
++        if let Some(token) = token {
++            request = request.bearer_auth(token);
++        }
++        let response = request.send().await.expect("request");
++        let status = response.status();
++        (status, response.json().await.unwrap_or(Value::Null))
++    }
++
++    /// `POST /v1/oauth/token` as zpay's server sends it.
++    async fn token(&self, form: &[(&str, &str)]) -> (StatusCode, String, Value) {
++        let response = self
++            .http
++            .post(format!("{}/v1/oauth/token", self.base))
++            .form(form)
++            .send()
++            .await
++            .expect("token request");
++        let status = response.status();
++        let cache = response
++            .headers()
++            .get("cache-control")
++            .and_then(|v| v.to_str().ok())
++            .unwrap_or_default()
++            .to_string();
++        (status, cache, response.json().await.unwrap_or(Value::Null))
++    }
++
++    /// zpay's session check: the token as bearer and in the body.
++    async fn introspect_as_zpay(&self, token: &str) -> (StatusCode, Value) {
++        let body = json!({ "token": token });
++        self.send(
++            Method::POST,
++            "/v1/auth/introspect",
++            Some(&body),
++            Some(token),
++        )
++        .await
++    }
++
++    async fn check(&self, query: &str) -> (StatusCode, Value) {
++        let path = format!("/v1/oauth/authorize/check?{query}");
++        self.send(Method::GET, &path, None, None).await
++    }
++
++    /// Approve as `user`; returns the code from the redirect.
++    async fn approve(&self, user: &SignedIn) -> String {
++        let (status, body) = self
++            .send(
++                Method::POST,
++                "/v1/oauth/authorize",
++                Some(&authorize_body()),
++                Some(&user.token),
++            )
++            .await;
++        assert_eq!(status, StatusCode::OK, "approve: {body}");
++        let target = body["redirect_to"].as_str().expect("redirect_to");
++        let query = target
++            .strip_prefix(&format!("{REDIRECT}?"))
++            .unwrap_or_else(|| panic!("redirect to an unregistered URI: {target}"));
++        let pairs: Vec<(&str, &str)> = query.split('&').filter_map(|p| p.split_once('=')).collect();
++        assert_eq!(pairs.len(), 2, "{target}");
++        assert_eq!(pairs[1], ("state", STATE));
++        assert_eq!(pairs[0].0, "code");
++        pairs[0].1.to_string()
++    }
++
++    async fn sign_in(&self) -> Result<SignedIn, Box<dyn std::error::Error>> {
++        let (identity_id, machine_id, key) = self.create_identity().await?;
++        let path = format!("/v1/auth/challenge?machine_id={machine_id}");
++        let (status, body) = self.send(Method::GET, &path, None, None).await;
++        assert!(status.is_success(), "challenge: {status} {body}");
++        let challenge_json = base64::engine::general_purpose::STANDARD
++            .decode(body["challenge"].as_str().unwrap_or_default())?;
++        let challenge: Challenge = serde_json::from_slice(&challenge_json)?;
++        let signature = sign_as_machine(
++            &key,
++            SignaturePurpose::MachineChallenge,
++            &canonicalize_challenge(&challenge),
++        )?;
++        let login = json!({
++            "machine_id": machine_id,
++            "challenge_id": body["challenge_id"],
++            "signature": hex::encode(signature),
++        });
++        let (status, body) = self
++            .send(Method::POST, "/v1/auth/login/machine", Some(&login), None)
++            .await;
++        assert!(status.is_success(), "login: {status} {body}");
++        Ok(SignedIn {
++            identity_id,
++            token: body["access_token"]
++                .as_str()
++                .unwrap_or_default()
++                .to_string(),
++            session_id: body["session_id"].as_str().unwrap_or_default().to_string(),
++        })
++    }
++
++    async fn create_identity(
++        &self,
++    ) -> Result<(Uuid, Uuid, MachineKeyPair), Box<dyn std::error::Error>> {
++        let neural_key = generate_neural_key()?;
++        let identity_id = Uuid::new_v4();
++        let (verifying_key, identity_key) =
++            derive_identity_signing_keypair(&neural_key, &identity_id)?;
++        let machine_id = Uuid::new_v4();
++        let root = generate_neural_key()?;
++        let key = derive_machine_keypair(&root, &identity_id, &machine_id, 0, CAPABILITIES)?;
++        let created_at = chrono::Utc::now().timestamp() as u64;
++        let message = canonicalize_identity_creation_message(
++            &identity_id,
++            &verifying_key,
++            &machine_id,
++            &key.public_key().to_bytes(),
++            created_at,
++        );
++        let signature =
++            sign_as_identity(&identity_key, SignaturePurpose::IdentityCreation, &message)?;
++        let body = json!({
++            "identity_id": identity_id,
++            "identity_signing_public_key": hex::encode(&verifying_key),
++            "authorization_signature": hex::encode(signature),
++            "machine_key": {
++                "machine_id": machine_id,
++                "public_key": hex::encode(key.public_key().to_bytes()),
++                "capabilities": CAPABILITIES.to_string_vec(),
++                "device_name": "laptop",
++                "device_platform": "test",
++            },
++            "namespace_name": "Personal",
++            "created_at": created_at,
++        });
++        let (status, response) = self
++            .send(Method::POST, "/v1/identity", Some(&body), None)
++            .await;
++        assert!(status.is_success(), "create identity: {status} {response}");
++        Ok((identity_id, machine_id, key))
++    }
++
++    async fn revoke(&self, user: &SignedIn) {
++        let body = json!({ "session_id": user.session_id });
++        let (status, body) = self
++            .send(
++                Method::POST,
++                "/v1/session/revoke",
++                Some(&body),
++                Some(&user.token),
++            )
++            .await;
++        assert_eq!(status, StatusCode::NO_CONTENT, "revoke: {body}");
++    }
++}
++
++fn authorize_body() -> Value {
++    json!({
++        "response_type": "code",
++        "client_id": CLIENT,
++        "redirect_uri": REDIRECT,
++        "state": STATE,
++        "code_challenge": CHALLENGE,
++        "code_challenge_method": "S256",
++    })
++}
++
++fn authorize_query(redirect_uri: &str, client_id: &str, method: &str) -> String {
++    format!(
++        "response_type=code&client_id={client_id}&redirect_uri={}&state={STATE}\
++         &code_challenge={CHALLENGE}&code_challenge_method={method}",
++        redirect_uri.replace(':', "%3A").replace('/', "%2F")
++    )
++}
++
++fn exchange_form<'a>(
++    code: &'a str,
++    redirect_uri: &'a str,
++    verifier: &'a str,
++) -> Vec<(&'a str, &'a str)> {
++    vec![
++        ("grant_type", "authorization_code"),
++        ("code", code),
++        ("redirect_uri", redirect_uri),
++        ("client_id", CLIENT),
++        ("code_verifier", verifier),
++    ]
++}
++
++#[tokio::test]
++async fn signed_in_user_is_handed_to_zpay_with_a_z_billing_token() -> TestResult {
++    let server = Server::start().await?;
++    let user = server.sign_in().await?;
++
++    let (status, check) = server
++        .check(&authorize_query(REDIRECT, CLIENT, "S256"))
++        .await;
++    assert_eq!(status, StatusCode::OK, "{check}");
++    assert_eq!(check["client_name"], "zpay operator console");
++    let deny = check["deny_url"].as_str().unwrap_or_default();
++    assert!(
++        deny.starts_with(&format!("{REDIRECT}?error=access_denied&")),
++        "{deny}"
++    );
++    assert!(deny.ends_with(&format!("&state={STATE}")), "{deny}");
++
++    let code = server.approve(&user).await;
++    let (status, cache, body) = server
++        .token(&exchange_form(&code, REDIRECT, VERIFIER))
++        .await;
++    assert_eq!(status, StatusCode::OK, "{body}");
++    assert_eq!(cache, "no-store");
++    assert_eq!(body["token_type"], "Bearer");
++    assert!(body["expires_in"]
++        .as_u64()
++        .is_some_and(|s| s > 0 && s <= 900));
++    assert!(body.get("refresh_token").is_none());
++    let token = body["access_token"]
++        .as_str()
++        .unwrap_or_default()
++        .to_string();
++    let payload = token.split('.').nth(1).unwrap_or_default();
++    let claims: Value =
++        serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload)?)?;
++    assert_eq!(claims["aud"], json!(["z-billing"]));
++    assert_eq!(claims["sub"], user.identity_id.to_string());
++    assert_eq!(claims["session_id"], user.session_id);
++
++    // zpay's check: active, for this identity.
++    let (status, body) = server.introspect_as_zpay(&token).await;
++    assert_eq!(status, StatusCode::OK, "{body}");
++    assert_eq!(body["active"], true);
++    assert_eq!(body["identity_id"], user.identity_id.to_string());
++
++    // The z-billing token is no zauth token: the account API refuses it,
++    // and it cannot approve more codes.
++    let (status, _) = server
++        .send(Method::GET, "/v1/identity", None, Some(&token))
++        .await;
++    assert_eq!(status, StatusCode::UNAUTHORIZED);
++    let (status, _) = server
++        .send(
++            Method::POST,
++            "/v1/oauth/authorize",
++            Some(&authorize_body()),
++            Some(&token),
++        )
++        .await;
++    assert_eq!(status, StatusCode::UNAUTHORIZED);
++
++    // A code works once.
++    let (status, _, body) = server
++        .token(&exchange_form(&code, REDIRECT, VERIFIER))
++        .await;
++    assert_eq!(status, StatusCode::BAD_REQUEST);
++    assert_eq!(body["error"], "invalid_grant");
++
++    // Signing out of zauth locks zpay at its next check.
++    server.revoke(&user).await;
++    let (status, _) = server.introspect_as_zpay(&token).await;
++    assert_eq!(status, StatusCode::UNAUTHORIZED);
++    Ok(())
++}
++
++#[tokio::test]
++async fn token_requests_get_rfc_6749_errors() -> TestResult {
++    let server = Server::start().await?;
++    let user = server.sign_in().await?;
++    let other = "eBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
++    let near_miss = "https://zpay.zero.tech/operator";
++
++    for (redirect_uri, verifier) in [(REDIRECT, other), (near_miss, VERIFIER)] {
++        let code = server.approve(&user).await;
++        let (status, _, body) = server
++            .token(&exchange_form(&code, redirect_uri, verifier))
++            .await;
++        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
++        assert_eq!(body["error"], "invalid_grant");
++        // The failed attempt burned the code.
++        let (_, _, body) = server
++            .token(&exchange_form(&code, REDIRECT, VERIFIER))
++            .await;
++        assert_eq!(body["error"], "invalid_grant");
++    }
++
++    let code = server.approve(&user).await;
++    let mut unknown_client = exchange_form(&code, REDIRECT, VERIFIER);
++    unknown_client[3] = ("client_id", "someone-else");
++    let (status, _, body) = server.token(&unknown_client).await;
++    assert_eq!(status, StatusCode::UNAUTHORIZED);
++    assert_eq!(body["error"], "invalid_client");
++
++    let mut wrong_grant = exchange_form(&code, REDIRECT, VERIFIER);
++    wrong_grant[0] = ("grant_type", "password");
++    let (status, _, body) = server.token(&wrong_grant).await;
++    assert_eq!(
++        (status, body["error"].as_str()),
++        (StatusCode::BAD_REQUEST, Some("unsupported_grant_type"))
++    );
++
++    let mut missing = exchange_form(&code, REDIRECT, VERIFIER);
++    missing.pop();
++    let (_, _, body) = server.token(&missing).await;
++    assert_eq!(body["error"], "invalid_request");
++
++    let mut repeated = exchange_form(&code, REDIRECT, VERIFIER);
++    repeated.push(("code", "another"));
++    let (_, _, body) = server.token(&repeated).await;
++    assert_eq!(body["error"], "invalid_request");
++
++    let json_body = json!({ "grant_type": "authorization_code", "code": code });
++    let (status, body) = server
++        .send(Method::POST, "/v1/oauth/token", Some(&json_body), None)
++        .await;
++    assert_eq!(
++        (status, body["error"].as_str()),
++        (StatusCode::BAD_REQUEST, Some("invalid_request"))
++    );
++
++    // None of these refusals used up the code.
++    let (status, _, body) = server
++        .token(&exchange_form(&code, REDIRECT, VERIFIER))
++        .await;
++    assert_eq!(status, StatusCode::OK, "{body}");
++    Ok(())
++}
++
++#[tokio::test]
++async fn authorize_never_redirects_to_an_unregistered_address() -> TestResult {
++    let server = Server::start().await?;
++    let user = server.sign_in().await?;
++
++    for query in [
++        authorize_query("https://zpay.zero.tech/operator", CLIENT, "S256"),
++        authorize_query(&format!("{REDIRECT}/"), CLIENT, "S256"),
++        authorize_query(
++            "https://zpay.zero.tech.evil.com/operator/api/sign-in/callback",
++            CLIENT,
++            "S256",
++        ),
++        authorize_query(REDIRECT, "unknown-app", "S256"),
++        format!(
++            "{}&redirect_uri=https%3A%2F%2Fevil.com",
++            authorize_query(REDIRECT, CLIENT, "S256")
++        ),
++    ] {
++        let (status, body) = server.check(&query).await;
++        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
++        assert_eq!(body["error"], "invalid_request");
++        assert!(body.get("error_url").is_none(), "{query}: {body}");
++    }
++    let mut near_miss = authorize_body();
++    near_miss["redirect_uri"] = json!("https://zpay.zero.tech/operator");
++    let (status, body) = server
++        .send(
++            Method::POST,
++            "/v1/oauth/authorize",
++            Some(&near_miss),
++            Some(&user.token),
++        )
++        .await;
++    assert_eq!(status, StatusCode::BAD_REQUEST);
++    assert!(body.get("redirect_to").is_none());
++
++    // A registered client and URI with a bad parameter may be told so.
++    let (status, body) = server
++        .check(&authorize_query(REDIRECT, CLIENT, "plain"))
++        .await;
++    assert_eq!(status, StatusCode::BAD_REQUEST);
++    let error_url = body["error_url"].as_str().unwrap_or_default();
++    assert!(
++        error_url.starts_with(&format!("{REDIRECT}?error=invalid_request&")),
++        "{body}"
++    );
++
++    // Approval needs a zauth session.
++    let (status, _) = server
++        .send(
++            Method::POST,
++            "/v1/oauth/authorize",
++            Some(&authorize_body()),
++            None,
++        )
++        .await;
++    assert_eq!(status, StatusCode::UNAUTHORIZED);
++
++    // A session ended between approval and exchange gets no token.
++    let code = server.approve(&user).await;
++    server.revoke(&user).await;
++    let (status, _, body) = server
++        .token(&exchange_form(&code, REDIRECT, VERIFIER))
++        .await;
++    assert_eq!(
++        (status, body["error"].as_str()),
++        (StatusCode::BAD_REQUEST, Some("invalid_grant"))
++    );
++    Ok(())
++}
+diff --git a/tests/integration/stored_types.rs b/tests/integration/stored_types.rs
+index 2cb8107..5b18b48 100644
+--- a/tests/integration/stored_types.rs
++++ b/tests/integration/stored_types.rs
+@@ -32,6 +32,8 @@ mod invite_records;
+ mod login_machine_records;
+ #[path = "stored_types/profile_records.rs"]
+ mod profile_records;
++#[path = "stored_types/oauth_code_records.rs"]
++mod oauth_code_records;
+ #[path = "stored_types/samples.rs"]
+ mod samples;
+ #[path = "stored_types/server_samples.rs"]
+@@ -110,6 +112,7 @@ const COVERED: &[&str] = &[
+     CF_EMAIL_DELIVERY_STATUS,
+     CF_PROFILES,
+     CF_PROFILE_AVATARS,
++    CF_OAUTH_AUTHORIZATION_CODES,
+ ];
+ 
+ #[test]
+diff --git a/tests/integration/stored_types/oauth_code_records.rs b/tests/integration/stored_types/oauth_code_records.rs
+new file mode 100644
+index 0000000..e803b3d
+--- /dev/null
++++ b/tests/integration/stored_types/oauth_code_records.rs
+@@ -0,0 +1,34 @@
++//! OAuth authorization codes issued to registered clients (zpay).
++
++use uuid::Uuid;
++use zid_sessions::AuthorizationCodeRecord;
++use zid_storage::CF_OAUTH_AUTHORIZATION_CODES;
++
++use super::harness::{Db, Write};
++
++/// Stored with `put` under the hex SHA-256 of the code, a `String` key; the
++/// redirect URI must only appear sealed.
++#[tokio::test]
++async fn authorization_code_records() {
++    let db = Db::new().await;
++    let code = AuthorizationCodeRecord {
++        client_id: "zpay-operator".to_string(),
++        redirect_uri: "https://zpay.zero.tech/operator/api/sign-in/callback".to_string(),
++        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
++        audience: "z-billing".to_string(),
++        session_id: Uuid::new_v4(),
++        identity_id: Uuid::new_v4(),
++        created_at: 1_700_000_000,
++        expires_at: 1_700_000_060,
++    };
++    let key = "9f".repeat(32);
++    let marker = code.redirect_uri.as_bytes();
++    db.round_trip(
++        CF_OAUTH_AUTHORIZATION_CODES,
++        &key,
++        &code,
++        Write::Put,
++        marker,
++    )
++    .await;
++}
+diff --git a/web/src/App.tsx b/web/src/App.tsx
+index 78fb6db..512ca97 100644
+--- a/web/src/App.tsx
++++ b/web/src/App.tsx
+@@ -7,6 +7,7 @@ import { Join } from '@/pages/Join'
+ import { NamespaceDetail } from '@/pages/NamespaceDetail'
+ import { Namespaces } from '@/pages/Namespaces'
+ import { NotFound } from '@/pages/NotFound'
++import { OAuthAuthorize } from '@/pages/OAuthAuthorize'
+ import { OAuthCallback } from '@/pages/OAuthCallback'
+ import { Recover } from '@/pages/Recover'
+ import { ResetPassword } from '@/pages/ResetPassword'
+@@ -34,6 +35,7 @@ export function App() {
+             <Route path="/verify-email" element={<VerifyEmail />} />
+             <Route path="/forgot-password" element={<ForgotPassword />} />
+             <Route path="/reset-password" element={<ResetPassword />} />
++            <Route path="/oauth/authorize" element={<OAuthAuthorize />} />
+             <Route path="/oauth/:provider/callback" element={<OAuthCallback />} />
+             <Route
+               path="/account"
+diff --git a/web/src/api/oauthAuthorize.test.ts b/web/src/api/oauthAuthorize.test.ts
+new file mode 100644
+index 0000000..b9395fa
+--- /dev/null
++++ b/web/src/api/oauthAuthorize.test.ts
+@@ -0,0 +1,33 @@
++import { describe, expect, it } from 'vitest'
++import { ApiError } from './client'
++import { checkFromResponse } from './oauthAuthorize'
++
++describe('checkFromResponse', () => {
++  it('reads a valid request', () => {
++    expect(
++      checkFromResponse(200, { client_name: 'zpay operator console', deny_url: 'https://x/cb?error=access_denied' }),
++    ).toEqual({
++      kind: 'valid',
++      clientName: 'zpay operator console',
++      denyUrl: 'https://x/cb?error=access_denied',
++    })
++  })
++
++  it('reads an invalid request with and without a way back', () => {
++    expect(checkFromResponse(400, { error_description: 'unknown client_id' })).toEqual({
++      kind: 'invalid',
++      description: 'unknown client_id',
++      errorUrl: null,
++    })
++    expect(checkFromResponse(400, { error_url: 'https://x/cb?error=invalid_request' })).toEqual({
++      kind: 'invalid',
++      description: 'This sign-in request is not valid.',
++      errorUrl: 'https://x/cb?error=invalid_request',
++    })
++  })
++
++  it('treats anything else as a server error', () => {
++    expect(() => checkFromResponse(500, {})).toThrow(ApiError)
++    expect(() => checkFromResponse(200, { client_name: 'x' })).toThrow(ApiError)
++  })
++})
+diff --git a/web/src/api/oauthAuthorize.ts b/web/src/api/oauthAuthorize.ts
+new file mode 100644
+index 0000000..b005398
+--- /dev/null
++++ b/web/src/api/oauthAuthorize.ts
+@@ -0,0 +1,75 @@
++/**
++ * zauth's authorization server endpoints, as the `/oauth/authorize` page
++ * uses them. Their errors are RFC 6749 shaped (`{error,
++ * error_description}`), not the app's usual `{error: {code, message}}`, so
++ * the check reads the body itself.
++ */
++import { ApiError } from './client'
++import type { Authed } from './zid'
++import type { AuthorizeRequest } from '@/lib/authorizeRequest'
++
++const TIMEOUT_MS = 20_000
++
++export type AuthorizeCheck =
++  | { kind: 'valid'; clientName: string; denyUrl: string }
++  /** `errorUrl` only when the client and its exact redirect URI are registered. */
++  | { kind: 'invalid'; description: string; errorUrl: string | null }
++
++interface CheckBody {
++  client_name?: unknown
++  deny_url?: unknown
++  error_description?: unknown
++  error_url?: unknown
++}
++
++/** Ask the server whether this authorize request may go on. */
++export async function checkAuthorize(search: string): Promise<AuthorizeCheck> {
++  const controller = new AbortController()
++  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
++  let res: Response
++  try {
++    res = await fetch(`/v1/oauth/authorize/check${search}`, {
++      headers: { Accept: 'application/json' },
++      signal: controller.signal,
++      credentials: 'same-origin',
++    })
++  } catch {
++    throw new ApiError(0, 'NETWORK', 'Could not reach the server. Check your connection and try again.')
++  } finally {
++    clearTimeout(timer)
++  }
++  let body: CheckBody = {}
++  try {
++    body = (await res.json()) as CheckBody
++  } catch {
++    // Not JSON (e.g. a proxy page); handled by the status below.
++  }
++  return checkFromResponse(res.status, body)
++}
++
++/** The page's view of a check answer. */
++export function checkFromResponse(status: number, body: CheckBody): AuthorizeCheck {
++  const text = (value: unknown) => (typeof value === 'string' && value ? value : null)
++  if (status === 200) {
++    const clientName = text(body.client_name)
++    const denyUrl = text(body.deny_url)
++    if (clientName && denyUrl) return { kind: 'valid', clientName, denyUrl }
++  }
++  if (status === 400) {
++    return {
++      kind: 'invalid',
++      description: text(body.error_description) ?? 'This sign-in request is not valid.',
++      errorUrl: text(body.error_url),
++    }
++  }
++  throw new ApiError(status, `HTTP_${status}`, 'Something went wrong on our side. Please try again.')
++}
++
++/** Approve the request with this session; resolves to the redirect URL. */
++export async function approveAuthorize(call: Authed, request: AuthorizeRequest): Promise<string> {
++  const body = await call<{ redirect_to?: unknown }>('/v1/oauth/authorize', { method: 'POST', body: request })
++  if (typeof body.redirect_to !== 'string') {
++    throw new ApiError(500, 'BAD_RESPONSE', 'Something went wrong. Please try again.')
++  }
++  return body.redirect_to
++}
+diff --git a/web/src/lib/authorizeRequest.test.ts b/web/src/lib/authorizeRequest.test.ts
+new file mode 100644
+index 0000000..1cd54dc
+--- /dev/null
++++ b/web/src/lib/authorizeRequest.test.ts
+@@ -0,0 +1,67 @@
++import { describe, expect, it } from 'vitest'
++import { authorizeRequest, isRedirectFor, returnPath } from './authorizeRequest'
++
++const REDIRECT = 'https://zpay.zero.tech/operator/api/sign-in/callback'
++const QUERY =
++  '?response_type=code&client_id=zpay-operator&redirect_uri=' +
++  encodeURIComponent(REDIRECT) +
++  '&state=abc&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'
++
++describe('authorizeRequest', () => {
++  it('reads the six authorize parameters and ignores others', () => {
++    expect(authorizeRequest(`${QUERY}&utm=x`)).toEqual({
++      response_type: 'code',
++      client_id: 'zpay-operator',
++      redirect_uri: REDIRECT,
++      state: 'abc',
++      code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
++      code_challenge_method: 'S256',
++    })
++  })
++
++  it('leaves missing parameters out', () => {
++    expect(authorizeRequest('?client_id=zpay-operator')).toEqual({ client_id: 'zpay-operator' })
++  })
++
++  it('refuses a repeated parameter', () => {
++    expect(authorizeRequest(`${QUERY}&redirect_uri=https%3A%2F%2Fevil.com`)).toBeNull()
++    expect(authorizeRequest(`${QUERY}&state=other`)).toBeNull()
++  })
++})
++
++describe('isRedirectFor', () => {
++  const request = { redirect_uri: REDIRECT }
++
++  it('accepts the exact redirect URI with a query', () => {
++    expect(isRedirectFor(`${REDIRECT}?code=x&state=abc`, request)).toBe(true)
++    expect(isRedirectFor(`${REDIRECT}?error=access_denied&state=abc`, request)).toBe(true)
++  })
++
++  it('refuses anything else', () => {
++    for (const target of [
++      REDIRECT,
++      `${REDIRECT}/?code=x`,
++      `${REDIRECT}s?code=x`,
++      `${REDIRECT}#code=x`,
++      'https://zpay.zero.tech/operator?code=x',
++      'https://zpay.zero.tech.evil.com/operator/api/sign-in/callback?code=x',
++      'https://evil.com/?code=x',
++      '',
++    ]) {
++      expect(isRedirectFor(target, request), target).toBe(false)
++    }
++    expect(isRedirectFor(`${REDIRECT}?code=x`, {})).toBe(false)
++  })
++
++  it('appends with & when the registered URI has a query', () => {
++    const withQuery = { redirect_uri: 'https://app.zero.tech/cb?v=1' }
++    expect(isRedirectFor('https://app.zero.tech/cb?v=1&code=x', withQuery)).toBe(true)
++    expect(isRedirectFor('https://app.zero.tech/cb?v=1?code=x', withQuery)).toBe(false)
++  })
++})
++
++describe('returnPath', () => {
++  it('keeps the query so sign-in comes back to the same request', () => {
++    expect(returnPath('/oauth/authorize', QUERY)).toBe(`/oauth/authorize${QUERY}`)
++  })
++})
+diff --git a/web/src/lib/authorizeRequest.ts b/web/src/lib/authorizeRequest.ts
+new file mode 100644
+index 0000000..2479bc1
+--- /dev/null
++++ b/web/src/lib/authorizeRequest.ts
+@@ -0,0 +1,54 @@
++/**
++ * The authorize request of a registered app (zpay's operator console) on
++ * `/oauth/authorize`, and the checks the page makes before leaving zauth.
++ *
++ * The server decides whether the client and its redirect URI are
++ * registered (exact match). The page adds one more guard: it only ever
++ * navigates to a URL that starts with the request's own `redirect_uri`
++ * followed by its query, so a bug elsewhere can never send the user to an
++ * address the request did not name.
++ */
++
++/** The parameters of an authorize request (RFC 6749 4.1.1, RFC 7636 4.3). */
++export const AUTHORIZE_PARAM_NAMES = [
++  'response_type',
++  'client_id',
++  'redirect_uri',
++  'state',
++  'code_challenge',
++  'code_challenge_method',
++] as const
++
++export type AuthorizeParamName = (typeof AUTHORIZE_PARAM_NAMES)[number]
++export type AuthorizeRequest = Partial<Record<AuthorizeParamName, string>>
++
++/**
++ * The authorize parameters in a query string, or null when one of them is
++ * repeated (such a request is invalid and is never approved).
++ */
++export function authorizeRequest(search: string): AuthorizeRequest | null {
++  const query = new URLSearchParams(search)
++  const request: AuthorizeRequest = {}
++  for (const name of AUTHORIZE_PARAM_NAMES) {
++    const values = query.getAll(name)
++    if (values.length > 1) return null
++    if (values[0] !== undefined) request[name] = values[0]
++  }
++  return request
++}
++
++/**
++ * Whether `target` is the request's `redirect_uri` with a query added:
++ * exactly that URI, then `?` (or `&` when it already has a query).
++ */
++export function isRedirectFor(target: string, request: AuthorizeRequest): boolean {
++  const base = request.redirect_uri
++  if (!base || base.includes('#') || !target.startsWith(base)) return false
++  const expected = base.includes('?') ? '&' : '?'
++  return target.charAt(base.length) === expected
++}
++
++/** The in-app path to come back to after signing in: this page as it is. */
++export function returnPath(pathname: string, search: string): string {
++  return `${pathname}${search}`
++}
+diff --git a/web/src/pages/OAuthAuthorize.tsx b/web/src/pages/OAuthAuthorize.tsx
+new file mode 100644
+index 0000000..b8b212e
+--- /dev/null
++++ b/web/src/pages/OAuthAuthorize.tsx
+@@ -0,0 +1,143 @@
++/**
++ * `/oauth/authorize`: a registered zero.tech app (zpay's operator console)
++ * asks for a sign-in. A signed-in user is sent straight back with a code;
++ * a signed-out user signs in here first and returns to this page. An
++ * invalid request shows an error and never leaves zauth, unless the server
++ * named the app's own exact redirect URI to report the error to.
++ */
++import { useEffect, useRef, useState } from 'react'
++import { useLocation } from 'react-router-dom'
++import { Text } from '@cypher-asi/zui'
++import { Alert } from '@/components/Alert'
++import { AuthLayout } from '@/components/AuthLayout'
++import { Button } from '@/components/Button'
++import { ButtonLink } from '@/components/ButtonLink'
++import { Loading } from '@/components/Loading'
++import { PageTitle } from '@/components/PageTitle'
++import { errorMessage } from '@/api/client'
++import { approveAuthorize, checkAuthorize, type AuthorizeCheck } from '@/api/oauthAuthorize'
++import { authorizeRequest, isRedirectFor, returnPath, type AuthorizeRequest } from '@/lib/authorizeRequest'
++import { useSession } from '@/session/useSession'
++
++type CheckState = { kind: 'loading' } | { kind: 'failed'; message: string } | AuthorizeCheck
++
++export function OAuthAuthorize() {
++  const location = useLocation()
++  const [request] = useState(() => authorizeRequest(location.search))
++  const check = useAuthorizeCheck(location.search)
++
++  if (check.kind === 'loading') {
++    return (
++      <AuthLayout>
++        <Loading label="Checking the sign-in request…" />
++      </AuthLayout>
++    )
++  }
++  if (check.kind === 'failed') return <Problem message={check.message} returnUrl={null} request={request} />
++  if (check.kind === 'invalid' || !request) {
++    const description = check.kind === 'invalid' ? check.description : 'A parameter is repeated.'
++    const errorUrl = check.kind === 'invalid' ? check.errorUrl : null
++    return <Problem message={description} returnUrl={errorUrl} request={request} />
++  }
++  return <Authorize check={check} request={request} from={returnPath(location.pathname, location.search)} />
++}
++
++function useAuthorizeCheck(search: string): CheckState {
++  const [state, setState] = useState<CheckState>({ kind: 'loading' })
++  useEffect(() => {
++    let live = true
++    checkAuthorize(search)
++      .then((result) => live && setState(result))
++      .catch((error: unknown) => live && setState({ kind: 'failed', message: errorMessage(error) }))
++    return () => {
++      live = false
++    }
++  }, [search])
++  return state
++}
++
++interface AuthorizeProps {
++  check: Extract<AuthorizeCheck, { kind: 'valid' }>
++  request: AuthorizeRequest
++  from: string
++}
++
++function Authorize({ check, request, from }: AuthorizeProps) {
++  const { session, call } = useSession()
++  const [error, setError] = useState<string | null>(null)
++  const cancelled = useRef(false)
++  const started = useRef(false)
++  const cancel = () => {
++    cancelled.current = true
++    leaveTo(check.denyUrl, request)
++  }
++
++  useEffect(() => {
++    if (!session || started.current) return
++    started.current = true
++    approveAuthorize(call, request)
++      .then((target) => {
++        if (cancelled.current) return
++        if (!leaveTo(target, request)) setError('The sign-in could not be completed.')
++      })
++      .catch((reason: unknown) => setError(errorMessage(reason)))
++  }, [session, call, request])
++
++  if (!session) {
++    return (
++      <AuthLayout>
++        <PageTitle>Sign in to continue</PageTitle>
++        <Text variant="muted">Sign in with zid to continue to {check.clientName}.</Text>
++        <div className="stack">
++          <ButtonLink to="/signin" state={{ from }} block>
++            Sign in
++          </ButtonLink>
++          <Button variant="secondary" block onClick={cancel}>
++            Cancel
++          </Button>
++        </div>
++      </AuthLayout>
++    )
++  }
++  return (
++    <AuthLayout>
++      <PageTitle>Continue to {check.clientName}</PageTitle>
++      {error ? <Alert kind="error">{error}</Alert> : <Loading label={`Signing you in to ${check.clientName}…`} />}
++      <Button variant="secondary" block onClick={cancel}>
++        Cancel
++      </Button>
++    </AuthLayout>
++  )
++}
++
++interface ProblemProps {
++  message: string
++  returnUrl: string | null
++  request: AuthorizeRequest | null
++}
++
++function Problem({ message, returnUrl, request }: ProblemProps) {
++  const canReturn = returnUrl !== null && request !== null && isRedirectFor(returnUrl, request)
++  return (
++    <AuthLayout>
++      <PageTitle>This sign-in request cannot be completed</PageTitle>
++      <Alert kind="error">{message}</Alert>
++      {canReturn && request ? (
++        <Button variant="secondary" block onClick={() => leaveTo(returnUrl, request)}>
++          Return to the app
++        </Button>
++      ) : (
++        <ButtonLink to="/" variant="secondary" block>
++          Go to zid
++        </ButtonLink>
++      )}
++    </AuthLayout>
++  )
++}
++
++/** Leave zauth for `target` only if it is the request's own redirect URI. */
++function leaveTo(target: string, request: AuthorizeRequest): boolean {
++  if (!isRedirectFor(target, request)) return false
++  window.location.replace(target)
++  return true
++}
+-- 
+2.43.0
+
